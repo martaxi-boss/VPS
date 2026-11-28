@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-rtp1-variants-metadata-readonly-r366",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess,json\np=subprocess.run(['sudo','-n','--','/srv/projects/Vivoapk/.venv/bin/python','-I','-B','-c','import contextlib,hashlib,json,logging,re,sqlite3,sys,time,uuid\\nfrom pathlib import Path\\nlogging.disable(logging.CRITICAL)\\nROOT=Path(\\'/srv/projects/jellyfin-server\\');SRC=Path(\\'/srv/projects/Vivoapk/native-release-stage/38e8cd6df8e05da34cae05b9bbcc67f91a368b04/backend/source\\');sys.path.insert(0,str(SRC/\\'backend\\'))\\nfrom app.config import Settings\\nfrom app.db import build_session_factory\\nfrom app.models import SubscriptionMapping\\nfrom app.clients.mega import MegaOTTClient\\nfrom app.clients.xtream import XtreamClient\\nfrom app.clients.catalog import XtreamCatalogClient\\nfrom app.services.catalog import CatalogService\\nfrom app.schemas import CatalogKind,ClientPlatform\\nR={\\'read_only\\':True,\\'media_started\\':False,\\'settings_changed\\':False,\\'secrets_emitted\\':False}\\ntry:\\n settings=Settings(_env_file=[\\'/root/project-secrets/VIVOAPK/backend-runtime.env\\',\\'/root/project-secrets/VIVOAPK/native-media.env\\'])\\n with build_session_factory(settings.database_url)() as db:\\n  rows=[m for m in db.query(SubscriptionMapping).limit(500).all() if hashlib.sha256(m.username.casefold().encode()).hexdigest()==\\'27f3817eb2ec39d1e4967bd07f2dea3d37f114cb0dae3f22df09ec398a8ccb38\\'];assert len(rows)==1\\n  service=CatalogService(db,settings,mega_client_factory=lambda:MegaOTTClient(base_url=settings.mega_ott_api_base,token=settings.require_mega_token()),xtream_client_factory=XtreamClient,catalog_client_factory=XtreamCatalogClient)\\n  origin,user,secret=service._authorize_mapping(mapping_id=rows[0].id,platform=ClientPlatform.ANDROID,required_live_format=\\'ts\\')\\n  client=XtreamCatalogClient();categories=client.list_categories(dns_link=origin,username=user,password=secret,kind=CatalogKind.LIVE)\\n  selected=[c for c in categories if \\'portugal\\' in c.get(\\'name\\',\\'\\').casefold() or re.search(r\\'(?<![a-z0-9])pt(?![a-z0-9])\\',c.get(\\'name\\',\\'\\'),re.I)];selected.sort(key=lambda c:(\\'geral\\' not in c.get(\\'name\\',\\'\\').casefold(),\\'24/7\\' in c.get(\\'name\\',\\'\\').casefold()))\\n  variants=[]\\n  for category in selected[:4]:\\n   for item in client.list_category_items(dns_link=origin,username=user,password=secret,kind=CatalogKind.LIVE,category_id=category[\\'id\\']):\\n    name=item.get(\\'name\\',item.get(\\'title\\',\\'\\'))\\n    if re.search(r\\'(?<![a-z0-9])rtp[ ._-]*1(?=hd|fhd|uhd|sd|[^a-z0-9]|$)\\',name,re.I):variants.append({\\'name\\':name[:100]})\\n  R[\\'rtp1_catalogue_variants\\']=variants[:25]\\nexcept Exception as e:R[\\'catalogue_failure_type\\']=type(e).__name__\\n# Correlate source Id with library display name in RAM; no IDs or private paths emitted.\\nrecent=[]\\nfor directory in (ROOT/\\'log\\',ROOT/\\'logs\\',ROOT/\\'data/log\\'):\\n if not directory.is_dir():continue\\n files=[p for p in directory.iterdir() if p.is_file() and not p.is_symlink() and \\'ffmpeg\\' in p.name.casefold()];files.sort(key=lambda p:p.stat().st_mtime,reverse=True)\\n for path in files[:4]:\\n  body=path.read_bytes()[:131072].decode(errors=\\'replace\\');source=None\\n  for line in body.splitlines()[:20]:\\n   a=line.find(\\'{\\')\\n   if a<0:continue\\n   with contextlib.suppress(ValueError):\\n    v=json.loads(line[a:])\\n    if isinstance(v,dict) and \\'MediaStreams\\' in v:source=v;break\\n  if not source:continue\\n  try:ident=uuid.UUID(source.get(\\'Id\\',\\'\\'))\\n  except (ValueError,TypeError):continue\\n  record={\\'age_seconds\\':round(time.time()-path.stat().st_mtime),\\'source_video\\':[{k:s.get(k) for k in (\\'Codec\\',\\'Width\\',\\'Height\\',\\'AverageFrameRate\\',\\'BitRate\\')} for s in source.get(\\'MediaStreams\\',[]) if s.get(\\'Codec\\')==\\'h264\\']}\\n  for dbfile in (ROOT/\\'data/data/library.db\\',ROOT/\\'data/data/jellyfin.db\\'):\\n   if not dbfile.is_file():continue\\n   with sqlite3.connect(\\'file:\\'+str(dbfile)+\\'?mode=ro\\',uri=True,timeout=5) as con:\\n    tables=[r[0] for r in con.execute(\"SELECT name FROM sqlite_master WHERE type=\\'table\\'\")]\\n    for table in (\\'TypedBaseItems\\',\\'BaseItems\\'):\\n     if table not in tables:continue\\n     cols=[r[1] for r in con.execute(\\'PRAGMA table_info(\"\\'+table+\\'\")\\')];idcol=next((c for c in cols if c.casefold() in (\\'guid\\',\\'id\\')),None);namecol=next((c for c in cols if c.casefold()==\\'name\\'),None)\\n     if not idcol or not namecol:continue\\n     for key in (ident.hex,str(ident),str(ident).upper(),ident.hex.upper(),ident.bytes,ident.bytes_le):\\n      row=con.execute(\\'SELECT \"\\'+namecol+\\'\" FROM \"\\'+table+\\'\" WHERE \"\\'+idcol+\\'\"=? LIMIT 1\\',(key,)).fetchone()\\n      if row and isinstance(row[0],str) and len(row[0])<100 and not \\'://\\' in row[0]:record[\\'channel_name\\']=row[0];break\\n  recent.append(record)\\nR[\\'recent_actual_channels\\']=recent\\nprint(json.dumps(R,separators=(\\',\\',\\':\\')))\\n'],capture_output=True,text=True,timeout=150)\ntry:r=json.loads(p.stdout.strip())\nexcept Exception:r={'read_only':True,'observation_pass':False,'details_suppressed':True}\nprint(json.dumps(r,separators=(',',':')))"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 480000,
+          "idle_timeout_ms": 479000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 26000
+          }
+        }
+      }
+    }
+  ]
+}
