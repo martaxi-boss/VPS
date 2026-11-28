@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-rtp1-fullhd-source-output-readonly-r368",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess,json\np=subprocess.run(['sudo','-n','--','/srv/projects/Vivoapk/.venv/bin/python','-I','-B','-c','import contextlib,json,re,sqlite3,time,uuid\\nfrom pathlib import Path\\nROOT=Path(\"/srv/projects/jellyfin-server\");R={\"read_only\":True,\"settings_changed\":False,\"secrets_emitted\":False}\\n# Correlate source Id with library display name in RAM; no IDs or private paths emitted.\\nrecent=[]\\nfor directory in (ROOT/\\'log\\',ROOT/\\'logs\\',ROOT/\\'data/log\\'):\\n if not directory.is_dir():continue\\n files=[p for p in directory.iterdir() if p.is_file() and not p.is_symlink() and \\'ffmpeg\\' in p.name.casefold()];files.sort(key=lambda p:p.stat().st_mtime,reverse=True)\\n for path in files[:14]:\\n  body=path.read_bytes()[:131072].decode(errors=\\'replace\\');source=None\\n  for line in body.splitlines()[:20]:\\n   a=line.find(\\'{\\')\\n   if a<0:continue\\n   with contextlib.suppress(ValueError):\\n    v=json.loads(line[a:])\\n    if isinstance(v,dict) and \\'MediaStreams\\' in v:source=v;break\\n  if not source:continue\\n  try:ident=uuid.UUID(source.get(\\'Id\\',\\'\\'))\\n  except (ValueError,TypeError):continue\\n  record={\\'age_seconds\\':round(time.time()-path.stat().st_mtime),\\'source_video\\':[{k:s.get(k) for k in (\\'Codec\\',\\'Width\\',\\'Height\\',\\'AverageFrameRate\\',\\'BitRate\\')} for s in source.get(\\'MediaStreams\\',[]) if isinstance(s.get(\\'Width\\'),int)]}\\n  for dbfile in (ROOT/\\'data/data/library.db\\',ROOT/\\'data/data/jellyfin.db\\'):\\n   if not dbfile.is_file():continue\\n   with sqlite3.connect(\\'file:\\'+str(dbfile)+\\'?mode=ro\\',uri=True,timeout=5) as con:\\n    tables=[r[0] for r in con.execute(\"SELECT name FROM sqlite_master WHERE type=\\'table\\'\")]\\n    for table in (\\'TypedBaseItems\\',\\'BaseItems\\'):\\n     if table not in tables:continue\\n     cols=[r[1] for r in con.execute(\\'PRAGMA table_info(\"\\'+table+\\'\")\\')];idcol=next((c for c in cols if c.casefold() in (\\'guid\\',\\'id\\')),None);namecol=next((c for c in cols if c.casefold()==\\'name\\'),None)\\n     if not idcol or not namecol:continue\\n     for key in (ident.hex,str(ident),str(ident).upper(),ident.hex.upper(),ident.bytes,ident.bytes_le):\\n      row=con.execute(\\'SELECT \"\\'+namecol+\\'\" FROM \"\\'+table+\\'\" WHERE \"\\'+idcol+\\'\"=? LIMIT 1\\',(key,)).fetchone()\\n      if row and isinstance(row[0],str) and len(row[0])<100 and not \\'://\\' in row[0]:record[\\'channel_name\\']=row[0];break\\n  encoders=[]\\n  for line in body.splitlines():\\n   if \\'-codec:v\\' not in line:continue\\n   fields={};clean=line.replace(\\'\\\\\\\\\"\\',\\'\"\\')\\n   for k in (\\'-codec:v:0\\',\\'-codec:a:0\\',\\'-maxrate\\'):\\n    match=re.search(re.escape(k)+r\\'[\\\\\\\\\"\\\\s]+([A-Za-z0-9_.-]{1,40})\\',clean)\\n    if match:fields[k]=match.group(1)\\n   fields[\\'scale_present\\']=\\'scale=\\' in line;encoders.append(fields)\\n  output_part=body.split(\\'Output #0\\',1)[-1] if \\'Output #0\\' in body else \\'\\'\\n  record[\\'encoded_output_video\\']=[{\\'codec\\':c,\\'width\\':int(w),\\'height\\':int(h)} for c,w,h in re.findall(r\\'Video:\\\\s*([A-Za-z0-9_]+)[^\\\\n]*?\\\\b([0-9]{2,5})x([0-9]{2,5})\\\\b\\',output_part)][:1]\\n  record[\\'encoder\\']=encoders[:1]\\n  if \\'rtp 1\\' in record.get(\\'channel_name\\',\\'\\').casefold() or \\'caza\\' in record.get(\\'channel_name\\',\\'\\').casefold():recent.append(record)\\nR[\\'recent_actual_channels\\']=recent\\nprint(json.dumps(R,separators=(\\',\\',\\':\\')))\\n'],capture_output=True,text=True,timeout=90)\ntry:r=json.loads(p.stdout.strip())\nexcept Exception:r={'read_only':True,'observation_pass':False,'details_suppressed':True}\nprint(json.dumps(r,separators=(',',':')))"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 480000,
+          "idle_timeout_ms": 479000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 26000
+          }
+        }
+      }
+    }
+  ]
+}
