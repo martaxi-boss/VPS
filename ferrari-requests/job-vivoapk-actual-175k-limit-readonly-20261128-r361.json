@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-actual-175k-limit-readonly-r361",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess,json\np=subprocess.run(['sudo','-n','--','/srv/projects/Vivoapk/.venv/bin/python','-I','-B','-c','import contextlib,json,re,sqlite3,subprocess,time\\nfrom pathlib import Path\\nfrom urllib.parse import urlsplit,parse_qsl\\nfrom xml.etree import ElementTree as ET\\nROOT=Path(\\'/srv/projects/jellyfin-server\\');R={\\'read_only\\':True,\\'secrets_emitted\\':False,\\'observed_at_utc\\':time.strftime(\\'%Y-%m-%dT%H:%M:%SZ\\',time.gmtime())}\\nconfig=[]\\nfor path in (ROOT/\\'config\\').glob(\\'*.xml\\'):\\n with contextlib.suppress(Exception):\\n  data=ET.fromstring(path.read_bytes());fields={}\\n  for e in data.iter():\\n   if any(k in e.tag.casefold() for k in (\\'bitrate\\',\\'crf\\',\\'preset\\',\\'encodingthread\\')) and e.text and re.fullmatch(r\\'[A-Za-z0-9_.-]{1,50}\\',e.text):fields[e.tag]=e.text\\n  if fields:config.append({\\'config\\':path.stem,\\'values\\':fields})\\nR[\\'server_quality_config\\']=config\\nwith sqlite3.connect(\\'file:\\'+str(ROOT/\\'data/data/jellyfin.db\\')+\\'?mode=ro\\',uri=True,timeout=8) as con:\\n tables=[r[0] for r in con.execute(\"SELECT name FROM sqlite_master WHERE type=\\'table\\'\")];schemas={};user_limits=[]\\n for table in tables:\\n  if not any(k in table.casefold() for k in (\\'user\\',\\'permission\\',\\'displaypreference\\')):continue\\n  q=\\'\"\\'+table.replace(\\'\"\\',\\'\"\"\\')+\\'\"\\';cols=[r[1] for r in con.execute(\\'PRAGMA table_info(\\'+q+\\')\\')]\\n  if table in (\\'Users\\',\\'Permissions\\') or \\'displaypreference\\' in table.casefold():schemas[table]=cols\\n  limits=[c for c in cols if \\'bitrate\\' in c.casefold()]\\n  if table==\\'Users\\' and limits:\\n   select=\\',\\'.join(\\'\"\\'+c.replace(\\'\"\\',\\'\"\"\\')+\\'\"\\' for c in limits)\\n   for row in con.execute(\\'SELECT \\'+select+\\' FROM \\'+q+\\' LIMIT 50\\'):user_limits.append({k:v for k,v in zip(limits,row) if v is None or isinstance(v,(int,float,bool))})\\n R[\\'user_bitrate_limits\\']=user_limits;R[\\'relevant_database_schema\\']=schemas\\naccess=[]\\nfor path in (Path(\\'/var/log/nginx/access.log\\'),Path(\\'/var/log/nginx/serveriptv.access.log\\')):\\n if not path.is_file() or path.is_symlink():continue\\n with path.open(\\'rb\\') as f:f.seek(max(0,path.stat().st_size-1048576));raw=f.read(1048576).decode(errors=\\'replace\\')\\n for line in raw.splitlines():\\n  m=re.search(r\\'\"(?:GET|POST) (\\\\S+) HTTP/\\',line)\\n  if not m:continue\\n  uri=m.group(1)\\n  if \\'/PlaybackInfo\\' not in uri:continue\\n  fields={k:v for k,v in parse_qsl(urlsplit(uri).query) if k in (\\'MaxStreamingBitrate\\',\\'MaxWidth\\',\\'MaxHeight\\',\\'VideoBitrate\\',\\'AudioBitrate\\',\\'EnableDirectPlay\\',\\'EnableDirectStream\\',\\'EnableTranscoding\\',\\'IsPlayback\\') and re.fullmatch(r\\'[A-Za-z0-9_.-]{1,32}\\',v)}\\n  stamp=re.search(r\\'\\\\[([0-9]{2}/[A-Za-z]{3}/[0-9]{4}:[0-9:]{8} [+-][0-9]{4})\\\\]\\',line)\\n  access.append({\\'time\\':stamp.group(1) if stamp else None,\\'playback_request\\':fields,\\'android_mentioned\\':\\'android\\' in line.casefold()})\\nR[\\'recent_actual_playback_info_parameters\\']=access[-8:]\\ncommands=[]\\nfor directory in (ROOT/\\'log\\',ROOT/\\'logs\\',ROOT/\\'data/log\\'):\\n if not directory.is_dir():continue\\n files=[p for p in directory.iterdir() if p.is_file() and not p.is_symlink() and p.stat().st_mtime>time.time()-1800];files.sort(key=lambda p:p.stat().st_mtime,reverse=True)\\n for p in files[:8]:\\n  with p.open(\\'rb\\') as f:f.seek(max(0,p.stat().st_size-262144));body=f.read(262144).decode(errors=\\'replace\\')\\n  records=[]\\n  for line in body.splitlines():\\n   if \\'-codec:v\\' not in line:continue\\n   values={}\\n   clean=line.replace(\\'\\\\\\\\\"\\',\\'\"\\')\\n   for key in (\\'-codec:v:0\\',\\'-codec:a:0\\',\\'-b:v\\',\\'-b:a\\',\\'-maxrate\\',\\'-bufsize\\',\\'-crf\\',\\'-preset\\'):\\n    m=re.search(re.escape(key)+r\\'[\\\\\\\\\"\\\\s]+([A-Za-z0-9_.-]{1,40})\\',clean)\\n    if m:values[key]=m.group(1)\\n   values[\\'scale_present\\']=\\'scale=\\' in line\\n   if values not in records:records.append(values)\\n  if records:commands.extend(records[:3])\\nR[\\'recent_actual_encoding_profiles\\']=commands[:8]\\nprint(json.dumps(R,separators=(\\',\\',\\':\\')))\\n'],capture_output=True,text=True,timeout=90)\ntry:r=json.loads(p.stdout.strip())\nexcept Exception:r={'read_only':True,'observation_pass':False,'details_suppressed':True}\nprint(json.dumps(r,separators=(',',':')))"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 480000,
+          "idle_timeout_ms": 479000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 26000
+          }
+        }
+      }
+    }
+  ]
+}
