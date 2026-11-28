@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-fast-stop-final-observation-r359",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess,json\np=subprocess.run(['sudo','-n','--','/srv/projects/Vivoapk/.venv/bin/python','-I','-B','-c',\"import contextlib,hashlib,json,os,pwd,re,stat,subprocess,time\\nfrom pathlib import Path\\nR={'read_only':True,'files_deleted':False,'processes_terminated':False,'production_activation':False}\\nunits=('jellyfin-pink.service','vivoapk-backend.service','nginx.service','postgresql.service')\\ndef prop(u,p):return subprocess.check_output(['systemctl','show',u,'-p',p,'--value'],text=True,timeout=8).strip()\\nR['services']={u:prop(u,'ActiveState') for u in units}\\nR['expected_backend_source_active']='38e8cd6df8e05da34cae05b9bbcc67f91a368b04' in prop(units[1],'WorkingDirectory')\\nff=Path('/srv/projects/Vivoapk/native-release-stage/0994990c024b159eebd44528041746f557596d27/ffmpeg/runtime/ffmpeg');count=0\\nfor p in Path('/proc').iterdir():\\n if not p.name.isdigit():continue\\n with contextlib.suppress(OSError):count+=int((p/'exe').resolve()==ff)\\nR['native_ffmpeg_count']=count\\nR['total_cache_media_files']=sum(1 for p in Path('/srv/projects/jellyfin-server/cache').rglob('*') if p.is_file() and p.suffix in ('.ts','.m4s','.m3u8','.mp4'))\\ndirectory=Path('/srv/projects/Vivoapk/run/provider-descriptors');valid=not directory.is_symlink() and directory.is_dir();files=[]\\nif valid:\\n ds=directory.stat();valid=ds.st_uid==pwd.getpwnam('vivoapksvc').pw_uid and stat.S_IMODE(ds.st_mode)==0o700\\n for p in directory.iterdir():\\n  st=p.lstat();valid=valid and re.fullmatch('[0-9a-f]{64}\\\\\\\\.json',p.name) is not None and stat.S_ISREG(st.st_mode) and st.st_nlink==1 and st.st_uid==ds.st_uid and stat.S_IMODE(st.st_mode)==0o600 and 0<st.st_size<=4*1024**2\\n  if not valid:break\\n  data=json.loads(p.read_bytes());body=data.get('body',{});items=body.get('items',{})\\n  valid=valid and set(data)=={'body','signature'} and set(body)=={'version','scope','issued','expires','items'} and 0<len(items)<=32768 and all(re.fullmatch('[0-9]{1,64}',k) and isinstance(v,list) and len(v)==2 and type(v[0]) is int and v[0] in (0,1) and type(v[1]) is bool for k,v in items.items())\\n  files.append(st.st_size)\\nR['descriptor_files']=len(files);R['descriptor_total_bytes']=sum(files);R['private_credential_free_descriptor_schema_valid']=valid and 0<len(files)<=2\\nplugin=Path('/srv/projects/jellyfin-server/data/plugins/VivoAPK Mega OTT Auth_0.1.0.0/Jellyfin.Plugin.VivoapkMegaAuth.dll')\\nR['expected_fast_stop_plugin_installed']=hashlib.sha256(plugin.read_bytes()).hexdigest()=='b058f358cdf727b39c0e5d7e35bed6dbc13df5a37b6db58ceae0541f0639240e'\\nR['observation_pass']=all(v=='active' for v in R['services'].values()) and R['expected_backend_source_active'] and R['private_credential_free_descriptor_schema_valid'] and R['expected_fast_stop_plugin_installed']\\nprint(json.dumps(R,separators=(',',':')))\\n\"],capture_output=True,text=True,timeout=60)\ntry:r=json.loads(p.stdout.strip())\nexcept Exception:r={'observation_pass':False,'details_suppressed':True}\nprint(json.dumps(r,separators=(',',':')))"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 480000,
+          "idle_timeout_ms": 479000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 26000
+          }
+        }
+      }
+    }
+  ]
+}
