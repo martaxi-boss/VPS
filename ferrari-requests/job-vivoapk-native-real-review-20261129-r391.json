@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r391",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 19,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r390 Movie opens authorized file200 then closes204 with no file/read and no ffprobe invocation. Inspected exact PrivateHlsLoopback.ProbeAsync: it rejects every finite MIME except video/mp4 before invoking ffprobe. PrivateMediaProbe also forces mov. Determine actual authorized source MIME/container from a bounded512-byte private file read and typed header signature; emit only allowlisted MIME/extension/container enum and dimensions from later probe, never raw data/URLs/credentials. Then implement explicitly bounded native container support and regressions; do not bypass authentication or fake MOV labels. Production remains unchanged.",
+    "evidence_sha256": [
+      "ac161f7ea74150e47099c3f0a4c6f0b48b79a167631ebd057df54c790191d75a"
+    ]
+  }
+}
