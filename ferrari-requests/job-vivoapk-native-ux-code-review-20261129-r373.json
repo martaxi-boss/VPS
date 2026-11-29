@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-ux-code-review-20261129-r373",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 3,
+  "turn": {
+    "task": "implementation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Source staging and production preservation are proven, but the native presentation gate for staged 2edfc668 failed: items were created without stored PresentationUniqueKey values and Jellyfin collapsed unrelated entities in normal grouped queries. Require the corrected presentation/series keys and the standard Seasons/Episodes navigation checks from 0553af3b, then rerun native two-owner queries and direct-ID denial before accepting implementation. Artwork route tests pass, but real artwork/guide rendering, bounded catalogue continuation, scan/restart and private native TV/movie/episode playback are still acceptance gates. Do not activate production or declare the visual product complete.",
+    "evidence_sha256": [
+      "171f98f877e136f959a89922460b0fa612004680412afc8e5e08d3f7a0b33aab"
+    ]
+  }
+}
