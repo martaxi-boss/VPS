@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r411",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 39,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Exactf1c ccc49f r410 complete:8 actual original-quality A/V cases, same native IDs general/Tizen, all Stop cache/grant0, two metadata-only prepared families ready/pending0. TVfirst/warm/TVfamily firstTS5.858/5.431/5.589s versus prior cold29s, a measured preparation improvement. Movie28.776/25.117/25.249/Tv25.652s and Episode23.656s remain slow despite explicit typed projection analysis limit. Real61133.921s, fixed preflight and all four exact3-payload reservation-safe rollback rounds passed; production unchanged. Newbuild46305053499/backend46305053519/UI46305053571/private-loopback46305053470 and independent lifecycle46305263080 passed; fullf1c46305053480 still running. Do not activate or claim finite speed solved. Require actual new native FFmpeg input limits/segment sizes/durations for H264-converted Movie and Episode, plus read-only tool/browser capability discovery for real-source visual validation; never expose credentials/URLs/raw commands. Source typed property may be lost in native normalization; diagnose rather than guessing. No full-provider/physical-client claim.",
+    "evidence_sha256": [
+      "aa70e0483f801329e6524f3408df435e3620e549a599b3b7711a860473fb0ba3"
+    ]
+  }
+}
