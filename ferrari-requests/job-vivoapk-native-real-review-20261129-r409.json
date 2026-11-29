@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r409",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 37,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r408 exact125b completes2 real cases and cleanup. Finite native FFmpeg really uses analyzeduration200M/probesize1G after typed probe; copied first4K segment18,508,412bytes/6.48s video, declared3s. Origin file38,688,390bytes/network29.904s, headers0.23-0.39s; TV locator headers22.537s before first byte, target22.603s. Thus partial playlist parsing cannot remove provider header generation and larger finite windows did not accelerate. New applicationf1c53800f284f3f48d0f93234cf7f3ccdcdead01 restores original pacing and full bounded locator cache, explicitly limits already-probed native encoder analysis1000ms, and lets only native guide opt into bounded background metadata preparation for both DNS families.2 coalesced jobs max, current family first, separate DB scopes/full current membership/DNS/format/credentials authorization; no media open/grant/reservation, only existing private signed route descriptors.116 focused backend tests and8 host-adapter tests pass locally. Full125b46302566587 now passed but remains a speed failure. Require exact new ordinary DLL/regression/real timing with evidence background jobs completed before using prepared TV, plus rollback and host preflight. No activation or physical-client/full-provider claim.",
+    "evidence_sha256": [
+      "1ac700d183809ee148cd6dbc0a5b8302a702da088d5f4473308de73cd2ff8a59"
+    ]
+  }
+}
