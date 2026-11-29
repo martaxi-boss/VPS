@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-recover-filtered-evidence-20261129-r414",
+  "kind": "ruflo-team",
+  "phase": "recover",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 41,
+  "task": "validation",
+  "acknowledge_risk": true,
+  "reason": "tools/list made the current response exceed the12MB per-turn evidence budget after probes ran. Preserve the original validation-40 stage. Recover only to export bounded selected schemas and sanitized completed probe results; do not replay media operations or delete any evidence."
+}
