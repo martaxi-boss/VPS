@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-source-preflight-20261129-r377",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess,json\np=subprocess.run(['sudo','-n','--','/srv/projects/Vivoapk/.venv/bin/python','-I','-B','-c',\"import hashlib,json,logging,sys,subprocess\\nfrom pathlib import Path\\nlogging.disable(logging.CRITICAL)\\nsys.path.insert(0,'/srv/projects/Vivoapk/native-release-stage/38e8cd6df8e05da34cae05b9bbcc67f91a368b04/backend/source/backend')\\nfrom app.config import Settings\\nfrom app.db import build_session_factory\\nfrom app.models import SubscriptionMapping\\nfrom app.clients.mega import MegaOTTClient\\nfrom app.clients.xtream import XtreamClient\\nR={'scope':'authorized_real_source_readonly_preflight','media_started':False,'production_activation':False,'secrets_emitted':False}\\nunits=('vivoapk-backend.service','jellyfin-pink.service','nginx.service','postgresql.service')\\ndef states():\\n return {u:subprocess.check_output(['systemctl','show',u,'-p','MainPID','-p','ActiveState'],text=True,timeout=6).strip() for u in units}\\nbefore=states()\\ntry:\\n settings=Settings(_env_file=['/root/project-secrets/VIVOAPK/backend-runtime.env','/root/project-secrets/VIVOAPK/native-media.env'])\\n with build_session_factory(settings.database_url)() as db:\\n  rows=[m for m in db.query(SubscriptionMapping).limit(500).all() if hashlib.sha256(m.username.casefold().encode()).hexdigest()=='27f3817eb2ec39d1e4967bd07f2dea3d37f114cb0dae3f22df09ec398a8ccb38']\\n  assert len(rows)==1\\n  m=rows[0]\\n  with MegaOTTClient(base_url=settings.mega_ott_api_base,token=settings.require_mega_token()) as mega:sub=mega.get_subscription(m.mega_subscription_id)\\n  assert sub.username==m.username and sub.password is not None\\n  origins={'general':sub.dns_link,'samsung_lg':sub.dns_link_for_samsung_lg or sub.dns_link}\\n  R['authoritative_family_hosts_distinct']=origins['general'].rstrip('/')!=origins['samsung_lg'].rstrip('/')\\n  R['families']={}\\n  class IdleAuth(XtreamClient):\\n   def _request(self,**kw):\\n    response=super()._request(**kw);self.active=None\\n    if response.status_code==200:\\n     raw=str(response.json().get('user_info',{}).get('active_cons',''))\\n     if raw.isdecimal() and len(raw)<6:self.active=int(raw)\\n    return response\\n  for family,origin in origins.items():\\n   x=IdleAuth()\\n   try:a=x.authenticate(dns_link=origin,username=sub.username,password=sub.password.get_secret_value())\\n   finally:x.close()\\n   R['families'][family]={'auth':a.code if a.code in ('SUCCESS','EXPIRED','DISABLED','INVALID_CREDENTIALS','UNAVAILABLE') else 'OTHER','idle':x.active==0}\\n  R['preflight_pass']=all(v['auth']=='SUCCESS' and v['idle'] for v in R['families'].values())\\nexcept Exception as e:R.update(preflight_pass=False,failure_type=type(e).__name__,details_suppressed=True)\\nfinally:R['production_services_preserved']=before==states()\\nprint(json.dumps(R,separators=(',',':')))\\n\"],capture_output=True,text=True,timeout=100)\ntry:r=json.loads(p.stdout.strip())\nexcept Exception:r={'preflight_pass':False,'details_suppressed':True,'exit_code':p.returncode}\nprint(json.dumps(r,separators=(',',':')))"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 480000,
+          "idle_timeout_ms": 479000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 26000
+          }
+        }
+      }
+    }
+  ]
+}
