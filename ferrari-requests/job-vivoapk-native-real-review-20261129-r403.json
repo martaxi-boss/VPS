@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r403",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 31,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Exact3315 ordinary DLL abf5d7 passed full46272934427, UI46272934437, build46272934434 and independent live/finite46300960735. r402 complete compact output confirms6 actual media cases including same IDs across general/Tizen:3840x2160 HEVC10 copy/copy for compatible client, required libx264/copy for H264-only, Episode/TV copy/copy with decoded A/V, every Stop cache/grant0 and all cleanup/production preservation. Real611 category reached256 at8.955s,512 at21.433s,611 at33.981s, stable192 checked IDs and anonymous denied. Four exact3-payload rollback rounds with and without new reservations passed helperbdc50. However actual first TS bytes took22.685-36.686sec: speed goal not yet met; require phase timings and cold/warm source comparison before deciding installation. Host adapter9404899 prepared, defaults read-only, activation blocked;8 local tests plus infraCI46301453696 passed. Next test must run pinned read-only host preflight and isolate actual phase latency, without speculative transport changes or production activation.",
+    "evidence_sha256": [
+      "ee6fb6b8099c910076e875a43a0be91a081591e89d2eb59257b190680d948671"
+    ]
+  }
+}
