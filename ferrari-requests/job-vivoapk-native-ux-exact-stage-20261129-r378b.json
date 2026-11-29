@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-ux-exact-stage-20261129-r378b",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 6,
+  "turn": {
+    "task": "implementation",
+    "role": "coder",
+    "kind": "rea-mcp",
+    "message": "Stage exact 646e1b56 source and ordinary plugin from successful build46256839842 using its immutable public-code blob and SHA256. Native gate46256839923 passed desktop/mobile native views, season/episode navigation, guide, scan/restart, actual metadata policy rollback, 300-item owner catalogues, renewal and failed/add/rename/remove refresh. The previous envelope was rejected before SSH because phase=turn does not accept top-level input; use only the existing supported no-input REA turn. No bridge change, runtime activation or media start.",
+    "mcp_requests": [
+      {
+        "method": "tools/call",
+        "params": {
+          "name": "capture_process_scenario",
+          "arguments": {
+            "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+            "arguments": [
+              "-c",
+              "import subprocess,json\np=subprocess.run(['sudo','-n','--','/srv/projects/Vivoapk/.venv/bin/python','-I','-B','-c',\"import ast,hashlib,json,tarfile,urllib.request,io,subprocess,sys,os,stat,zipfile\\nfrom pathlib import Path\\nCOMMIT=\\\"646e1b565044c1f70fa1605c88b1b5fefbce6e9d\\\"\\nstage=Path(\\\"/srv/projects/Vivoapk/native-presentation-stage\\\")/COMMIT\\nunits=(\\\"jellyfin-pink.service\\\",\\\"vivoapk-backend.service\\\",\\\"nginx.service\\\",\\\"postgresql.service\\\")\\ndef state():\\n return {u:subprocess.check_output([\\\"systemctl\\\",\\\"show\\\",u,\\\"-p\\\",\\\"MainPID\\\",\\\"-p\\\",\\\"ActiveState\\\"],text=True,timeout=6).strip() for u in units}\\nbefore=state()\\nR={\\\"production_activation\\\":False,\\\"media_started\\\":False,\\\"secrets_emitted\\\":False,\\\"commit\\\":COMMIT}\\ntry:\\n assert os.geteuid()==0\\n req=urllib.request.Request(\\\"https://api.github.com/repos/martaxi-boss/Vivoapk/git/blobs/c2c06d701e03854c2ffb57a7cd002c31cc8e2672\\\",headers={\\\"Accept\\\":\\\"application/vnd.github+json\\\",\\\"User-Agent\\\":\\\"VivoAPK-reviewed-plugin-stage\\\"})\\n with urllib.request.urlopen(req,timeout=30) as response:document=json.loads(response.read(1024*1024))\\n assert document[\\\"sha\\\"]==\\\"c2c06d701e03854c2ffb57a7cd002c31cc8e2672\\\" and document[\\\"encoding\\\"]==\\\"base64\\\"\\n import base64\\n payload=base64.b64decode(document[\\\"content\\\"])\\n assert hashlib.sha256(payload).hexdigest()==\\\"37cab32a91876fca46686478840b7fb02c322008cd42ee61e88b7d23af3345de\\\"\\n stage.mkdir(parents=True,exist_ok=True,mode=0o755)\\n assert not stage.is_symlink()\\n stage.chmod(0o755)\\n source=stage/\\\"source\\\"\\n if not source.exists():\\n  req=urllib.request.Request(\\\"https://codeload.github.com/martaxi-boss/Vivoapk/tar.gz/\\\"+COMMIT,headers={\\\"User-Agent\\\":\\\"VivoAPK-native-presentation-stage\\\"})\\n  with urllib.request.urlopen(req,timeout=45) as response:data=response.read(20*1024*1024+1)\\n  assert len(data)<=20*1024*1024\\n  with tarfile.open(fileobj=io.BytesIO(data),mode=\\\"r:gz\\\") as archive:\\n   members=archive.getmembers()\\n   assert len(members)<5000 and all(m.isfile() or m.isdir() for m in members)\\n   prefix=\\\"Vivoapk-\\\"+COMMIT+\\\"/\\\"\\n   assert all(m.name==\\\"Vivoapk-\\\"+COMMIT or m.name.startswith(prefix) for m in members)\\n   for m in members:\\n    relative=Path(m.name).parts[1:]\\n    assert \\\"..\\\" not in relative\\n    target=source.joinpath(*relative)\\n    if m.isdir():target.mkdir(parents=True,exist_ok=True)\\n    else:\\n     target.parent.mkdir(parents=True,exist_ok=True)\\n     target.write_bytes(archive.extractfile(m).read())\\n expected={\\\"Jellyfin.Plugin.VivoapkMegaAuth.dll\\\":\\\"3829b6dd7dfab009ae41bd7bcc186a1cdae9eb42cefd78c5650bfee8be31b1cb\\\",\\\"meta.json\\\":\\\"253dd2f2e9b2516a4b754874d03ae86d7d27d84e008f93f3a3bd3bfaf8ad4873\\\"}\\n plugin=stage/\\\"plugin\\\"\\n plugin.mkdir(exist_ok=True,mode=0o755)\\n with zipfile.ZipFile(io.BytesIO(payload)) as archive:\\n  assert set(archive.namelist())==set(expected) and archive.testzip() is None\\n  for name,digest in expected.items():\\n   data=archive.read(name)\\n   assert hashlib.sha256(data).hexdigest()==digest\\n   target=plugin/name\\n   if not target.exists():\\n    fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o444)\\n    with os.fdopen(fd,\\\"wb\\\") as f:f.write(data);f.flush();os.fsync(f.fileno())\\n   assert not target.is_symlink() and hashlib.sha256(target.read_bytes()).hexdigest()==digest\\n paths=[\\\"jellyfin-auth/Vivoapk.Jellyfin.Auth/VivoapkNativePresentation.cs\\\",\\\"jellyfin-auth/Vivoapk.Jellyfin.Auth/VivoapkNativeMetadataFilter.cs\\\",\\\"jellyfin-auth/Vivoapk.Jellyfin.Auth/VivoapkNativeLiveTvService.cs\\\",\\\"backend/app/main.py\\\",\\\"backend/app/clients/catalog.py\\\",\\\"backend/app/services/catalog.py\\\",\\\"infra/native_metadata_snapshot.py\\\",\\\"infra/tests/test_native_metadata_snapshot.py\\\"]\\n evidence={}\\n for path in paths:\\n  data=(source/path).read_bytes()\\n  if path.endswith(\\\".py\\\"):ast.parse(data)\\n  evidence[path]={\\\"sha256\\\":hashlib.sha256(data).hexdigest(),\\\"bytes\\\":len(data)}\\n config=(source/\\\"jellyfin-auth/Vivoapk.Jellyfin.Auth/PluginConfiguration.cs\\\").read_text()\\n assert \\\"public bool NativePresentation { get; set; } = false;\\\" in config\\n test=subprocess.run([\\\"/srv/projects/Vivoapk/.venv/bin/python\\\",\\\"-B\\\",\\\"-m\\\",\\\"unittest\\\",\\\"discover\\\",\\\"-s\\\",str(source/\\\"infra/tests\\\"),\\\"-p\\\",\\\"test_native_metadata_snapshot.py\\\"],cwd=source,capture_output=True,text=True,timeout=30)\\n assert test.returncode==0\\n for name,digest in {\\\"Jellyfin.Api.dll\\\":\\\"1d6e8bd140b2e52a479299da859f4c6e3e1cf73320f1880f00c6291b21fdf620\\\",\\\"Jellyfin.LiveTv.dll\\\":\\\"29ec1b3ccbe5b87a390218a56520de80999571e2ce11c1c3546bcf0df499d3d7\\\",\\\"MediaBrowser.Controller.dll\\\":\\\"9a91fcb5e0a34a819760f0ec8809f3f24209e6ac77acfbb3cb29ed6ef67a98be\\\"}.items():\\n  assert hashlib.sha256((Path(\\\"/srv/projects/jellyfin-server/current\\\")/name).read_bytes()).hexdigest()==digest\\n R.update(stage_pass=True,ordinary_plugin_sha256=expected[\\\"Jellyfin.Plugin.VivoapkMegaAuth.dll\\\"],build_ci=46256839842,native_ui_ci=46256839923,metadata_rollback_unit_pass=True,native_feature_default_off=True,pinned_production_core_matches_prior_passed_integration=True,source_evidence=evidence)\\nexcept Exception as ex:R.update(stage_pass=False,failure_type=type(ex).__name__,details_suppressed=True)\\nfinally:R[\\\"production_services_preserved\\\"]=before==state()\\nprint(json.dumps(R,separators=(\\\",\\\",\\\":\\\")))\\n\"],capture_output=True,text=True,timeout=160)\ntry:r=json.loads(p.stdout.strip())\nexcept Exception:r={'stage_pass':False,'details_suppressed':True,'exit_code':p.returncode}\nprint(json.dumps(r,separators=(',',':')))"
+            ],
+            "working_directory": "/srv/projects/skill-universal",
+            "timeout_ms": 480000,
+            "idle_timeout_ms": 479000,
+            "terminal": {
+              "columns": 150,
+              "rows": 40,
+              "scrollback": 100
+            },
+            "limits": {
+              "output_bytes": 26000
+            }
+          }
+        }
+      }
+    ]
+  }
+}
