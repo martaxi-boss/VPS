@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r395",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 23,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Inspected r394 stage and actual completed=true real evidence for exact ordinary266af067 DLL4f5e5002. Real Movie HEVC3840x2160@25/AAC decoded74video141audio; Episode88/130 and TV100/94; anonymous denied, all Stop/cache/backend-session0 and isolated schema/process/file/protected-service cleanup passed. Native UI266 also green46267082912; full integrated266 still pending. Movie test declared onlyH264, correctly requiring codec conversion; do not claim lossless HEVC copy or fast physical playback. Require a HEVC-capable Movie negotiation with actual decoded output dimensions/copy proof and cold/warm TV timings, followed by concrete exact-payload metadata/policy/binary rollback rehearsal before production. No activation in these validation rounds.",
+    "evidence_sha256": [
+      "6c0e3e77a828fd6fea6c93fb88624cace018860a1d4b5d4802273f0bc082bd98"
+    ]
+  }
+}
