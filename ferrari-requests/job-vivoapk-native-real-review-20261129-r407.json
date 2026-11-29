@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r407",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 35,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Exact125b bfd70e passes all8 real decode/quality/copy-required-conversion/Stop/owner-family cases, real611 continuation33.908s, four reservation-safe rollback rounds, and corrected read-only host preflight. UI46302566589 and independent exact-DLL46302716802 passed; private-loopback46302995905 passed after replacing a fixture assertion that mirrored the obsolete fixed second512KiB window with bounded contiguous delivery. Full125b46302566587 still running. Crucially finite window change did NOT improve real first TS: Movie26.035-27.571s, Episode28.586s; finite57operations165.94s/max4.848s. ColdTV28.870/Tizen29.881s, warm5.827s. Do NOT activate or claim speed solved. Next diagnostic must capture only numeric first-segment bytes/PTS duration, declaredEXTINF, actual FFmpeg input limits/HLS flags, and separated origin-header/body versus authorization time. Locator stream timing should identify whether delay precedes metadata bytes/target occurrence. All credentials/URLs remain private. Revert unsuccessful pacing change with eventual measured correction, without arbitrary new transport or weakened authorization.",
+    "evidence_sha256": [
+      "b6395ab735fa35ad112ea866f2086b2fb70cd4e1a241631e3a23736ab04376fa"
+    ]
+  }
+}
