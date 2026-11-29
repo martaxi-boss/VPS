@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r389",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 17,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r388 confirms real Episode decoded88video130audio, TV100video94audio; both Stop zero cache/sessions. Movie visible200, PlaybackInfo404 with guard=allowed, finite private file/open200 then close204. Authorized extension is present and valid. Failure is probing/negotiation, not missing item or source admission. Current probe forces MOV and rejects every finite subtitle track. Do not guess which limitation occurs: run diagnostic host-selected ffprobe wrapper that invokes exact pinned executable with identical arguments, forwards stdout/stderr unchanged in RAM, saves only allowlisted typed format/track observations and exit code. No raw metadata/URLs/logs/credentials, no production activation. Use fresh disposable isolation and preserve all cleanup.",
+    "evidence_sha256": [
+      "6d463b7890d1c49fda9bd48e39361bea7ac02cabae0500f5bd834202503dd3d3"
+    ]
+  }
+}
