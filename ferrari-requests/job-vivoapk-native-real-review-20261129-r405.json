@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r405",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 33,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r404 complete four-case cold/warm diagnostic passed quality/Stop/cleanup with production unchanged. Movie negotiation4.694/3.584s versus segment20.937/19.382s;56 file windows58.127s total/max1.99s. TV cold source metadata29.571s versus warm firstTS5.934s. Read-only host preflight stopped before mutation: old adapter path data/jellyfin.db differs from established data/data/jellyfin.db. Source125b0b0296b2aff2575851c592fd3a53a3c68f3d fixes host path, finishes cached provider lookup at received block containing authorized channel instead of unrelated playlist tail, and grows successful finite file delivery within existing4MiB bound toward4sec operation budget. Both pre/post entitlement checks and all source/DNS/membership validation remain.83 focused backend media/locator/descriptor tests and8 adapter tests passed locally. Fresh exact ordinary build, native full lifecycle/UI, real timing A/B and fixed host preflight required; do not activate production or claim speed gain yet.",
+    "evidence_sha256": [
+      "663a5b21e826821a91d3b37d411e752af1d2e050aa6bdcafa2818f082df76512"
+    ]
+  }
+}
