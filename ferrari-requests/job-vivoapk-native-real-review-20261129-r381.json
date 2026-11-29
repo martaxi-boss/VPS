@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r381",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 9,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Read actual r380 evidence: completed=false, checkpoint=native_startup, HTTP503 before subscriber login/media. Do not accept a green transport workflow as real playback. The line authenticated and was idle; private DB schema was created and removed, temporary processes/files were removed, production PIDs/socket/mount namespace stayed unchanged. Fix the disposable probe readiness: Jellyfin setup listener can respond before the full host replaces the socket. Add bounded retry only for explicit startup503 responses, report which startup action failed, then rerun the real native media gate. No production activation.",
+    "evidence_sha256": [
+      "41440306457d8b40de50aaff890699f8b365663ebe945757acf6371964262cd9"
+    ]
+  }
+}
