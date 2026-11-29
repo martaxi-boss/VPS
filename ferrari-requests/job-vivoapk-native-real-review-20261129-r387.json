@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r387",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 15,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r386 confirms Movie exists and is visible200 immediately before PlaybackInfo404. TV again decoded100video94audio with Stop2.288s and zero private cache/sessions. All backend requests200/204, no provider404 observed: refusal is before file admission. Require exact guard response header, safe metadata extension-presence audit and static backend route counters. Attempt all three independent media kinds despite one failure, retaining standard authorization. Do not change application merely to skip a failing real asset; identify root cause. All protected production identities and cleanup passed; no activation.",
+    "evidence_sha256": [
+      "cd224aa65bd1349d78c325b6dc53fa3e74b4cb5aa3c2397af292709a9b0106da"
+    ]
+  }
+}
