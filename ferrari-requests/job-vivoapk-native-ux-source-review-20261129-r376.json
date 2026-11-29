@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-ux-source-review-20261129-r376",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 5,
+  "turn": {
+    "task": "implementation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Reviewed the actual staged 35a8b4d evidence: source hashes and six offline metadata rollback tests pass, production service identities were unchanged. Later disposable native gate 878220e9/run46255403833 proves 300 movies with artwork per owner, scan/restart, actual database policy/favorite restoration, desktop/mobile cards and guide, expiry/disabled renewal. Implementation must now be restaged at the latest exact source: authorized movie/show information, complete-traversal stale metadata reconciliation and private tag-label filtering were added after 35a8b4d. The cc3e95d8 startup gate failed because anonymous responses attempted an empty user lookup; 646e1b56 fixes this but remains pending revalidation. Require green current source native views/season-episode UI, failed-refresh preservation/add-rename-remove, six-family native media decode and source-specific isolated Mega proof before promotion. No production activation approved by these results.",
+    "evidence_sha256": [
+      "182fc176df22134aacc60dc8d0afe811937142a579b3a7273312dbc766a39d6f"
+    ]
+  }
+}
