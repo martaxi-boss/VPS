@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-ux-design-20261129-r370",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 0,
+  "turn": {
+    "task": "design",
+    "role": "architect",
+    "kind": "submit",
+    "message": "Implement an opt-in native presentation without production activation. Create standard Movie/Series/Season/Episode entities under per-owner native collection physical folders, preserving original channel owner and external media descriptor; create real LiveTvChannel/LiveTvProgram entries and native service, supplying guarded media sources through the existing private HLS source scope. Use permanent slot reservations and native blocked-tag policy for all other 63 slots so global Live TV lists and direct item access are owner-isolated, including after restart; validate with two users and foreign IDs. Metadata sync must be bounded, cancelable, kept outside login and playback, fail without deleting a previously valid category, and never persist provider credentials/media URLs. Images require separately authorized safe fetch, not arbitrary remote URLs. Keep old channel available until native views and media regressions pass; enable only in disposable fixtures until real web/mobile screenshots, artwork/guide and rollback are accepted. Gate production on native queries, movie and episode playback, live channel switching/stop, logout/revocation and no credential leaks. Existing b24 plugin and 38e backend remain installed until these gates pass."
+  }
+}
