@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-ux-design-review-20261129-r371",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 1,
+  "turn": {
+    "task": "design",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "approved",
+    "message": "Source review confirms standard native models and callbacks exist in the pinned Jellyfin SDK. Global Live TV needs both query filtering and direct entity visibility; inherited blocked-slot tags must be proven on channel/program IDs and after guide refresh. Metadata scope must not become an alternate media authorization path. Canonical item IDs across device DNS families require current-client source selection and exact cache eviction during negotiated playback. Approve implementation only as disabled staging; production activation remains blocked until the stated owner, media, scan/restart, artwork/guide and visual gates pass.",
+    "evidence_sha256": [
+      "f7f591b6fb1bef6fb635701d1043ebbf9de2f8696808c2cbec8b030ae9e19c3b"
+    ]
+  }
+}
