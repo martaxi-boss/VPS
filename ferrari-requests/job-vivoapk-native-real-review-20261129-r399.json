@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-review-20261129-r399",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 27,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r398 staged exact25c89e9 DLLd11c86. First real Movie passed PlaybackInfo/HLS/segment200 but the fixture failed during bounded sampling before decoding/Stop: two original4K segments can exceed its12MiB cumulative cap. The test then kept its own published lease, so the per-owner guard correctly denied subsequent negotiations. Do not weaken source isolation or alter image quality to satisfy the fixture. Correct to one original segment with an explicit32MiB bound/truncation detection and always Stop any published binding in finally. Use exact supported Main10 profile spelling aliases from pinned StreamBuilder/ConditionProcessor. Rollback rehearsal separately failed its assumed2 source-path references; actual reviewed backend dropin has3. Retarget exactly those3 occurrences, inverse-verify all other bytes, preserve config fields/slots, then run automatic/explicit full metadata-policy-favourite rollback. All isolated cleanup and protected production checks passed. Current build/protocol/projection and native UI25 pass; full integrated25 remains required. No production activation.",
+    "evidence_sha256": [
+      "f9b4743ed28a1487603cd271662a54dac22aa5396ca65e8dda122124d291ccad"
+    ]
+  }
+}
