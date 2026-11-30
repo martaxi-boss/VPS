@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-pinned-pool-review-20261130-r422",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 49,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r421 exact f1c isolated per-file keepalive: Movie26.019s/Episode22.697s, quality/decode/Stop/cleanup passed, native probe1G/analyze1000000 unchanged. Pools closed2/2 each player, fresh DNS/auth unchanged; Movie30 and Episode16 actual peer connects indicate limited reuse. This does not resolve fast startup; do not deploy experimental pool. First29 encrypted screenshot chunks recovered with correct fixed size and SHA; remainder still needed, no plaintext published. Next read remaining26 chunks only and run controlled normal/reduced trusted typed ffprobe pairs in disposable runtime; metadata must match exactly and source dimensions/codecs/decode/Stop retained. No production changes or reduced quality.",
+    "evidence_sha256": [
+      "bf70051e44718a6a9494b78c7e44eef2cc732e2044ee0e6e94ef706cc76570cd"
+    ]
+  }
+}
