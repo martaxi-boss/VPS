@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-window-throughput-review-20261130-r474",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 101,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r473/run46455523299/evidence93406e verified. Exact28a ordinary4e6d8e compiled/native views/private bridge/full integration pass. New source really used measured1,597,202-byte windows,25 reads36,734,865bytes48.264s with50 fresh checks14.990s; initial minimum512KiB retained. Functional3840x2160/audio/native204 Stop/no errors/orphans/cache/prod protections passed. Sustained gate FAILED:20.0285s wall only4.385367s video, frame37.657s, encoder0.244-0.281x with median2.859 busy cores/4. Larger input windows alone do not fix required4K H264 conversion. Keep candidate unpromoted. Complete controlled second cell: same28a/DLL and windows, isolated official ultrafast/CRF23 config only, confirm actual flags and20s progress plus speed; never infer equality of visual quality from CRF or convert compatible sources needlessly.",
+    "evidence_sha256": [
+      "93406e23e2653e48c406e4719f4b50dc004795f4a4d8afd112e3bd82d8035963"
+    ]
+  }
+}
