@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-issued-target-review-20261130-r430",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 57,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r429 per-player issued-target continuation actually reduced peer connections to3 Movie/2 Episode and hit27/14 windows, but first TS27.473s/28.372s did NOT improve. Reject as startup fix; do not promote app cache/pool. Actual range measurements: Movie31.23MB fetched/29.69MB unique; Episode7.34MB fetched/4.19MB unique, duplicate3.15MB; neither source supplied a strong ETag (zero windows), so do not invent strong-validator guarantees for a byte cache. Source quality/decode/Stop/cleanup and production invariants passed. Corrected guide ciphertext first29 chunks recovered; finish final24 chunks and privately inspect screenshots. Also metadata-only supplier episode-artwork URL-presence booleans to determine whether generic thumbnail is missing import or missing upstream data. Next performance focus must address range over-reading/pacing with bounded fresh authorization, not repeat ineffective connection/probe flags. No production activation.",
+    "evidence_sha256": [
+      "174419dfc57f314f865a48e68f114a563786b3f1085e12c2180fe7b6579827cd"
+    ]
+  }
+}
