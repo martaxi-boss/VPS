@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-home-visibility-and-catalogue-progress-20261130-r499",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import json,subprocess\np=subprocess.run([\"sudo\",\"-n\",\"--\",\"/usr/bin/python3\",\"-I\",\"-B\",\"-c\",\"import json,os,re,sqlite3,subprocess,urllib.request,ssl,uuid\\nfrom pathlib import Path\\nfrom xml.etree import ElementTree as ET\\nJ=Path('/srv/projects/jellyfin-server')\\nR={'phase':'native_home_visibility','read_only':True,'credentials_accessed':False,'restarts':0}\\ndef q(db,sql,args=()):return db.execute(sql,args).fetchall()\\ndef spell(value):\\n if isinstance(value,bytes) and len(value)==16:\\n  return {value.hex(),uuid.UUID(bytes=value).hex,uuid.UUID(bytes_le=value).hex}\\n return {str(value).lower().replace('-','')}\\ndef mentions(value,ident):\\n s=(value.decode('utf-8','replace') if isinstance(value,bytes) else str(value)).lower().replace('-','')\\n return any(v and v in s for v in spell(ident))\\ntry:\\n states={}\\n for u in ('vivoapk-backend.service','jellyfin-pink.service','nginx.service','postgresql.service'):\\n  states[u]={'state':subprocess.check_output(['systemctl','show',u,'-p','ActiveState','--value'],text=True,timeout=8).strip(),'has_pid':int(subprocess.check_output(['systemctl','show',u,'-p','MainPID','--value'],text=True,timeout=8).strip())>0}\\n R['services']=states\\n db=sqlite3.connect('file:'+str(J/'data/data/jellyfin.db')+'?mode=ro',uri=True,timeout=8)\\n db.execute('PRAGMA query_only=ON')\\n R['native_items_by_type']=q(db,\\\"SELECT Type,count(*) FROM BaseItems WHERE CAST(Tags AS TEXT) LIKE '%vivoapk-native-v1%' OR Path LIKE '%/vivoapk-native/%' OR Path LIKE 'vivoapk-native:%' GROUP BY Type ORDER BY Type\\\")\\n R['all_items_by_relevant_type']=q(db,\\\"SELECT Type,count(*) FROM BaseItems WHERE Type LIKE '%Movie' OR Type LIKE '%Series' OR Type LIKE '%Season' OR Type LIKE '%Episode' OR Type LIKE '%LiveTvChannel' OR Type LIKE '%LiveTvProgram' OR Type LIKE '%CollectionFolder' GROUP BY Type ORDER BY Type\\\")\\n R['native_recent_item_dates']=q(db,\\\"SELECT max(DateCreated),max(DateModified) FROM BaseItems WHERE CAST(Tags AS TEXT) LIKE '%vivoapk-native-v1%' OR Path LIKE '%/vivoapk-native/%' OR Path LIKE 'vivoapk-native:%'\\\")[0]\\n collections=q(db,\\\"SELECT Id,Name,Type,Path,Data FROM BaseItems WHERE Type LIKE '%CollectionFolder' AND Name IN ('Filmes','Séries')\\\")\\n R['named_native_collection_types']=q(db,\\\"SELECT Name,Type,count(*) FROM BaseItems WHERE Name IN ('Filmes','Séries') GROUP BY Name,Type\\\")\\n users=q(db,\\\"SELECT Id,LastLoginDate FROM Users WHERE AuthenticationProviderId LIKE '%MegaAuthenticationProvider'\\\")\\n R['mega_users_count']=len(users)\\n R['visibility_preferences_summary']=[]\\n for uid,last_login in users[:64]:\\n  own=[row for row in collections if mentions(row[3],uid) or mentions(row[4],uid)]\\n  legacy=q(db,\\\"SELECT Id FROM BaseItems WHERE Type LIKE '%.Channel' AND (Name LIKE 'VivoAPK%' OR CAST(Data AS TEXT) LIKE '%VivoAPK%')\\\")\\n  prefs=q(db,\\\"SELECT Kind,Value FROM Preferences WHERE UserId=?\\\",(uid,))\\n  R['visibility_preferences_summary'].append({'last_login':last_login,'matching_native_collection_count':len(own),'native_movie_collections':sum(r[1]=='Filmes' for r in own),'native_series_collections':sum(r[1]=='Séries' for r in own),'preference_references':[{ 'kind':k,'native_collections_referenced':sum(mentions(v,r[0]) for r in own),'legacy_channels_referenced':sum(mentions(v,r[0]) for r in legacy)} for k,v in prefs if any(mentions(v,r[0]) for r in own) or any(mentions(v,r[0]) for r in legacy)]})\\n db.close()\\n logs=subprocess.check_output(['journalctl','-u','jellyfin-pink.service','--since','2026-11-30 17:48:00 UTC','--no-pager','-o','cat','-n','8000'],text=True,errors='replace',timeout=15)\\n R['catalogue_sync_error_classes']={}\\n for kind in re.findall(r'Native catalogue synchronization unavailable \\\\(([A-Za-z0-9_.]{1,100})\\\\)',logs):\\n  R['catalogue_sync_error_classes'][kind]=R['catalogue_sync_error_classes'].get(kind,0)+1\\n R['sync_complete_markers']=logs.count('Native catalogue traversal and enrichment completed')\\n R['sync_budget_markers']=logs.count('Native catalogue synchronization reached its time budget')\\n # Include only safe metadata; no log contents, token, personal identifiers or provider URLs.\\n try:\\n  with urllib.request.urlopen('https://serveriptv.duckdns.org/System/Info/Public',context=ssl.create_default_context(),timeout=12) as res:\\n   R['https_status']=res.status;R['jellyfin_version']=json.loads(res.read(65536)).get('Version')\\n except Exception as e:R['https_failure_type']=type(e).__name__\\n R['completed']=True\\nexcept Exception as e:\\n R['completed']=False;R['failure_type']=type(e).__name__\\nprint(json.dumps(R,sort_keys=True,default=str),flush=True)\\nraise SystemExit(0 if R['completed'] else 1)\\n\"],capture_output=True,text=True,timeout=80)\ntry: result=json.loads(p.stdout.strip())\nexcept ValueError: result={\"phase\":\"native_home_visibility\",\"completed\":False,\"failure_type\":\"no_safe_report\",\"exit\":p.returncode}\nprint(json.dumps(result,sort_keys=True),flush=True)\nraise SystemExit(p.returncode)"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 100000,
+          "idle_timeout_ms": 95000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 120
+          },
+          "limits": {
+            "output_bytes": 14000
+          }
+        }
+      }
+    }
+  ]
+}
