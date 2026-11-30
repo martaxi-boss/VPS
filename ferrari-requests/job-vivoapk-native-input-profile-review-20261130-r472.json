@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-input-profile-review-20261130-r472",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 99,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r471/run46412588813/evidence7fd25caf verified. Smaller finite probe JSON matched baseline on both sources but was SLOWER (Episode8.812->10.266s; Movie0.950->1.676s), reject probe tuning; compound baseline+candidate UI times are not speed comparisons.64 bounded reads delivered45,274,343 bytes in79.228s;128 original checks consumed29.214s.30 reads stuck512KiB; all requested sizes<=1,373,731. Current1-second adaptive target can fail to grow under fixed per-window network/check overhead. Encoder median2.6055 busy cores of4 visible, so CPU and input are both material; no proof hardware-only impossibility. Frame/audio/Stop/cleanup/prod gates passed. Next source candidate may retain initial512KiB/probe behavior and set a per-lease POST-PROBE playback minimum from observed original total bitrate*2seconds/8, bounded512KiB..4MiB. Keep exact byte windows and every before/after check, no caches/authorization weakening, no quality changes. Must compile/test exact new DLL, real source throughput and sustained playback before promotion.",
+    "evidence_sha256": [
+      "7fd25cafeddf110d6b94a246e28d08b4ab8efad365c44ef48247c078fc257119"
+    ]
+  }
+}
