@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-season-control-review-20261130-r448",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 75,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r447 pin/cleanup passed; official Web reaches season details with two native Play controls, but no anchor for episode GUID. Episode cards are handled by shipped client actions, so anchor assumption was invalid; no media requests or frame proof. Test native season Reproduzir (one authorized episode) and assert negotiated source ID matches that episode. Do not modify app or invent UI links. Production remains unchanged; acceptance blocked.",
+    "evidence_sha256": [
+      "8d9cd930356e10520bb0ecdbb2162fa20200580a47a29ab1d7ee1ad023af8501"
+    ]
+  }
+}
