@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-web-episode-pass-review-20261130-r462",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 89,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Functional official Episode PASS on exact47a/13b: r461 normal proxy/headers, Desktop+mobile real presented frames1280x720/audio decode, native206, Start/Progress/Stop204, pageerrors0, backend/cache0, all isolated cleanup/prod protections. Raw first_frame_seconds label wrongly contained performance.now milliseconds; normalized values are24.3853s/23.7934s, still startup blocker. Correct units in future harness, no rerun solely arithmetic. Pinned exact47 lifecycle46383096533 passed all3 modes with browser encodings, owned/foreign queue checks and watchdog. Continue actual official Movie+TV A/V and full candidate gates. No production activation/final acceptance.",
+    "evidence_sha256": [
+      "a9f6a91cbca3467a1b17f26c4a5702d04e24c7811c97ebb68e6f73f855facac8"
+    ]
+  }
+}
