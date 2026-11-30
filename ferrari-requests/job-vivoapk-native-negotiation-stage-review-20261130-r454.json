@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-negotiation-stage-review-20261130-r454",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 81,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r453 confirms selected-episode official POST PlaybackInfo, consistent owner and selectors, no duplicates/alternates, normal explicit MediaBrowser token, 18 direct profiles/3HLS profiles. Response404 has guard=allowed, so authentication/initial authorization passed; failure lies in native response projection/binding, not grounds to weaken auth. Add fixed safe response-shape and failure-stage diagnostics, compile ordinary candidate, repeat isolated official UI. Existing6734 full/synthetic gates remain green; no activation.",
+    "evidence_sha256": [
+      "a134d7838d603210c0f29aee840703f216da0d8a61af313774a8e3482f0a82d5"
+    ]
+  }
+}
