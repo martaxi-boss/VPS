@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-normal-cursor-review-20261130-r484",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 111,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Accept exact normal5bf51b0/backend digest0ef24d22, ordinary DLLacf45f95 with NO inline replacement. r483 completed true: original4K HEVC/AAC copy decode17.759s; native original DirectPlay8MiB206 in2.048s32.766Mb/s with anonymous/device denials and seek equality; official Web Episode desktop9.566s/mobile12.852s original720/audio/Start Progress Stop204. All4 response cursors closed/pending0, backend/cache0/orphans0, production preserved. Build/backend/private bridge/native UI/exact lifecycle passed; full integrated46463665264 still require final conclusion. Not physical-app certification or sustained incompatible4K H264 acceptance; offline CPU0.284x/0.549x remains separate hardware limit. Continue exact-source real catalogue continuation/completeness and read-only deployment preflight plus reservation-safe rollback rehearsal; no production activation yet.",
+    "evidence_sha256": [
+      "6566ef7ac007fb0afee203fc3873ec252bff7f9ecd67490cd16f0e4d1c42358a"
+    ]
+  }
+}
