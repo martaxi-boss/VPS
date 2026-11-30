@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-artwork-joint-release-preflight-20261130",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import json,subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import os,json,hashlib,subprocess,shutil,stat\\nfrom pathlib import Path\\nV=Path('/srv/projects/Vivoapk');J=Path('/srv/projects/jellyfin-server')\\nS=V/'backups/native-presentation'\\nP=J/'data/plugins/VivoAPK Mega OTT Auth_0.1.0.0/Jellyfin.Plugin.VivoapkMegaAuth.dll'\\nB=V/'native-presentation-stage/68f6496116c3ebcc24b222ea716b14bfdd1efd0a/source/backend'\\nR={'phase':'artwork_joint_release_preflight','completed':False,'production_activation':False,'restarts':0,'player_tests':0}\\ndef need(ok,reason):\\n if not ok: raise RuntimeError(reason)\\ndef sha(p):\\n with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()\\ndef prop(u,key):\\n return subprocess.check_output(['systemctl','show',u,'-p',key,'--value'],text=True,timeout=8).strip()\\ndef states():\\n return {u:(prop(u,'ActiveState'),prop(u,'MainPID')) for u in ('jellyfin-pink.service','vivoapk-backend.service','nginx.service','postgresql.service')}\\ntry:\\n before=states()\\n need(all(x[0]=='active' for x in before.values()),'service_not_active')\\n jf=before['jellyfin-pink.service'][1];bp=before['vivoapk-backend.service'][1]\\n R['active_plugin_pin']=sha(P)=='8be9da78a2f08d2b27a7ca423c0022562310e4218f9b7c895da05c374207df81'\\n R['backend_source_pin']=Path('/proc',bp,'cwd').resolve()==B\\n backend={str(p.relative_to(B)):sha(p) for p in B.rglob('*') if p.is_file() and '__pycache__' not in p.parts}\\n R['backend_digest_pin']=len(backend)==73 and hashlib.sha256(json.dumps(backend,sort_keys=True,separators=(',',':')).encode()).hexdigest()=='0ef24d225ce66dbc3afbce796b4b03ec9235c2fefbbb1eab86c2aaaf31bb7506'\\n rt=(J/'current').resolve()\\n pins={'Jellyfin.Api.dll':'6a960ae661b4cd9a902395889892217fecb18a9eca1ed724a7deeb2067964fe5','Jellyfin.LiveTv.dll':'23a22e68fbcb00b71ad3cc7434ba8efee2f8a8239595f0ccd0a575b3049a311d','MediaBrowser.Controller.dll':'ee148a49831f97c5dea8d3e96a6920c2cc7bc11ca9508fb9f437cd02ad978985'}\\n R['core_stock_pin']=rt==J/'releases/12.4/jellyfin' and all(sha(rt/k)==v for k,v in pins.items())\\n need(all(R[k] for k in ('active_plugin_pin','backend_source_pin','backend_digest_pin','core_stock_pin')),'active_release_changed')\\n journals=[]\\n for source in ('1526f9c4e0f7c359b2c4f1e31caa05fc86518fd4','ef3ec44bb375c2f2e8eaf15cebcbb7bc21a01e34'):\\n  p=S/source/'journal.json'\\n  need(p.is_file() and not p.is_symlink() and p.stat().st_uid==0,'untrusted_journal')\\n  value=json.loads(p.read_bytes())\\n  need(value.get('phase')=='committed' and value.get('source')==source,'journal_not_committed')\\n  need((p.parent/'snapshots'/value['snapshot']['snapshot']/'manifest.json').is_file(),'rollback_snapshot_missing')\\n  journals.append(True)\\n R['rollback_preserved']=all(journals)\\n total=sum(p.stat().st_size for tree in ('data','config') for p in (J/tree).rglob('*') if p.is_file())\\n R['metadata_snapshot_bytes']=total;R['free_bytes']=shutil.disk_usage(J).free\\n R['snapshot_budget_ok']=0<total<=2*1024**3 and R['free_bytes']>=max(6*1024**3,3*total+256*1024**2)\\n drop=Path('/etc/systemd/system/vivoapk-backend.service.d/90-vivoapk-native-release.conf')\\n R['backend_dropin_source_count']=drop.read_bytes().count(str(B.parent).encode())\\n # Check installed dependency without displaying command lines, environment,\\n # credentials, or account details. Execute as the existing service identity.\\n arg=Path('/proc',bp,'cmdline').read_bytes().split(b'\\\\x00')[0].decode()\\n executable=Path(arg)\\n user=prop('vivoapk-backend.service','User')\\n R['backend_python_identified']=executable.is_absolute() and executable.is_file() and executable.name.startswith('python') and bool(user) and user!='root'\\n if R['backend_python_identified']:\\n  q=subprocess.run(['runuser','-u',user,'--',str(executable),'-I','-B','-c',\\\"import json,importlib.metadata as m\\\\ntry:\\\\n from cryptography.hazmat.primitives.ciphers.aead import AESSIV\\\\n print(json.dumps({'aessiv':True,'version':m.version('cryptography')}))\\\\nexcept (ImportError,m.PackageNotFoundError):print(json.dumps({'aessiv':False,'version':None}))\\\"],capture_output=True,text=True,timeout=10)\\n  if q.returncode==0:\\n   d=json.loads(q.stdout);R['aessiv_available']=d['aessiv'];R['cryptography_version']=d['version']\\n  else:R['aessiv_available']=False\\n R['services_unchanged']=states()==before\\n need(R['services_unchanged'],'unexpected_service_change')\\n R['completed']=True\\nexcept Exception as e:\\n R['failure_type']=type(e).__name__\\n if isinstance(e,RuntimeError) and str(e).replace('_','').isalnum():R['reason']=str(e)\\nprint(json.dumps(R,separators=(',',':')),flush=True)\\nraise SystemExit(0 if R['completed'] else 1)\\n\"],capture_output=True,text=True,timeout=120)\ntry:result=json.loads(p.stdout.strip().splitlines()[-1])\nexcept (ValueError,IndexError):result={'phase':'artwork_joint_release_preflight','completed':False,'failure_type':'no_safe_report','exit':p.returncode}\nprint(json.dumps(result,separators=(',',':')),flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 150000,
+          "idle_timeout_ms": 149000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 12000
+          }
+        }
+      }
+    }
+  ]
+}
