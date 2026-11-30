@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-paired-throughput-review-20261130-r476",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 103,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r475/run46456489627/evidencea4d72b4d verified: exact28a input-window candidate plus actualultrafast/CRF23 remains FAILED.4K/audio/HLS/Start Progress Stop204, no errors/orphans, production preserved;20.024s wall advances9.238s only, readyState2, first frame38.671s, encoder0.355-0.408x.29 reads43,100,116 bytes57.131s;58 fresh checks18.416s, median2.588 CPU cores/4. Both encoding and transport remain material; do not claim isolated CPU impossibility or promote either experiment. Next decisive diagnostic may fetch ONE bounded<=32MiB original HEVC4K native HLS copy sample under actual fresh authorization, close native lease/cache first, then pipe that existing private in-memory sample into official FFmpeg CPU-only H264 veryfast/ultrafast with matching dimensions/CRF/rate limits and no network. Require numeric encoded media duration/frame count/wall throughput, no raw sample/logs in public output and full cleanup. Not physical official-client acceptance or user-visible playback caching.",
+    "evidence_sha256": [
+      "a4d72b4d6a52a8cc13f7f3e63f15420f25f95ffe5467f51f4752511f79900388"
+    ]
+  }
+}
