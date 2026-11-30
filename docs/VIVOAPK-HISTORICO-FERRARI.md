@@ -1,14 +1,9 @@
-# VivoAPK — arquivo de pedidos históricos Ferrari
+# VivoAPK — arquivo histórico e alinhamento pela regra única
 
-Higienização de 30/11/2026, depois da reposição do Jellyfin original r508. 498 pedidos históricos VivoAPK até r492 (13498818 bytes de conteúdo Git) foram retirados da árvore atual. **Não são apagados do histórico Git**; cada pedido e seu commit original continuam consultáveis em [árvore antes da limpeza](https://github.com/martaxi-boss/VPS/tree/7721ff00201eaa37cc76dc8346ff91f2af620464/ferrari-requests).
+Regra obrigatória: [Bootstrap atual](https://github.com/martaxi-boss/Vivoapk/blob/vivoapk/authorized-http-media-20261126/BOOTSTRAP.md). Não executar pedidos antigos nem recuperar DLL/protótipos/ensaios de player.
 
-Os pedidos r493 e posteriores, pedidos sem revisão numérica reconhecida e todos os pedidos dos demais projetos foram preservados. Os backups, artefactos de execução e dados da VPS não são removidos por esta alteração. O workflow Ferrari executa apenas pedidos novos (diff A); uma remoção histórica não é uma nova instrução de execução.
+Nesta limpeza foram retirados 74 pedidos históricos VivoAPK da árvore corrente (1191541 bytes). Permanecem no [histórico anterior](https://github.com/martaxi-boss/VPS/tree/5d878781b0b25cabe85b74d11d5c16c5dbf823a5/ferrari-requests). A limpeza anterior até r492 está preservada no [índice anterior](https://github.com/martaxi-boss/VPS/blob/5d878781b0b25cabe85b74d11d5c16c5dbf823a5/docs/VIVOAPK-HISTORICO-FERRARI.md).
 
-Produção atual:
-- [r508: restauração original Jellyfin](https://github.com/martaxi-boss/VPS/actions/runs/46521593674), relatório interno aprovado.
-- [r509: alinhamento e inventário](https://github.com/martaxi-boss/VPS/actions/runs/46522788591).
-- [Manifesto ativo VivoAPK](https://github.com/martaxi-boss/Vivoapk/blob/vivoapk/authorized-http-media-20261126/docs/ESTADO_PRODUCAO.md).
+Conservam-se apenas os pedidos de instalação confirmada r508/r513 e a operação de higiene/alinhamento r514. Pedidos e serviços de outros projetos não são tocados. Os backups, snapshots e cofre permanecem protegidos. A r514 não executa player, não instala código, não reinicia serviços e não elimina dados de produção; verifica os pins e coloca worktrees antigos comprovadamente desligados num arquivo protegido, se não houver referências ativas.
 
-Não reexecutar pedidos antigos nem usar versões de core adaptado como instalação atual. Manter as referências de recuperação e a fonte de produção pinada.
-
-O índice é documental e fica fora da pasta de pedidos executáveis. A primeira alteração de arquivo acionou a seleção de pedido, que recusou o ficheiro Markdown antes de SSH (run 46523206587). Nenhuma execução antiga foi enviada à VPS.
+Fonte de verdade do produto: [snapshot limpo 8706040a](https://github.com/martaxi-boss/Vivoapk/tree/8706040a9a148d4b069ab81598f4b6e3228edb64). Main é espelho da mesma árvore, sem merge de código antigo. A instalação continua pinada às revisões reais do manifesto.
