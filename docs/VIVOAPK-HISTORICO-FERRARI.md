@@ -10,3 +10,5 @@ Produção atual:
 - [Manifesto ativo VivoAPK](https://github.com/martaxi-boss/Vivoapk/blob/vivoapk/authorized-http-media-20261126/docs/ESTADO_PRODUCAO.md).
 
 Não reexecutar pedidos antigos nem usar versões de core adaptado como instalação atual. Manter as referências de recuperação e a fonte de produção pinada.
+
+O índice é documental e fica fora da pasta de pedidos executáveis. A primeira alteração de arquivo acionou a seleção de pedido, que recusou o ficheiro Markdown antes de SSH (run 46523206587). Nenhuma execução antiga foi enviada à VPS.
