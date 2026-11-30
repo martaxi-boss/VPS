@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-real-guide-review-20261130-r424",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 51,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Recovered all55 exact encrypted screenshot chunks, verified original file SHA256, RSA-OAEP unwrap, encrypt-then-MAC, AES decrypt and ZIP CRC/exact8 filenames privately. Human inspection finds REAL RELEASE BUG: programme titles still Base64, e.g channel/current and Guide grid display encoded labels. Native film posters, real series/season artwork/navigation, RTP1 logo and desktop/mobile layout render; next-up episode has generic thumbnail when supplier has none. Automated visible-programme assertion alone was insufficient. Fix bounded UTF8 Base64 guide title parsing with ordinary text compatibility, control/size limits, no recursive decoding; rerun actual Web guide later. r423 typed-probe experiment did NOT reach media: native catalogue stayed empty in50s, so no performance inference. All own cleanup and production invariants passed. Next extend only disposable catalogue wait with sanitized endpoint/error diagnostics to distinguish transient provider from harness; preserve host opt-in and exact f1c source. No production activation.",
+    "evidence_sha256": [
+      "7a3cd144de7d0b0dd9b99bf2ccdf3941abcdfc7445c7cdda117762c25ee2ceaf"
+    ]
+  }
+}
