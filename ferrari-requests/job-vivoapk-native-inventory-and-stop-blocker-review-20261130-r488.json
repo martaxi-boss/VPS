@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-inventory-and-stop-blocker-review-20261130-r488",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 115,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Accept read-only supplier inventory r487: Live128 categories/7859 unique rows, all known categories; VOD180 categories and Series116. Global VOD/Series lists fail existing bounded catalog client, so use already-existing per-category traversal and retain8MiB/20000 bounds; do not claim full native import. No media/writes; production/socket/namespace preserved. NEW RELEASE BLOCKER: integrated46463665264 failed native-presentation-live Stop second owner500/native_response after9 passing gates incl finite/progressive. Source cursor is finite-only; no causal attribution yet. Commit4465304 adds sanitized exception class/method diagnostics and6 two-owner Stop repetitions on SAME pinned5bf/acf ordinary DLL; no application modification. Wait exact repeated lifecycle result, diagnose actual native exception and correct root cause. No production activation.",
+    "evidence_sha256": [
+      "34187a5e79d969bf73ab51ade9b19a4e57fa9b2edb8fea1f77d88b6b59e585b4"
+    ]
+  }
+}
