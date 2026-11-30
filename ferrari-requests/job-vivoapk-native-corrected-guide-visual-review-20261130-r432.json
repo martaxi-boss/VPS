@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-corrected-guide-visual-review-20261130-r432",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 59,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "Corrected backend bfee612 guide captures privately recovered all53 chunks; SHA/RSA-OAEP/MAC/AES/ZIP verified and desktop/mobile Channels+Guide visually inspected: programme names now readable, no Base64. Film/series/season/episode native navigation and logo/poster views previously passed; guide visual defect fixed in isolated source, NOT production. Source-only episode audit confirms info.movie_image IS present for selected authorized episode (3-episode show), other image fields absent, series cover present. Generic episode thumbnail is missing implementation, not absent supplier data: implement owned-series/episode identity-based artwork through existing authorized bounded endpoint, no caller URL; queue bounded episode enrichment, test current auth/parent membership/DNS/image caps. Finite small-window candidate450ba75 created pending build/actual measurement; no speed claim. Preserve PINK/backups/source transport/prod; physical devices0 and full catalogue still uncertified.",
+    "evidence_sha256": [
+      "97b9653742cc9f24cc7de78a71d89d75ebf81836ef6de81ba4e99af9ee230635"
+    ]
+  }
+}
