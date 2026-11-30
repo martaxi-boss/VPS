@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-web-404-review-20261130-r452",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 79,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r451 proves native queue Episodes200 contains selected episode, Play control uncovered/enabled and actual PlaybackInfo404. Thus no longer a navigation issue; no media/frame acceptance. Exact6734 full integrated46342201267 now passed, latest full integrated46344831045 and pinned lifecycle46344831030 (filtered official queue, markers) passed. Need safe request-shape/guard diagnostic for actual official client vs strict selector/auth grammar; keep isolation, no URLs/tokens/body dumps or prod changes. Production unchanged.",
+    "evidence_sha256": [
+      "22dbf4a00d746f9efa58a62dd367fb40cd3055a5c14bf36364cb13fc459de9a6"
+    ]
+  }
+}
