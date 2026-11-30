@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-small-window-review-20261130-r434",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 61,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r433 exact ordinary450/2d4 DLL real64KiB experiment passed quality/4Kcopy-requiredconversion/720pdecode/Stop/cache/grantcleanup and production invariants, but Moviecopy27.157s,H26427.368s,Episode31.219s is not fast. Reject and restore exact original512KiB initial/minimum; do not deploy this pacing change. Prior attempts nativeprobe2M,typedprobe smaller,pool/redirect reuse also ineffective; no strong ETags available for validated byte-cache shortcut. Current implementation delta addresses proven supplier episode info.movie_image missing import: optional episode_id on existing authorized parent-series artwork endpoint, exact episode membership, existing DNS/image bounds, bounded fair episode/movie/channel/show enrichment.39 focused backend tests passed; C# compile, fair-queue regression, integrated and actual-source thumbnail validation pending. Corrected guide bfee already visually passed privately. Preserve PINK/backups and production; release stays blocked by finite startup and remaining acceptance.",
+    "evidence_sha256": [
+      "b3c2a0590918b73c103ea8ec63ebddc5f3853eb78408dcf5673acaa2249507f5"
+    ]
+  }
+}
