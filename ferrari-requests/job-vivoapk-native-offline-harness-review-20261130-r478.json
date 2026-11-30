@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-offline-harness-review-20261130-r478",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 105,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r477/run46457696580/evidencea84fb546 failed BEFORE CPU benchmark because pipe TS format.duration is unavailable. Correct only harness duration fallback to observed video packet span6.48s (minus0.5 margin, capped12), not guessed duration; no CPU capacity conclusion yet. Actual original HEVC10bit3840x2160/AAC copied both codecs and decoded correctly; bounded18,508,412B sample, Start sample31.166s, native copy job0.35-0.652x with near-zero encoder CPU, so input transport materially limits even no conversion. Stop3.79s/cache0/sessions0/orphans0 and all production/cleanup protections passed. Repeat CPU benchmark from RAM using measured packet timestamps; no new source/cache/auth change. Separately inspect prior keepalive/continuation experiments before proposing sequential cursor reuse; avoid repeating already rejected designs.",
+    "evidence_sha256": [
+      "a84fb54698408108527167662d9cb9366acd1f3d85ccfea57faac4541e16afac"
+    ]
+  }
+}
