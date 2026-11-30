@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-four-target-release-preflight-20261130-r495",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import json,subprocess\np=subprocess.run([\"sudo\",\"-n\",\"--\",\"/usr/bin/python3\",\"-I\",\"-B\",\"-c\",\"import hashlib,json,os,re,subprocess,tempfile,urllib.request\\nfrom pathlib import Path\\nCOMMIT=\\\"35d8269a178cb82d3d4d71284285404d6d3ae0bf\\\"\\nPINS={\\\"infra/native_presentation_transaction.py\\\":\\\"04d50c2ec1c347fca8b4b1fa443e3ffe9912b8a4\\\",\\\"infra/native_release_transaction.py\\\":\\\"9f0dc60038b4ad2613621236eb0ff4c3d2b51de6\\\",\\\"infra/native_metadata_snapshot.py\\\":\\\"bddb3d0754f293b06b66c8f9ff2ada08bf9827fa\\\",\\\"infra/tests/test_activate_native_presentation.py\\\":\\\"1ae11c0f0d937dcaff6655f55478e4681d7848c1\\\",\\\"infra/activate_native_presentation.py\\\":\\\"1f1e7a6ea2580774e8b9b1fdfcd18d8081e67eda\\\",\\\"infra/tests/test_native_presentation_transaction.py\\\":\\\"b669370e6db1370024d9c59c93fb76aa234650e2\\\",\\\"infra/tests/test_native_metadata_snapshot.py\\\":\\\"961f161914619bac467c1cf63ece8f8cf0cbe817\\\"}\\nROOT=Path('/srv/projects/Vivoapk')\\nUNITS=('vivoapk-backend.service','jellyfin-pink.service','nginx.service','postgresql.service')\\nENV={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C.UTF-8','HOME':'/root','PYTHONDONTWRITEBYTECODE':'1'}\\nR={'phase':'four_target_release_preflight','adapter_commit':COMMIT,'production_activation':False,'restarts':0,'provider_media_requests':0,'credentials_emitted':False}\\ndef states():\\n return {u:subprocess.check_output(['systemctl','show',u,'-p','MainPID','-p','ActiveState'],text=True,timeout=8,env=ENV).strip() for u in UNITS}\\ndef need(ok,reason):\\n if not ok:raise RuntimeError(reason)\\nbefore=None\\ntry:\\n need(os.geteuid()==0,'root_required')\\n before=states()\\n need(all('ActiveState=active' in s for s in before.values()),'production_not_healthy')\\n with tempfile.TemporaryDirectory(prefix='vivoapk-readonly-release-check-',dir=ROOT) as folder:\\n  base=Path(folder)\\n  for path,sha in PINS.items():\\n   url='https://raw.githubusercontent.com/martaxi-boss/Vivoapk/'+COMMIT+'/'+path\\n   req=urllib.request.Request(url,headers={'User-Agent':'VivoAPK-exact-release-preflight'})\\n   with urllib.request.urlopen(req,timeout=12) as res:data=res.read(1024*1024+1)\\n   need(0<len(data)<=1024*1024,'source_download_bound')\\n   need(hashlib.sha1(b'blob '+str(len(data)).encode()+b'\\\\0'+data).hexdigest()==sha,'source_blob_mismatch')\\n   dest=base/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(data)\\n  R['exact_adapter_source_verified']=True\\n  p=subprocess.run(['/usr/bin/python3','-B','-m','unittest','discover','-v','-s',str(base/'infra/tests')],cwd=base,capture_output=True,text=True,timeout=45,env=ENV)\\n  m=re.search(r'Ran (\\\\d+) tests? in ',p.stderr)\\n  R['unit_tests']=int(m.group(1)) if m else None\\n  R['unit_tests_pass']=p.returncode==0\\n  if p.returncode:\\n   R['failing_tests']=re.findall(r'^(?:FAIL|ERROR): ([a-zA-Z0-9_]+)',p.stderr,re.M)[:20]\\n   raise RuntimeError('release_unit_tests_failed')\\n  p=subprocess.run(['/usr/bin/python3','-B',str(base/'infra/activate_native_presentation.py'),'preflight'],cwd=base,capture_output=True,text=True,timeout=60,env=ENV)\\n  report=json.loads(p.stdout)\\n  R['preflight_pass']=report.get('preflight_pass') is True and report.get('exact_payload_count')==4 and report.get('source')=='68f6496116c3ebcc24b222ea716b14bfdd1efd0a'\\n  R['payload_count']=report.get('exact_payload_count')\\n  R['administrator_and_private_transport_preserved']=report.get('administrator_and_private_transport_preserved') is True\\n  if not R['preflight_pass']:\\n   R['preflight_failure_type']=report.get('failure_type')\\n   reason=report.get('reason')\\n   if isinstance(reason,str) and re.fullmatch('[a-z0-9_]{1,100}',reason):R['preflight_blocker']=reason\\n R['temporary_files_removed']=not base.exists()\\nexcept Exception as e:\\n R['failure_type']=type(e).__name__\\n if isinstance(e,RuntimeError) and re.fullmatch('[a-z0-9_]{1,100}',str(e)):R['blocker']=str(e)\\nfinally:\\n try:R['production_services_unchanged']=before is not None and before==states()\\n except Exception:R['production_services_unchanged']=False\\nR['completed']=all(R.get(k) is True for k in ('exact_adapter_source_verified','unit_tests_pass','preflight_pass','temporary_files_removed','production_services_unchanged'))\\nprint(json.dumps(R,sort_keys=True),flush=True)\\nraise SystemExit(0 if R['completed'] else 1)\\n\"],capture_output=True,text=True,timeout=210)\ntry: result=json.loads(p.stdout.strip())\nexcept ValueError: result={\"phase\":\"four_target_release_preflight\",\"completed\":False,\"failure_type\":\"no_safe_report\",\"exit\":p.returncode}\nprint(json.dumps(result,sort_keys=True),flush=True)\nraise SystemExit(p.returncode)"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 225000,
+          "idle_timeout_ms": 220000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 120
+          },
+          "limits": {
+            "output_bytes": 12000
+          }
+        }
+      }
+    }
+  ]
+}
