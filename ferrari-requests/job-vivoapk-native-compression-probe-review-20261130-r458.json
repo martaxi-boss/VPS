@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-compression-probe-review-20261130-r458",
+  "kind": "ruflo-team",
+  "phase": "turn",
+  "team_id": "vivoapk-native-ux-20261129",
+  "revision": 85,
+  "turn": {
+    "task": "validation",
+    "role": "reviewer",
+    "kind": "review",
+    "verdict": "changes_requested",
+    "message": "r457 repeats native200 then public404, no accepted playback. Quoted/escaped logger stage fields still absent in normalized evidence. Before further app changes, isolate browser response compression: same exact bca DLL/client/profile/auth, private test proxy removes Accept-Encoding ONLY for owned PlaybackInfo route. If response/frame recovers, this is causal HTTP-encoding evidence, not final production acceptance. Preserve auth/source/quality and report diagnostic variation explicitly; zero deployment.",
+    "evidence_sha256": [
+      "17f892275f26564dc591f6d25e6fc7ba9d531311b7470a13e899f17fddf0ea99"
+    ]
+  }
+}
