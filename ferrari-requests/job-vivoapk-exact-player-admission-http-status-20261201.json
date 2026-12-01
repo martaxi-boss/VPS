@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-exact-player-admission-http-status-20261201",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import json,subprocess,re,datetime\\nR=[]\\nfor start,end in [('2026-12-01 10:14:40','2026-12-01 10:15:05'),('2026-12-01 10:20:40','2026-12-01 10:21:05')]:\\n p=subprocess.run(['journalctl','--no-pager','-o','json','-u','vivoapk-backend.service','--since',start,'--until',end,'-n','200'],capture_output=True,text=True,timeout=12,check=True)\\n for line in p.stdout.splitlines():\\n  j=json.loads(line);msg=j.get('MESSAGE','')\\n  m=re.search(r'(POST|GET) (/(?:_internal/media/(?:file|hls)/[a-z-]+|v1/catalog/category-items|_internal/entitlement/status)) HTTP/1.[01]\\\" ([0-9]{3})',msg)\\n  if m:R.append({'at_utc':datetime.datetime.fromtimestamp(int(j['__REALTIME_TIMESTAMP'])/1000000,datetime.timezone.utc).isoformat(),'route':m[2],'status':int(m[3])})\\nprint(json.dumps(R),flush=True)\\n\"],capture_output=True,text=True,timeout=35)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 45000,
+          "idle_timeout_ms": 40000,
+          "limits": {
+            "output_bytes": 8000
+          }
+        }
+      }
+    }
+  ]
+}
