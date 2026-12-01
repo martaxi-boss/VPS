@@ -4,13 +4,41 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/lowcost-manual-price-revalidation-20261201.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/lowcost-manual-price-revalidation-20261201.yml'
 permissions:
   contents: read
 concurrency:
   group: lowcost-production-release
   cancel-in-progress: false
 jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Compile the exact embedded price review and check the remote shell syntax offline
+        run: |
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          import ast, subprocess
+          lines = Path('.github/workflows/lowcost-manual-price-revalidation-20261201.yml').read_text().splitlines()
+          start = next(i for i,l in enumerate(lines) if l.strip().endswith("<<'REMOTE'"))
+          end = next(i for i in range(start+1,len(lines)) if lines[i].strip()=='REMOTE')
+          remote = '\n'.join(l[10:] for l in lines[start+1:end])+'\n'
+          subprocess.run(['bash','-n'], input=remote, text=True, check=True)
+          a = remote.index("<<'PY'\n")+len("<<'PY'\n")
+          b = remote.index('\nPY\n',a)
+          tree = ast.parse(remote[a:b])
+          assert any(isinstance(n,ast.With) for n in ast.walk(tree))
+          print('PRICE_REVIEW_OFFLINE_SYNTAX=PASS')
+          PYTEST
   revalidate:
+    needs: validate
     if: github.repository == 'martaxi-boss/VPS' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 16
@@ -68,6 +96,7 @@ jobs:
           (cd "$BACKUP" && sha256sum before.dump > before.dump.sha256 && sha256sum -c before.dump.sha256 >/dev/null)
           pg_restore --list "$BACKUP/before.dump" >/dev/null
           echo PRICE_REVIEW_BACKUP=PASS
+          set +e
           runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PY'
           import hashlib, json, logging, re, time, subprocess
           from collections import Counter
@@ -236,9 +265,12 @@ jobs:
               print("\n".join(format_execution_metrics(client.execution_metrics)),flush=True)
               if stop or sum(old_after.values()):
                   print("PRICE_REVIEW_COMPLETE=PARTIAL",flush=True)
+              raise SystemExit(2)
               else:
                   print("PRICE_REVIEW_COMPLETE=PASS",flush=True)
           PY
+          review_exit=$?
+          set -e
           test "$(g rev-parse HEAD)" = "$EXPECTED"
           test -z "$(g status --porcelain=v1)"
           test "$ENV_SHA" = "$(sha256sum "$ENVFILE" | awk '{print $1}')"
@@ -246,4 +278,5 @@ jobs:
           systemctl is-active --quiet lowcost-europa.service
           nginx -t >/dev/null 2>&1
           echo PRICE_REVIEW_SOURCE_ENV_SERVICES=PASS
+          exit "$review_exit"
           REMOTE
