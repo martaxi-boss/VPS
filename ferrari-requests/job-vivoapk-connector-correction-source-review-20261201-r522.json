@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "vivoapk-connector-correction-source-review-20261201-r522",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-B",
+            "-c",
+            "import os,subprocess,tempfile,json,hashlib,shutil\nfrom pathlib import Path\nBASE='bd17ec273b68bc1609b20f5e33d9d245d0e9fd64'\nCANDIDATE='e837cc600b8742ed476aa572a33bed141920d45d'\nBRANCH='vivoapk/authorized-http-media-20261126'\nPREFIX='jellyfin-auth/Vivoapk.Jellyfin.Auth/'\nALLOWED={PREFIX+x for x in ('MegaResolverClient.cs','MegaAuthenticationProvider.cs','VivoapkLivePreviewChannel.cs','NativePlaybackLabFilter.cs','PrivateLiveRecovery.cs','PrivateNativeHls.cs','NativePrivatePlaybackMode.cs','ServiceRegistrator.cs')}|{'.github/workflows/vivoapk-jellyfin-auth-ci.yml','jellyfin-auth/Vivoapk.Jellyfin.Auth.Tests/Program.cs'}\nR={'completed':False,'production_mutations':0}\ndef need(x,name):\n if not x:raise RuntimeError(name)\ndef git(args,cwd=None,timeout=45):\n p=subprocess.run(['git','--no-pager','-c','protocol.file.allow=never']+args,cwd=cwd,env={**os.environ,'GIT_TERMINAL_PROMPT':'0','GIT_PAGER':'cat','PAGER':'cat'},capture_output=True,text=True,timeout=timeout)\n if p.returncode:raise RuntimeError('git_'+args[0].replace('-','_')+'_failed')\n return p.stdout\nfolder=None\ntry:\n with tempfile.TemporaryDirectory(prefix='vivoapk-reviewed-source-') as tmp:\n  folder=Path(tmp)\n  git(['clone','--quiet','--depth','4','--single-branch','--branch',BRANCH,'https://github.com/martaxi-boss/Vivoapk.git',str(folder/'repo')],timeout=55)\n  root=folder/'repo'\n  need(git(['rev-parse','HEAD'],root).strip()==CANDIDATE,'candidate_changed')\n  need(git(['diff','--check',BASE,CANDIDATE],root).strip()=='','diff_check')\n  names=set(git(['diff','--name-only',BASE,CANDIDATE],root).splitlines());need(names==ALLOWED,'unexpected_changed_files')\n  R['changed_files']=len(names);R['git_diff_check']=True;R['backend_unchanged']=not any(x.startswith('backend/') for x in names)\n  s=(root/PREFIX/'VivoapkLivePreviewChannel.cs').read_text()\n  pos=s.index('        // Private admission already revalidates')\n  after=s.index('        // Legacy non-private mode retains',pos)\n  block=s[pos:after]\n  need('NativePrivatePlaybackMode.Required' in block and 'CreateSourceAsync' in block and 'CategoryItemsAsync' not in block and 'SeriesDetailAsync' not in block,'private_admission_order')\n  need('HasCategory(snapshot, kind, categoryId)' in s[:pos] and 'PlaybackSessionAsync(snapshot, platform, cancellationToken)' in s[:pos],'local_scope_missing')\n  R['private_route_keeps_local_scope_and_backend_admission']=True\n  s=(root/PREFIX/'MegaResolverClient.cs').read_text();need(s.count('using var requestDeadline = RequestDeadline(')==6 and 'Timeout = System.Threading.Timeout.InfiniteTimeSpan' in s and 'session_expires_at' in s,'request_deadline_coverage')\n  R['bounded_request_paths']=6\n  s=(root/PREFIX/'PrivateLiveRecovery.cs').read_text();need('state.StopAbandoned = true' in s and 'state.Stopping && !explicitStop' in s and 'previous.Device != device' in s and '_states.Count + _negotiating.Count >= 2' in s,'stop_isolation_contract')\n  R['same_device_stop_handoff_and_capacity_preserved']=True\n  s=(root/PREFIX/'MegaAuthenticationProvider.cs').read_text();need('stage=incomplete_catalogue' in s and 'stage=snapshot_admission' in s and 'verified.ExpiresAt' in s,'login_gate')\n  R['login_requires_complete_catalogue']=True\n  s=(root/'.github/workflows/vivoapk-jellyfin-auth-ci.yml').read_text()\n  need('publish-verified-artwork-blob:' not in s and 'needs: build' in s and 'redirected.remove_header(\"Authorization\")' in s,'workflow_handoff')\n  R['obsolete_one_shot_handoff_removed']=True\n  need(git(['status','--porcelain'],root).strip()=='','dirty_review')\n  R['source']=CANDIDATE\n R['temporary_checkout_removed']=not folder.exists()\n R['completed']=R['temporary_checkout_removed']\nexcept Exception as e:\n R['failure_type']=type(e).__name__\n if isinstance(e,RuntimeError) and str(e).replace('_','').isalnum():R['blocker']=str(e)\nprint(json.dumps(R,separators=(',',':')),flush=True)\nraise SystemExit(0 if R['completed'] else 1)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 120000,
+          "idle_timeout_ms": 119000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 16000
+          }
+        }
+      }
+    }
+  ]
+}
