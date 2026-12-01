@@ -1,0 +1,58 @@
+name: Archive completed manual price review refs
+on:
+  pull_request:
+    branches: [main]
+    types: [opened]
+    paths:
+      - '.github/workflows/archive-price-review-refs-once-20261201.yml'
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  tidy:
+    if: github.repository == 'martaxi-boss/VPS' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'chore/archive-price-review-refs-20261201' && github.event.pull_request.user.login == 'martaxi-boss'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+      - name: Archive only the two exact merged price-review branches
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const targets=[
+              [525,'ops/lowcost-manual-price-revalidation-20261201','df1919f74768a4ae81d9f57a9e1476481406bc49','c0ac989084853e2a33cdd4d9d4d05b0b2422e646'],
+              [526,'chore/retire-lowcost-price-review-20261201','54fcb7e508e6a0ca5c4edc946baf186f84411c23','c17afef8a00418392dcee21e2eeeeef931e02ab1']
+            ];
+            const ref=async name=>{
+              try{return (await github.rest.git.getRef({owner,repo,ref:name})).data.object.sha;}
+              catch(e){if(e.status===404)return null;throw e;}
+            };
+            for(const [number,name,sha,merged] of targets){
+              const p=(await github.rest.pulls.get({owner,repo,pull_number:number})).data;
+              if(!p.merged || p.head.ref!==name || p.head.sha!==sha || p.head.repo?.full_name!==owner+'/'+repo || p.base.ref!=='main' || p.merge_commit_sha!==merged)throw Error('PR evidence mismatch');
+              const cmp=(await github.rest.repos.compareCommitsWithBasehead({owner,repo,basehead:'main...'+merged})).data;
+              if(cmp.ahead_by!==0)throw Error('Merge not in main');
+              const b=(await github.rest.repos.getBranch({owner,repo,branch:name})).data;
+              if(b.protected || b.commit.sha!==sha)throw Error('Branch protected or moved');
+              const open=await github.paginate(github.rest.pulls.list,{owner,repo,state:'open',per_page:100});
+              if(open.some(q=>q.head.repo?.full_name===owner+'/'+repo && q.head.ref===name || q.base.repo?.full_name===owner+'/'+repo && q.base.ref===name))throw Error('Open PR uses branch');
+              const tag='archive/lowcost-price-review-20261201/'+name;
+              if(await ref('tags/'+tag)!==null)throw Error('Archive tag already exists');
+              await exec.exec('git',['fetch','--no-tags','--depth=1','origin','refs/heads/'+name]);
+              const fetched=await exec.getExecOutput('git',['rev-parse','FETCH_HEAD']);
+              if(fetched.stdout.trim()!==sha || await ref('heads/'+name)!==sha)throw Error('Branch changed');
+              await exec.exec('git',['push','--atomic','--force-with-lease=refs/heads/'+name+':'+sha,'--force-with-lease=refs/tags/'+tag+':','origin',sha+':refs/tags/'+tag,':refs/heads/'+name]);
+              if(await ref('heads/'+name)!==null || await ref('tags/'+tag)!==sha)throw Error('Archive readback mismatch');
+              core.info('PRICE_REVIEW_ARCHIVED='+name);
+            }
+            const pr=context.payload.pull_request;
+            const current=(await github.rest.pulls.get({owner,repo,pull_number:pr.number})).data;
+            if(current.head.sha!==pr.head.sha || current.head.ref!=='chore/archive-price-review-refs-20261201' || current.merged)throw Error('Cleanup PR changed');
+            await github.rest.pulls.update({owner,repo,pull_number:pr.number,state:'closed'});
+            await exec.exec('git',['push','--force-with-lease=refs/heads/chore/archive-price-review-refs-20261201:'+pr.head.sha,'origin',':refs/heads/chore/archive-price-review-refs-20261201']);
+            if(await ref('heads/chore/archive-price-review-refs-20261201')!==null)throw Error('Temporary cleanup branch still present');
+            core.info('PRICE_REVIEW_HYGIENE=PASS');
