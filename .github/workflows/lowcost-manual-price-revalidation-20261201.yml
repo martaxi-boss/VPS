@@ -265,7 +265,7 @@ jobs:
               print("\n".join(format_execution_metrics(client.execution_metrics)),flush=True)
               if stop or sum(old_after.values()):
                   print("PRICE_REVIEW_COMPLETE=PARTIAL",flush=True)
-              raise SystemExit(2)
+                  raise SystemExit(2)
               else:
                   print("PRICE_REVIEW_COMPLETE=PASS",flush=True)
           PY
