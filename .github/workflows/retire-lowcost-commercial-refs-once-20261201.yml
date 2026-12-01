@@ -1,0 +1,58 @@
+name: Retire verified commercial deployment refs
+on:
+  pull_request:
+    branches: [main]
+    types: [opened]
+    paths:
+      - '.github/workflows/retire-lowcost-commercial-refs-once-20261201.yml'
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  tidy:
+    if: github.repository == 'martaxi-boss/VPS' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'chore/retire-lowcost-commercial-publish-refs-20261201' && github.event.pull_request.user.login == 'martaxi-boss'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+      - name: Verify and archive only the two integrated heads
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {owner,repo}=context.repo;
+            const targets=[
+              [522,'ops/lowcost-commercial-publish-20261201','ba0773d89a529cd26d6cc5059fbd29b6986069d0','5555d0990c14230966d3a9969be974bac3b4429e'],
+              [523,'chore/lowcost-commercial-publish-hygiene-20261201','54506c1dcf39e23f51514947497baf066eee9cd5','b8feb1112e648ddb117f5d4bac774227e48a166a']
+            ];
+            const ref=async name=>{
+              try{return (await github.rest.git.getRef({owner,repo,ref:name})).data.object.sha;}
+              catch(e){if(e.status===404)return null;throw e;}
+            };
+            for(const [number,name,sha,merged] of targets){
+              const p=(await github.rest.pulls.get({owner,repo,pull_number:number})).data;
+              if(!p.merged || p.head.ref!==name || p.head.sha!==sha || p.head.repo?.full_name!==owner+'/'+repo || p.base.ref!=='main' || p.merge_commit_sha!==merged)throw Error('PR evidence mismatch');
+              const cmp=(await github.rest.repos.compareCommitsWithBasehead({owner,repo,basehead:'main...'+merged})).data;
+              if(cmp.ahead_by!==0)throw Error('Merge not in main');
+              const b=(await github.rest.repos.getBranch({owner,repo,branch:name})).data;
+              if(b.protected || b.commit.sha!==sha)throw Error('Branch protected or moved');
+              const open=await github.paginate(github.rest.pulls.list,{owner,repo,state:'open',per_page:100});
+              if(open.some(q=>q.head.repo?.full_name===owner+'/'+repo && q.head.ref===name || q.base.repo?.full_name===owner+'/'+repo && q.base.ref===name))throw Error('Open PR uses branch');
+              const tag='archive/lowcost-commercial-20261201/'+name;
+              if(await ref('tags/'+tag)!==null)throw Error('Archive tag already exists');
+              await exec.exec('git',['fetch','--no-tags','--depth=1','origin','refs/heads/'+name]);
+              const fetched=await exec.getExecOutput('git',['rev-parse','FETCH_HEAD']);
+              if(fetched.stdout.trim()!==sha || await ref('heads/'+name)!==sha)throw Error('Branch changed');
+              await exec.exec('git',['push','--atomic','--force-with-lease=refs/heads/'+name+':'+sha,'--force-with-lease=refs/tags/'+tag+':','origin',sha+':refs/tags/'+tag,':refs/heads/'+name]);
+              if(await ref('heads/'+name)!==null || await ref('tags/'+tag)!==sha)throw Error('Archive readback mismatch');
+              core.info('LOWCOST_MERGED_REF_ARCHIVED='+name);
+            }
+            const pr=context.payload.pull_request;
+            const current=(await github.rest.pulls.get({owner,repo,pull_number:pr.number})).data;
+            if(current.head.sha!==pr.head.sha || current.head.ref!=='chore/retire-lowcost-commercial-publish-refs-20261201' || current.merged)throw Error('Cleanup PR changed');
+            await github.rest.pulls.update({owner,repo,pull_number:pr.number,state:'closed'});
+            await exec.exec('git',['push','--force-with-lease=refs/heads/chore/retire-lowcost-commercial-publish-refs-20261201:'+pr.head.sha,'origin',':refs/heads/chore/retire-lowcost-commercial-publish-refs-20261201']);
+            if(await ref('heads/chore/retire-lowcost-commercial-publish-refs-20261201')!==null)throw Error('Temporary cleanup branch still present');
+            core.info('LOWCOST_RELEASE_REF_HYGIENE=PASS');
