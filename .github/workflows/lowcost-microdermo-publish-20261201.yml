@@ -61,6 +61,7 @@ jobs:
           from urllib import request, error
           django.setup()
           from django.core.management import call_command
+          from django.core.management.base import CommandError
           from django.db import transaction
           from django.db.models import Max
           from apps.catalog.models import Offer, OfferObservation, OfferFamilyPlacement, OfferClick, ProductFamily
@@ -121,6 +122,7 @@ jobs:
                       assert removed_count == 8
                       next_order = (locked.aggregate(value=Max('display_order'))['value'] or 0) + 1
                       for index, (pid, link) in enumerate(EXPECTED):
+                          print('MICRO_PUBLISH_PRODUCT_START=' + pid, flush=True)
                           call_command('publish_owner_affiliate_link', link, family=SLUG, verbosity=0)
                           offer = Offer.objects.get(source=Offer.Source.ALIEXPRESS_OWNER, external_product_id=pid)
                           assert offer.affiliate_url == link
@@ -215,8 +217,19 @@ jobs:
                           Offer.objects.filter(pk__in=new_ids.values()).update(owner_hidden=True, is_active=False)
                       print('MICRO_COMPENSATING_ROLLBACK=PASS original_placements_restored=8 new_offers_hidden=8')
                   else:
+                      assert list(OfferFamilyPlacement.objects.filter(product_family=family).order_by('pk').values()) == before
+                      assert list(Offer.objects.filter(pk__in=old_ids).order_by('pk').values()) == offers_before
+                      assert Offer.objects.count() == existing_offer_count
                       print('MICRO_TRANSACTION_ROLLED_BACK=PASS')
                   print('MICRO_FAILURE_TYPE=' + type(exc).__name__)
+                  if isinstance(exc, CommandError):
+                      print('MICRO_FAILURE_VALIDATION=' + str(exc))
+                  cause = exc.__cause__
+                  while cause is not None:
+                      print('MICRO_FAILURE_CAUSE_TYPE=' + type(cause).__name__)
+                      if isinstance(cause, error.HTTPError):
+                          print('MICRO_FAILURE_HTTP_STATUS=' + str(cause.code))
+                      cause = cause.__cause__
                   raise SystemExit('MICRO_CATEGORY_OPERATION_FAILED')
           PY
           test "$(sha256sum "$ENVFILE" | awk '{print $1}')" = "$ENV_SHA"
