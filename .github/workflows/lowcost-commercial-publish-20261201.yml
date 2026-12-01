@@ -38,7 +38,7 @@ jobs:
             -o ConnectTimeout=20 -o ServerAliveInterval=15 \
             ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
           set -Eeuo pipefail
-          umask 077
+          umask 022
           export GIT_TERMINAL_PROMPT=0
           ROOT=/srv/projects/lowcost-europa
           OLD_EXPECTED=b3d99a03b3b916929d78543b433a1cc546bfbbd9
@@ -68,6 +68,7 @@ jobs:
           test ! -L "$ROOT/private/ops/deploy-backups-archived-20261201"
           BACKUP="$ROOT/private/ops/deploy-backups-archived-20261201/commercial-seo-$(date -u +%Y%m%dT%H%M%SZ)"
           install -d -m 700 "$BACKUP"
+          umask 077
           printf '%s\n' "$OLD" > "$BACKUP/source-before.sha"
           g archive "$OLD" apps/storefront/seo_editorial.py apps/storefront/tests/test_seo_editorial_pt.py | gzip > "$BACKUP/source-before.tar.gz"
           sha256sum "$BACKUP/source-before.tar.gz" > "$BACKUP/source-before.sha256"
@@ -81,6 +82,7 @@ jobs:
           BASE = 'https://www.lowcost-europa.eu'
           COUNTS = {'cavitacao-rf-vacuum-corpo': 20, 'hydrodermoabrasao-aqua-facial-multifuncoes': 20, 'pressoterapia-vacuum-drenagem': 17, 'hifu': 17, 'diodo-laser-remocao-tatuagens-pigmentacao': 16}
           TITLES = {'hydrodermoabrasao-aqua-facial-multifuncoes': 'Microdermoabrasão e Aqua Facial | Lowcost Europa', 'pressoterapia-vacuum-drenagem': 'Máquinas de Pressoterapia e RF Tecar | Lowcost Europa', 'hifu': 'Máquinas HIFU e EMS para Estética | Lowcost Europa', 'diodo-laser-remocao-tatuagens-pigmentacao': 'Laser Díodo e Remoção de Tatuagens | Lowcost Europa'}
+          DESCRIPTIONS = {'hydrodermoabrasao-aqua-facial-multifuncoes': 'Compare equipamentos de microdermoabrasão, hidrodermoabrasão e Aqua Facial. Consulte preços observados, ponteiras, consumíveis e condições do vendedor.', 'pressoterapia-vacuum-drenagem': 'Compare preços observados de máquinas de pressoterapia e RF Tecar. Confirme a tecnologia, os acessórios e as condições de assistência junto do vendedor.', 'hifu': 'Compare preços observados de máquinas HIFU e EMS para estética profissional. Confirme cartuchos, aplicadores e condições de compra para Portugal.', 'diodo-laser-remocao-tatuagens-pigmentacao': 'Compare equipamentos de laser de díodo e remoção de tatuagens ou pigmentos. Confirme a finalidade, os requisitos técnicos e as condições do vendedor.'}
           class Page(HTMLParser):
               def __init__(self):
                   super().__init__(); self.title=[]; self.in_title=False; self.description=''; self.canon=[]; self.alts={}; self.noindex=False; self.cards=[]; self.go=[]; self.shares=[]; self.images=[]
@@ -116,7 +118,9 @@ jobs:
                       slug=parts[2]; n=COUNTS[slug]; assert len(p.cards)==len(p.go)==len(p.shares)==len(p.images)==n, path
                       assert all(c[0] and c[2] and c[3]=='EUR' for c in p.cards),path
                       locale_ids[parts[0]].extend(c[0] for c in p.cards)
-                      if mode=='after' and parts[0]=='pt' and slug in TITLES: assert ''.join(p.title).strip()==TITLES[slug], path
+                      if mode=='after' and parts[0]=='pt' and slug in TITLES:
+                          assert ''.join(p.title).strip()==TITLES[slug], path
+                          assert p.description==DESCRIPTIONS[slug], path+' description'
                   result[u]={'canonical':p.canon,'alternates':p.alts,'cards':p.cards,'go':p.go,'shares':p.shares,'images':p.images,'title':''.join(p.title).strip(),'description':p.description}
               for ids in locale_ids.values(): assert len(ids)==len(set(ids))==90
               for u,p in result.items():
