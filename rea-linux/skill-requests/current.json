@@ -1,20 +1,9 @@
 {
-  "request_id": "rea-sevelora-crossbrowser-20261122-preflight-01",
+  "request_id": "rea-lowcost-sitemap-tools-20261201-01",
   "mcp_requests": [
     {
-      "method": "tools/call",
-      "params": {
-        "name": "capture_process_scenario",
-        "arguments": {
-          "executable": "/usr/bin/python3",
-          "arguments": [
-            "-c",
-            "import os,json,stat,subprocess\nfrom pathlib import Path\nroot=Path('/srv/projects/Sexshop')\npaths=['/srv/projects/Sexshop','/srv/projects/Sexshop/current','/srv/projects/Sexshop/data/catalog.json','/srv/projects/Sexshop/current/apps/ecommerce-shop-demo/src/components/sevelora-product-card.tsx','/srv/projects/Sexshop/current/overrides/apps/ecommerce-shop-demo/src/components/sevelora-product-card.tsx']\ndef describe(s):\n p=Path(s)\n try:\n  st=p.lstat()\n  return {'exists':True,'type':('symlink' if p.is_symlink() else 'dir' if p.is_dir() else 'file'),'owner_uid':st.st_uid,'size':st.st_size,'link_target':os.readlink(p) if p.is_symlink() else None}\n except OSError as e:return {'exists':False,'error':str(e)[:100]}\ndef cmd(c):\n try:\n  x=subprocess.run(c,capture_output=True,text=True,timeout=15)\n  return {'exit':x.returncode,'stdout':x.stdout[-700:],'stderr':x.stderr[-350:]}\n except Exception as e:return {'error':type(e).__name__+': '+str(e)[:110]}\nurls=['https://sevelora.eu/','https://sevelora.eu/catalogo','https://www.sevelora.eu/']\ntests={u:cmd(['/usr/bin/curl','--silent','--show-error','--location','--max-time','12','--output','/dev/null','--write-out','code=%{http_code} final=%{url_effective} tls=%{ssl_verify_result} redirects=%{num_redirects}',u]) for u in urls}\nout={'mode':'READ_ONLY','paths':{p:describe(p) for p in paths},'service':cmd(['/usr/bin/systemctl','show','sexshop.service','--property=LoadState,ActiveState,FragmentPath','--no-pager']),'public_http':tests}\nprint(json.dumps(out,sort_keys=True))\n"
-          ],
-          "timeout_ms": 60000,
-          "idle_timeout_ms": 30000
-        }
-      }
+      "method": "tools/list",
+      "params": {}
     }
   ]
 }
