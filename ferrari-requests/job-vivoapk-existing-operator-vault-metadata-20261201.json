@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-existing-operator-vault-metadata-20261201",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import json,os,stat\\nfrom pathlib import Path\\np=Path('/root/project-secrets/VIVOAPK')\\nR={'mode':'read_only','scope':'existing_vivoapk_vault','files':[]}\\nfor f in sorted(p.iterdir()):\\n s=f.lstat()\\n if stat.S_ISREG(s.st_mode) and not f.is_symlink():R['files'].append({'name':f.name,'bytes':s.st_size})\\nprint(json.dumps(R,separators=(',',':')))\\n\"],capture_output=True,text=True,timeout=10)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 20000,
+          "idle_timeout_ms": 15000,
+          "limits": {
+            "output_bytes": 6000
+          }
+        }
+      }
+    }
+  ]
+}
