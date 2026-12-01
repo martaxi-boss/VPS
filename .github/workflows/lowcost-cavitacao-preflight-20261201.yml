@@ -1,0 +1,108 @@
+name: Lowcost Cavitacao read-only addition preflight 20261201
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-cavitacao-preflight-20261201.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-cavitacao-manual-replacement
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Inspect category capacity and four supplied links without catalog changes
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          chmod 600 "$RUNNER_TEMP/kh"
+          [[ "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" == 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc' ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          ROOT=/srv/projects/lowcost-europa
+          ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
+          test -s "$ENVFILE" && test ! -L "$ENVFILE" && test -d "$ROOT/.git"
+          test -z "$(git -c safe.directory="$ROOT" -C "$ROOT" status --porcelain=v1 --untracked-files=no)"
+          printf 'LOWCOST_VPS_HEAD=%s\n' "$(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD)"
+          for part in apps config deploy requirements; do
+            printf 'LOWCOST_VPS_TREE_%s=%s\n' "$part" "$(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse "HEAD:$part")"
+          done
+          systemctl is-active --quiet lowcost-europa.service
+          APPUSER="$(systemctl show lowcost-europa.service -p User --value)"
+          test "$APPUSER" = le001_1789265592
+          cd "$ROOT"
+          set -a
+          . "$ENVFILE"
+          set +a
+          export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE=1
+          runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PY'
+          import json, django
+          django.setup()
+          from django.db import connection, transaction
+          from apps.catalog.models import Offer, OfferFamilyPlacement, OfferObservation, ProductFamily
+          from apps.catalog.services.public_eligibility import public_eligibility_q
+          from apps.catalog.services.manual_candidate_intake import resolve_aliexpress_product_url
+          from apps.integrations.aliexpress.client import AliExpressClient
+          from apps.integrations.aliexpress.exceptions import AliExpressRateLimitError, AliExpressRuntimeStateError
+          SLUG = 'cavitacao-rf-vacuum-corpo'
+          LINKS = [
+              'https://s.click.aliexpress.com/e/_c3GIouPF',
+              'https://s.click.aliexpress.com/e/_c4lYZ8J3',
+              'https://s.click.aliexpress.com/e/_c3KMBKDn',
+              'https://s.click.aliexpress.com/e/_c38w5fTP',
+          ]
+          with transaction.atomic():
+              with connection.cursor() as cursor:
+                  cursor.execute('SET TRANSACTION READ ONLY')
+              family = ProductFamily.objects.get(slug=SLUG, display_order=1)
+              placements = OfferFamilyPlacement.objects.filter(product_family=family)
+              visible = set(placements.filter(public_eligibility_q(prefix='offer__')).values_list('offer_id', flat=True))
+              rows = list(placements.order_by('id').values(
+                  'id', 'offer_id', 'display_order', 'selection_position',
+                  'offer__source', 'offer__external_product_id', 'offer__affiliate_url',
+                  'offer__is_active', 'offer__owner_hidden', 'offer__title'))
+              print('CAV_PREFLIGHT_CATEGORY=' + json.dumps({'slug': SLUG, 'placements': len(rows), 'visible': len(visible)}, ensure_ascii=False))
+              for row in rows:
+                  row['public'] = row['offer_id'] in visible
+                  print('CAV_PREFLIGHT_PLACEMENT=' + json.dumps(row, ensure_ascii=False))
+              print('CAV_PREFLIGHT_OTHER_CATEGORIES=' + json.dumps([
+                  {'slug': f.slug, 'placements': OfferFamilyPlacement.objects.filter(product_family=f).count()}
+                  for f in ProductFamily.objects.exclude(pk=family.pk).order_by('pk')]))
+              client = AliExpressClient()
+              for link in LINKS:
+                  result = {'link': link}
+                  try:
+                      product_id, canonical = resolve_aliexpress_product_url(link)
+                      result.update(product_id=product_id, canonical=canonical)
+                      result['existing'] = list(Offer.objects.filter(external_product_id=product_id).values(
+                          'id', 'source', 'affiliate_url', 'is_active', 'owner_hidden'))
+                      detail = client.get_product_detail(product_id, 'PT', 'EUR')
+                      result['detail'] = {key: getattr(detail, key, None) for key in (
+                          'product_id', 'title', 'image_url', 'price', 'original_price', 'currency', 'availability_raw')}
+                      result['identity_match'] = detail.product_id == product_id
+                  except (AliExpressRateLimitError, AliExpressRuntimeStateError) as exc:
+                      result['error_type'] = type(exc).__name__
+                      print('CAV_PREFLIGHT_LINK=' + json.dumps(result, ensure_ascii=False, default=str))
+                      raise SystemExit('CAV_PREFLIGHT_RATE_OR_RUNTIME_BLOCKED')
+                  except Exception as exc:
+                      result['error_type'] = type(exc).__name__
+                  print('CAV_PREFLIGHT_LINK=' + json.dumps(result, ensure_ascii=False, default=str))
+          print('CAV_PREFLIGHT_READ_ONLY=PASS')
+          PY
+          systemctl is-active --quiet lowcost-europa.service
+          test -z "$(git -c safe.directory="$ROOT" -C "$ROOT" status --porcelain=v1 --untracked-files=no)"
+          echo CAV_PREFLIGHT_SERVICE_AND_SOURCE=PASS
+          REMOTE
