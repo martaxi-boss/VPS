@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-original-native-cover-hook-patch-20261201",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import json,urllib.request,hashlib,tempfile,subprocess\nfrom pathlib import Path\nwith urllib.request.urlopen('https://raw.githubusercontent.com/martaxi-boss/Vivoapk/8710aa344ab92a534bd52101f5214f8686550cc6/jellyfin-auth/Vivoapk.Jellyfin.Auth/VivoapkNativePresentation.cs',timeout=15) as response:raw=response.read(100000)\npin=lambda b:hashlib.sha1(b'blob '+str(len(b)).encode()+bytes([0])+b).hexdigest()\nassert pin(raw)=='7ea23992c4ac7a47fe3b1593905afff8829beddd'\nwith tempfile.TemporaryDirectory(prefix='vivoapk-native-covers-') as folder:\n p=Path(folder)/'VivoapkNativePresentation.cs';p.write_bytes(raw)\n subprocess.run(['git','init','-q',folder],check=True,capture_output=True)\n subprocess.run(['git','-C',folder,'add',p.name],check=True,capture_output=True)\n text=raw.decode()\n for old,new in [[\"using MediaBrowser.Controller.Persistence;\",\"using MediaBrowser.Controller.Persistence;\\nusing MediaBrowser.Controller.Providers;\\nusing MediaBrowser.Model.IO;\"],[\"private readonly IItemPersistenceService _persistence;\",\"private readonly IItemPersistenceService _persistence;\\n    private readonly IProviderManager _providers;\\n    private readonly IFileSystem _fileSystem;\"],[\"ILogger<VivoapkNativePresentation> logger, IItemPersistenceService persistence)\",\"ILogger<VivoapkNativePresentation> logger, IItemPersistenceService persistence,\\n        IProviderManager providers, IFileSystem fileSystem)\"],[\"_persistence = persistence;\",\"_persistence = persistence;\\n        _providers = providers;\\n        _fileSystem = fileSystem;\"],[\"return (collection, physical);\",\"// Ask Jellyfin's original collection image provider to build a cover\\n        // from existing local posters. No image download, custom artwork,\\n        // library scan or administrator credential is introduced here.\\n        if (!collection.HasImage(ImageType.Primary))\\n            _providers.QueueRefresh(collection.Id, new MetadataRefreshOptions(new DirectoryService(_fileSystem))\\n            {\\n                MetadataRefreshMode = MetadataRefreshMode.Default,\\n                ImageRefreshMode = MetadataRefreshMode.Default,\\n                IsAutomated = true,\\n            }, RefreshPriority.Low);\\n        return (collection, physical);\"],[\"// Interleave complete series hierarchies with top-level catalogue\\n        // pages. Do not put tens of thousands of season requests ahead of\\n        // the first episode. A failed hierarchy stays queued for retry.\",\"// Register top-level catalogue references before per-series requests.\\n        // Native navigation still hydrates any requested series immediately.\\n        // A failed hierarchy stays queued for retry.\"]]:\n  assert text.count(old)==1\n  text=text.replace(old,new)\n p.write_text(text)\n subprocess.run(['git','-C',folder,'diff','--check'],check=True,capture_output=True)\n print(json.dumps({'operation':'original_native_collection_image_provider','completed':True,'git_diff_check':True,'output_blob':pin(p.read_bytes()),'changed_files':1,'new_services':0,'new_image_queue':0,'new_admin_credentials':0},separators=(',',':')),flush=True)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 35000,
+          "idle_timeout_ms": 30000,
+          "limits": {
+            "output_bytes": 6000
+          }
+        }
+      }
+    }
+  ]
+}
