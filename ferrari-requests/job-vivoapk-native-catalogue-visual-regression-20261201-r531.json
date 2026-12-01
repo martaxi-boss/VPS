@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-catalogue-visual-regression-20261201-r531",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import json,subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import os,json,hashlib,subprocess,re,collections,datetime\\nfrom pathlib import Path\\nV=Path('/srv/projects/Vivoapk');J=Path('/srv/projects/jellyfin-server')\\nA=V/'ACTIVE_RELEASE.json';P=J/'data/plugins/VivoAPK Mega OTT Auth_0.1.0.0/Jellyfin.Plugin.VivoapkMegaAuth.dll'\\nR={'completed':False,'mutations':0,'login_attempts':0,'media_requests':0}\\ndef sha(p):\\n with os.fdopen(os.open(p,os.O_RDONLY|os.O_NOFOLLOW),'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()\\ndef need(x,name):\\n if not x:raise RuntimeError(name)\\ntry:\\n need(sha(A)=='8f5dc1df6944423bc0e63a8109098d53c8dd67b035ddae13ce5db52497375214','receipt_changed')\\n need(sha(P)=='387388479f49f772234e7f5fc141ea4e57fac2a9faa8d355b2e0ab069002538c','plugin_changed')\\n start=subprocess.check_output(['systemctl','show','jellyfin-pink.service','-p','ExecMainStartTimestamp','--value'],text=True,timeout=5).strip()\\n start_epoch=int(subprocess.check_output(['date','-d',start,'+%s'],text=True,timeout=5))\\n R['jellyfin_start_utc']=datetime.datetime.fromtimestamp(start_epoch,datetime.timezone.utc).isoformat()\\n patterns={\\n 'sync_complete':r'Native catalogue traversal and enrichment completed',\\n 'sync_budget':r'Native catalogue synchronization reached its time budget',\\n 'sync_error':r'Native catalogue synchronization unavailable \\\\(([A-Za-z0-9_]{1,60})\\\\)',\\n 'sync_pass':r'Native catalogue pass indexed ([0-9]{1,5}) entries',\\n 'series_budget':r'Native requested series hydration reached its time budget',\\n 'series_error':r'Native requested series unavailable \\\\(([A-Za-z0-9_]{1,60})\\\\)',\\n 'login_refused':r'VIVOAPK_NATIVE_LOGIN_REFUSED stage=(private_transport|incomplete_catalogue|snapshot_admission)',\\n 'login_success':r'Authentication request for .* has succeeded',\\n 'artwork_error':r'(?i)(?:image|artwork).{0,120}(?:503|404|unavailable|failed)',\\n 'image_request':r'/Items/[0-9a-fA-F-]{16,36}/Images/Primary',\\n 'epg_request':r'/v1/catalog/epg',\\n 'artwork_request':r'/v1/catalog/artwork',\\n 'native_playback_status':r'VIVOAPK_PRIVATE_NEGOTIATION_STATUS=([1-5][0-9]{2})'}\\n compiled=[(k,re.compile(v)) for k,v in patterns.items()]\\n counts=collections.Counter();sources=collections.Counter();passes=0\\n def inspect(line,src):\\n  global passes\\n  for k,p in compiled:\\n   m=p.search(line)\\n   if not m:continue\\n   if k=='sync_pass':passes+=int(m.group(1))\\n   counts[k+(':'+m.group(1) if m.lastindex and k!='sync_pass' else '')]+=1\\n   sources[src]+=1\\n for unit in ('jellyfin-pink.service','vivoapk-backend.service'):\\n  p=subprocess.run(['journalctl','-u',unit,'--since','@'+str(start_epoch),'-n','10000','--no-pager','-o','cat'],capture_output=True,text=True,timeout=20)\\n  if p.returncode==0:\\n   R[unit+'_journal_lines']=len(p.stdout.splitlines())\\n   for l in p.stdout.splitlines():inspect(l,unit)\\n files=set()\\n for d in (J/'log',J/'logs',J/'data/log',J/'data/logs'):\\n  if d.is_dir():\\n   files.update(p for p in d.iterdir() if p.is_file() and not p.is_symlink() and p.name.lower().startswith('log') and p.stat().st_mtime>=start_epoch)\\n R['log_files_examined']=0\\n for p in sorted(files,key=lambda x:x.stat().st_mtime,reverse=True)[:3]:\\n  R['log_files_examined']+=1\\n  with p.open('rb') as f:\\n   size=p.stat().st_size\\n   if size>16*1024*1024:f.seek(size-16*1024*1024);f.readline()\\n   for raw in f:\\n    l=raw.decode('utf-8','replace')\\n    m=re.search(r'20[0-9]{2}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\\\.[0-9]+)?(?:Z| ?[+-][0-9]{2}:?[0-9]{2})?',l[:100])\\n    if not m:continue\\n    try:\\n     dt=datetime.datetime.fromisoformat(m.group().strip().replace('Z','+00:00'))\\n     if dt.tzinfo is None:dt=dt.replace(tzinfo=datetime.timezone.utc)\\n     if dt.timestamp()>=start_epoch:inspect(l,'jellyfin_file')\\n    except ValueError:pass\\n R['matched_markers']=dict(counts);R['marker_sources']=dict(sources);R['indexed_entries_logged']=passes\\n R['note']='journal and file entries can overlap; absence of a marker is not proof of no activity'\\n need(sha(A)=='8f5dc1df6944423bc0e63a8109098d53c8dd67b035ddae13ce5db52497375214','receipt_changed')\\n R['completed']=True\\nexcept Exception as e:\\n R['failure_type']=type(e).__name__\\n if isinstance(e,RuntimeError) and str(e).replace('_','').isalnum():R['blocker']=str(e)\\nprint(json.dumps(R,separators=(',',':')),flush=True)\\nraise SystemExit(0 if R['completed'] else 1)\\n\"],capture_output=True,text=True,timeout=90)\ntry:r=json.loads(p.stdout.strip().splitlines()[-1])\nexcept (ValueError,IndexError):r={'completed':False,'failure_type':'no_safe_report','exit':p.returncode}\nprint(json.dumps(r,separators=(',',':')),flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 120000,
+          "idle_timeout_ms": 119000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 16000
+          }
+        }
+      }
+    }
+  ]
+}
