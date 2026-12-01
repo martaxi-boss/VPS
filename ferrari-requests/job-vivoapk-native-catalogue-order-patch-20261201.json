@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-native-catalogue-order-patch-20261201",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import json,urllib.request,hashlib,tempfile,subprocess\nfrom pathlib import Path\nurl='https://raw.githubusercontent.com/martaxi-boss/Vivoapk/203855a689177f801e82176a2e953ccad457109f/jellyfin-auth/Vivoapk.Jellyfin.Auth/VivoapkNativePresentation.cs'\nwith urllib.request.urlopen(url,timeout=15) as r:raw=r.read(100000)\npin=lambda b:hashlib.sha1(b'blob '+str(len(b)).encode()+bytes([0])+b).hexdigest()\nassert pin(raw)=='c53663f18810fb84043ff63fe229bfdac7f3933c'\nreplacements=[[\"for (var i = 0; i < (cursor.Work.Count == 0 ? 4 : 1)\\n            && cursor.SeriesWork.TryPeek(out var seriesId); i++)\",\"for (var i = 0; cursor.Work.Count == 0 && i < 4\\n            && cursor.SeriesWork.TryPeek(out var seriesId); i++)\"],[\"var enrichmentLimit = cursor.Work.Count > 0 || cursor.SeriesWork.Count > 0 ? 4 : 64;\",\"// Register all source-provided artwork references before issuing\\n        // per-title detail/guide requests. Those requests otherwise delay\\n        // the first complete native catalogue for large subscriptions.\\n        var enrichmentLimit = cursor.Work.Count > 0 ? 0 : cursor.SeriesWork.Count > 0 ? 4 : 64;\"]]\nwith tempfile.TemporaryDirectory(prefix='vivoapk-catalogue-order-') as folder:\n p=Path(folder)/'VivoapkNativePresentation.cs'\n p.write_bytes(raw)\n subprocess.run(['git','init','-q',folder],check=True,capture_output=True)\n subprocess.run(['git','-C',folder,'add',p.name],check=True,capture_output=True)\n text=raw.decode()\n for old,new in replacements:\n  assert text.count(old)==1\n  text=text.replace(old,new)\n p.write_text(text)\n subprocess.run(['git','-C',folder,'diff','--check'],check=True,capture_output=True)\n diff=subprocess.check_output(['git','--no-pager','-C',folder,'diff','--',p.name],text=True)\n print(json.dumps({'operation':'minimal_native_catalogue_order_patch','applied':True,'git_diff_check':True,'input_blob':pin(raw),'output_blob':pin(p.read_bytes()),'changed_files':1,'player_changes':0,'patch':diff},separators=(',',':')),flush=True)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 35000,
+          "idle_timeout_ms": 30000,
+          "limits": {
+            "output_bytes": 9000
+          }
+        }
+      }
+    }
+  ]
+}
