@@ -49,21 +49,19 @@ jobs:
           set +a
           export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE=1
           runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PY'
-          import json, django
+          import json, django, re
           django.setup()
           from django.db import connection, transaction
           from apps.catalog.models import Offer, OfferFamilyPlacement, OfferObservation, ProductFamily
           from apps.catalog.services.public_eligibility import public_eligibility_q
           from apps.catalog.services.manual_candidate_intake import resolve_aliexpress_product_url
           from apps.integrations.aliexpress.client import AliExpressClient
+          from apps.catalog.services.manual_candidate_intake import _safe_product_urlopen
+          from urllib.request import Request
+          from html.parser import HTMLParser
           from apps.integrations.aliexpress.exceptions import AliExpressRateLimitError, AliExpressRuntimeStateError
           SLUG = 'cavitacao-rf-vacuum-corpo'
-          LINKS = [
-              'https://s.click.aliexpress.com/e/_c3GIouPF',
-              'https://s.click.aliexpress.com/e/_c4lYZ8J3',
-              'https://s.click.aliexpress.com/e/_c3KMBKDn',
-              'https://s.click.aliexpress.com/e/_c38w5fTP',
-          ]
+          LINKS = ['https://s.click.aliexpress.com/e/_c38w5fTP']
           with transaction.atomic():
               with connection.cursor() as cursor:
                   cursor.execute('SET TRANSACTION READ ONLY')
@@ -99,6 +97,39 @@ jobs:
                       raise SystemExit('CAV_PREFLIGHT_RATE_OR_RUNTIME_BLOCKED')
                   except Exception as exc:
                       result['error_type'] = type(exc).__name__
+                      message = str(exc)
+                      for secret in (client.config.app_key, client.config.app_secret, client.config.tracking_id):
+                          if secret:
+                              message = message.replace(secret, '[REDACTED]')
+                      result['error_message'] = re.sub(r'https?://\S+', '[URL_REDACTED]', message)[:350]
+                      if 'product_id' in result:
+                          try:
+                              es_detail = client.get_product_detail(product_id, 'ES', 'EUR')
+                              result['es_diagnostic_only'] = {key: getattr(es_detail, key, None) for key in ('product_id', 'title', 'image_url', 'price', 'currency')}
+                          except Exception as diagnostic_exc:
+                              result['es_error_type'] = type(diagnostic_exc).__name__
+                          class Metadata(HTMLParser):
+                              def __init__(self):
+                                  super().__init__(); self.meta = {}; self.title = ''; self.in_title = False
+                              def handle_starttag(self, tag, attrs):
+                                  a = dict(attrs)
+                                  if tag == 'title': self.in_title = True
+                                  if tag == 'meta':
+                                      k = a.get('property', a.get('name', ''))
+                                      if k in ('og:title','og:image','product:price:amount','product:price:currency','og:price:amount','og:price:currency','description'):
+                                          self.meta[k] = a.get('content', '')[:700]
+                              def handle_endtag(self, tag):
+                                  if tag == 'title': self.in_title = False
+                              def handle_data(self, data):
+                                  if self.in_title: self.title += data
+                          try:
+                              req = Request(canonical, headers={'User-Agent':'Mozilla/5.0 LowcostEuropaManualIntake/1.0'})
+                              with _safe_product_urlopen(req, timeout=20) as response:
+                                  parser = Metadata()
+                                  parser.feed(response.read(2000000).decode('utf-8', 'replace'))
+                                  result['public_page'] = {'status': response.status, 'title': parser.title[:400], 'metadata': parser.meta}
+                          except Exception as page_exc:
+                              result['public_page_error_type'] = type(page_exc).__name__
                   print('CAV_PREFLIGHT_LINK=' + json.dumps(result, ensure_ascii=False, default=str))
           print('CAV_PREFLIGHT_READ_ONLY=PASS')
           PY
