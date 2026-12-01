@@ -17,3 +17,12 @@ Evidência: [Ferrari/REA r494, run 46474007494](https://github.com/martaxi-boss/
 - [Integração completa candidata](https://github.com/martaxi-boss/Vivoapk/actions/runs/46471719442) ainda em curso no momento da auditoria; não promover antes de aprovação do integrado, revisão dos pins/rollback e autorização do gate de release. Nenhum aparelho físico certificado. Conversão 4K HEVC→H264 não sustentada nos ensaios anteriores.
 
 Não apagar as 45 revisões sem inventário de referências de rollback e evidências. Não alterar configuração ativa para forçar igualdade com a branch experimental.
+
+
+## Atualização de alinhamento — 01/12/2026, transição VivoAPK
+
+A ordem de desenvolvimento baseada no plugin está congelada; consultar o [novo contrato BOOTSTRAP](https://github.com/martaxi-boss/Vivoapk/blob/2089886610ef644cd1d67448c5ece7b00385729f/BOOTSTRAP.md). A arquitetura futura é uma interface mínima Xtream Codes ↔ API Jellyfin, estudada a partir do Polyfin, sem instalar o servidor Jellyfin original ou o Polyfin integral. Não há implementação nova instalada.
+
+A última prova efetiva é [r546](https://github.com/martaxi-boss/VPS/actions/runs/46754670750): recibo r542 SHA256 c68f3f3d6b79b441b9658e6b7afbf8c19c0a6532f90c9ce92fa0ae46df99380d e DLL SHA256 6356fcccff1d5e462c59cfee55c15f30df61d4feda0a09ea75ebda9a56a21a17 inalterados; quatro serviços ativos; zero mutações, reinícios ou media. [r545](https://github.com/martaxi-boss/VPS/actions/runs/46753938007) não ativou a versão candidata por reserva de espaço insuficiente. Não executar novamente essa ativação nem criar snapshots integrais. Dois snapshots completos ocupavam 7.075.311.616 bytes alocados na observação; dez árvores de staging e uma pasta pre-restore permaneciam. Não foi feita limpeza física: a remoção anterior foi bloqueada pela ferramenta, e não há prova de ausência de todas as dependências. Preservar dados ativos e recuperação necessária, não contornar bloqueios nem modificar outros projetos. O alinhamento documental não constitui promoção ou limpeza física da VPS.
+
+VivoAPK: commit operacional 2089886610ef644cd1d67448c5ece7b00385729f, main 81a8e27d2d8149915f2749ccd986b505b9fa0de3, árvore idêntica 3f56f483f4ffae02f326b1971ba91f840fef43e5. Nenhum novo pedido de execução na VPS nesta atualização.
