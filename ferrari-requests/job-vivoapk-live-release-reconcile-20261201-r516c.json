@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "vivoapk-live-release-reconcile-20261201-r516c",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import json,subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import os,json,hashlib,subprocess,re,shutil\\nfrom pathlib import Path\\nV=Path('/srv/projects/Vivoapk');J=Path('/srv/projects/jellyfin-server')\\nA=V/'ACTIVE_RELEASE.json';P=J/'data/plugins/VivoAPK Mega OTT Auth_0.1.0.0/Jellyfin.Plugin.VivoapkMegaAuth.dll'\\ndef sha(p):\\n with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()\\nr={'completed':False,'mutations':0}\\ntry:\\n a=json.loads(A.read_bytes())\\n r['receipt_sha256']=sha(A);r['plugin_sha256']=sha(P)\\n # Output only allowlisted release identifiers and checksums, never credentials or URLs.\\n allowed=('source_of_truth','main_reading_mirror','clean_tree','installed_plugin_source','plugin_sha256','installed_backend_source','backend_digest','adapter_source','installed_adapter_source','installation','jellyfin_version','official_server_files','official_web_files')\\n r['receipt']={k:a[k] for k in allowed if k in a and isinstance(a[k],(str,int)) and re.fullmatch(r'[A-Za-z0-9._-]{1,100}',str(a[k]))}\\n r['receipt_keys']=sorted(k for k in a if re.fullmatch(r'[a-z_]{1,64}',k))\\n r['receipt_plugin_match']=r['receipt'].get('plugin_sha256')==r['plugin_sha256']\\n r['plugin_stages']=[]\\n stage=V/'native-presentation-stage'\\n for p in stage.iterdir():\\n  if not p.is_dir() or p.is_symlink() or not re.fullmatch('[a-f0-9]{40}',p.name):continue\\n  q=p/'plugin'/P.name\\n  if q.is_file() and sha(q)==r['plugin_sha256']:r['plugin_stages'].append(p.name)\\n r['stage_directories']=sum(1 for p in stage.iterdir() if p.is_dir() and not p.is_symlink())\\n r['legacy_build_present']=(V/'jellyfin-auth').exists()\\n r['legacy_source_present']=(V/'source').exists()\\n r['jellyfin_instances']=0\\n for p in Path('/proc').iterdir():\\n  if not p.name.isdecimal():continue\\n  try:\\n   if Path(os.readlink(p/'exe')).name=='jellyfin':r['jellyfin_instances']+=1\\n  except (FileNotFoundError,PermissionError,ProcessLookupError):pass\\n r['disk_free_bytes']=shutil.disk_usage(V).free\\n r['completed']=True\\nexcept Exception as e:r['failure_type']=type(e).__name__\\nprint(json.dumps(r,separators=(',',':')),flush=True)\\nraise SystemExit(0 if r['completed'] else 1)\\n\"],capture_output=True,text=True,timeout=300)\ntry:r=json.loads(p.stdout.strip().splitlines()[-1])\nexcept (ValueError,IndexError):r={'completed':False,'failure_type':'no_safe_report','exit':p.returncode}\nprint(json.dumps(r,separators=(',',':')),flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 480000,
+          "idle_timeout_ms": 479000,
+          "terminal": {
+            "columns": 150,
+            "rows": 40,
+            "scrollback": 100
+          },
+          "limits": {
+            "output_bytes": 40000
+          }
+        }
+      }
+    }
+  ]
+}
