@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-existing-jellyfin-operator-location-20261201",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import json\\nfrom pathlib import Path\\nbase=Path('/root/project-secrets')\\nR={'mode':'read_only','scope':'jellyfin_operator_file_metadata','paths':[]}\\nfor p in base.iterdir():\\n if 'jellyfin' not in p.name.lower() or p.is_symlink():continue\\n if p.is_file():R['paths'].append({'path':str(p),'file':True})\\n elif p.is_dir():\\n  R['paths'].extend({'path':str(f),'file':True} for f in p.iterdir() if f.is_file() and not f.is_symlink())\\nprint(json.dumps(R,separators=(',',':')))\\n\"],capture_output=True,text=True,timeout=10)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 20000,
+          "idle_timeout_ms": 15000,
+          "limits": {
+            "output_bytes": 6000
+          }
+        }
+      }
+    }
+  ]
+}
