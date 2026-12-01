@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "id": "lowcost-sitemap-xml-diagnose-20261201",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_browser_scenario",
+        "arguments": {
+          "browser": {
+            "mode": "launch",
+            "executable_path": "/srv/projects/skill-universal/.runtime/browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell"
+          },
+          "start_url": {
+            "url": "https://www.lowcost-europa.eu/sitemap.xml"
+          },
+          "environment": {
+            "locale": "pt-PT",
+            "timezone": "Europe/Lisbon"
+          },
+          "actions": [
+            {
+              "step_id": "xml-get",
+              "action": "request",
+              "method": "GET",
+              "path": "/sitemap.xml",
+              "expected_status": [
+                200
+              ],
+              "timeout_ms": 20000
+            },
+            {
+              "step_id": "xml-head",
+              "action": "request",
+              "method": "HEAD",
+              "path": "/sitemap.xml",
+              "expected_status": [
+                200
+              ],
+              "timeout_ms": 20000
+            },
+            {
+              "step_id": "txt-get",
+              "action": "request",
+              "method": "GET",
+              "path": "/sitemap.txt",
+              "expected_status": [
+                200
+              ],
+              "timeout_ms": 20000
+            },
+            {
+              "step_id": "robots-get",
+              "action": "request",
+              "method": "GET",
+              "path": "/robots.txt",
+              "expected_status": [
+                200
+              ],
+              "timeout_ms": 20000
+            }
+          ],
+          "capture": {
+            "at_end": [
+              "url",
+              "dom",
+              "accessibility",
+              "screenshot"
+            ],
+            "events": [
+              "network",
+              "page-errors"
+            ],
+            "network": {
+              "response_body": true,
+              "header_values": true
+            },
+            "limits": {
+              "max_network_body_bytes": 300000,
+              "max_network_body_allocation_bytes": 4000000
+            }
+          },
+          "command_timeout_ms": 20000
+        }
+      }
+    }
+  ]
+}
