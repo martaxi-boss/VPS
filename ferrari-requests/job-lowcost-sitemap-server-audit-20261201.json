@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "id": "lowcost-sitemap-server-audit-20261201",
+  "kind": "rea-mcp",
+  "input": {
+    "name": "audit.txt",
+    "content_base64": "YXVkaXQ="
+  },
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import json,os,ssl,socket,subprocess,urllib.request,urllib.error,hashlib,xml.etree.ElementTree as ET,glob,gzip,re,datetime\nH=\"www.lowcost-europa.eu\"; A=\"lowcost-europa.eu\"\nXML=\"https://\"+H+\"/sitemap.xml\"; TXT=\"https://\"+H+\"/sitemap.txt\"\nd={\"checked_at_utc\":datetime.datetime.now(datetime.timezone.utc).isoformat()}\ndef fetch(label,url,method=\"GET\",ua=None):\n req=urllib.request.Request(url,method=method,headers={\"User-Agent\":ua or \"Mozilla/5.0 sitemap-audit\",\"Accept-Encoding\":\"gzip\"})\n try:\n  with urllib.request.urlopen(req,timeout=15) as r:\n   raw=r.read(1000000); enc=r.headers.get(\"Content-Encoding\",\"\")\n   if enc.lower()==\"gzip\": raw=gzip.decompress(raw)\n   out={\"status\":r.status,\"final_url\":r.geturl(),\"content_type\":r.headers.get(\"Content-Type\"),\"content_encoding\":enc or None,\"content_length_header\":r.headers.get(\"Content-Length\"),\"body_bytes\":len(raw),\"sha256\":hashlib.sha256(raw).hexdigest(),\"cache_control\":r.headers.get(\"Cache-Control\"),\"etag\":r.headers.get(\"ETag\"),\"vary\":r.headers.get(\"Vary\"),\"server\":r.headers.get(\"Server\")}\n   d[label]=out\n   return raw\n except Exception as e:\n  d[label]={\"error\":type(e).__name__+\":\"+str(e)[:180]}; return b\"\"\nxb=fetch(\"xml_browser\",XML)\ntb=fetch(\"txt_browser\",TXT)\nfetch(\"xml_googlebot\",XML,ua=\"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)\")\nfetch(\"xml_head\",XML,method=\"HEAD\")\nfetch(\"txt_head\",TXT,method=\"HEAD\")\nfor label,url in [(\"http_www\",\"http://\"+H+\"/sitemap.xml\"),(\"https_apex\",\"https://\"+A+\"/sitemap.xml\"),(\"robots\",\"https://\"+H+\"/robots.txt\")]: fetch(label,url)\ntry:\n xs=xb.decode(\"utf-8\"); root=ET.fromstring(xs)\n ns=\"{http://www.sitemaps.org/schemas/sitemap/0.9}\"\n xu=[x.text.strip() for x in root.findall(ns+\"url/\"+ns+\"loc\") if x.text]\n tu=[x.strip() for x in tb.decode(\"utf-8\").splitlines() if x.strip()]\n d[\"content_validation\"]={\"xml_utf8\":True,\"xml_declaration\":xs.startswith('<?xml version=\"1.0\" encoding=\"UTF-8\"?>'),\"root_tag\":root.tag,\"url_count\":len(xu),\"txt_utf8\":True,\"txt_count\":len(tu),\"exact_order_match\":xu==tu,\"unique_xml\":len(set(xu))==len(xu),\"all_https_www\":all(x.startswith(\"https://\"+H+\"/\") for x in xu)}\nexcept Exception as e:d[\"content_validation\"]={\"error\":type(e).__name__+\":\"+str(e)[:160]}\ntry:\n infos=socket.getaddrinfo(H,443,type=socket.SOCK_STREAM)\n d[\"dns\"]={\"resolved\":True,\"address_count\":len(set((x[0],x[4][0]) for x in infos)),\"families\":sorted(set(\"IPv6\" if x[0]==socket.AF_INET6 else \"IPv4\" for x in infos))}\nexcept Exception as e:d[\"dns\"]={\"resolved\":False,\"error\":type(e).__name__}\ntry:\n ctx=ssl.create_default_context()\n with socket.create_connection((H,443),timeout=10) as s:\n  with ctx.wrap_socket(s,server_hostname=H) as t:\n   c=t.getpeercert()\n   d[\"tls\"]={\"verified\":True,\"version\":t.version(),\"cipher\":t.cipher()[0],\"not_after\":c.get(\"notAfter\"),\"san_has_www\":(\"DNS\",H) in c.get(\"subjectAltName\",()),\"san_has_apex\":(\"DNS\",A) in c.get(\"subjectAltName\",())}\nexcept Exception as e:d[\"tls\"]={\"verified\":False,\"error\":type(e).__name__+\":\"+str(e)[:120]}\ndef cmd(argv,timeout=15):\n try:\n  p=subprocess.run(argv,text=True,capture_output=True,timeout=timeout)\n  return p.returncode,p.stdout,p.stderr\n except Exception as e:return 999,\"\",type(e).__name__\nrc,no,ne=cmd([\"sudo\",\"-n\",\"nginx\",\"-t\"])\nd[\"nginx_test\"]={\"ok\":rc==0,\"returncode\":rc,\"summary\":(ne or no).strip()[-300:]}\nrc,no,ne=cmd([\"sudo\",\"-n\",\"nginx\",\"-T\"],20)\nif rc==0:\n low=[x.strip() for x in no.splitlines() if any(k in x.lower() for k in [\"server_name www.lowcost-europa.eu\",\"gzip\",\"proxy_cache\",\"expires\",\"add_header cache-control\",\"access_log\"])]\n d[\"nginx_relevant\"]={\"config_read\":True,\"gzip_on\":any(x==\"gzip on;\" for x in low),\"proxy_cache_enabled\":any(x.startswith(\"proxy_cache \") and \"off\" not in x for x in low),\"access_log_declared\":any(\"access_log\" in x for x in low),\"matched_directive_count\":len(low),\"directives\":low[:50]}\nelse:d[\"nginx_relevant\"]={\"config_read\":False,\"returncode\":rc}\nlogs=[]\nfor p in glob.glob(\"/var/log/nginx/*access*.log*\"):\n try:\n  if p.endswith(\".gz\"):\n   with gzip.open(p,\"rt\",errors=\"replace\") as f: lines=f.readlines()[-20000:]\n  else:\n   with open(p,\"r\",errors=\"replace\") as f: lines=f.readlines()[-20000:]\n  logs.extend(lines)\n except Exception: pass\nentries=[]\nfor line in logs:\n if \"/sitemap.xml\" not in line and \"/sitemap.txt\" not in line: continue\n m=re.search(r'\\[([^\\]]+)\\].*?\"(?:GET|HEAD)\\s+([^\\s]+)[^\"]*\"\\s+(\\d{3})\\s+[^\"]*\"(?:[^\"]*)\"\\s+\"([^\"]*)\"',line)\n if not m: continue\n ua=m.group(4); path=m.group(2).split(\"?\")[0]; status=m.group(3)\n ip=line.split(\" \",1)[0]; isg=\"Googlebot\" in ua\n verified=False\n if isg:\n  try:\n   host=socket.gethostbyaddr(ip)[0].lower().rstrip(\".\")\n   if host.endswith(\".googlebot.com\") or host.endswith(\".google.com\"):\n    verified=ip in {z[4][0] for z in socket.getaddrinfo(host,None)}\n  except Exception: pass\n entries.append({\"time\":m.group(1),\"path\":path,\"status\":status,\"googlebot_ua\":isg,\"verified_googlebot\":verified})\nagg={}\nfor e in entries:\n k=(e[\"path\"],e[\"status\"],e[\"googlebot_ua\"],e[\"verified_googlebot\"])\n agg[k]=agg.get(k,0)+1\nd[\"access_logs\"]={\"files_scanned\":len(glob.glob(\"/var/log/nginx/*access*.log*\")),\"sitemap_requests\":len(entries),\"first_seen\":entries[0][\"time\"] if entries else None,\"last_seen\":entries[-1][\"time\"] if entries else None,\"aggregates\":[{\"path\":k[0],\"status\":k[1],\"googlebot_ua\":k[2],\"verified_googlebot\":k[3],\"count\":v} for k,v in sorted(agg.items())]}\nfor path in [\"/srv/projects/lowcost-europa\",\"/srv/projects/lowcost-europa/current\"]:\n if os.path.isdir(path+\"/.git\"):\n  rc,head,_=cmd([\"git\",\"-C\",path,\"rev-parse\",\"HEAD\"])\n  _,br,_=cmd([\"git\",\"-C\",path,\"branch\",\"--show-current\"])\n  _,st,_=cmd([\"git\",\"-C\",path,\"status\",\"--porcelain\"])\n  d[\"deployment_git\"]={\"path\":path,\"head\":head.strip(),\"branch\":br.strip(),\"clean\":not bool(st.strip())};break\nprint(json.dumps(d,sort_keys=True))",
+            "$input"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 120000,
+          "idle_timeout_ms": 120000,
+          "terminal": {
+            "columns": 180,
+            "rows": 40,
+            "scrollback": 400
+          },
+          "limits": {
+            "output_bytes": 60000
+          }
+        }
+      }
+    }
+  ]
+}
