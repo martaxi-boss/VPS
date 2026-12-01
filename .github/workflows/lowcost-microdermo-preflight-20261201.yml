@@ -1,4 +1,4 @@
-name: Lowcost Microdermoabrasao read-only addition preflight 20261201
+name: Lowcost Microdermoabrasao read-only validation recovery 20261201
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - name: Inspect category capacity and eight supplied links without catalog changes
+      - name: Verify unchanged category and diagnose fourth product without catalog changes
         shell: bash
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -58,7 +58,7 @@ jobs:
           from apps.integrations.aliexpress.client import AliExpressClient
           from apps.integrations.aliexpress.exceptions import AliExpressRateLimitError, AliExpressRuntimeStateError
           SLUG = 'hydrodermoabrasao-aqua-facial-multifuncoes'
-          LINKS = ["https://s.click.aliexpress.com/e/_c4CDN8RT","https://s.click.aliexpress.com/e/_c3HV8OvX","https://s.click.aliexpress.com/e/_c2RGHzLB","https://s.click.aliexpress.com/e/_c38pmrYh","https://s.click.aliexpress.com/e/_c4XmOTFJ","https://s.click.aliexpress.com/e/_c4rSwngh","https://s.click.aliexpress.com/e/_c3AbyCap","https://s.click.aliexpress.com/e/_c4EvksZR"]
+          LINKS = ["https://s.click.aliexpress.com/e/_c38pmrYh"]
           with transaction.atomic():
               with connection.cursor() as cursor:
                   cursor.execute('SET TRANSACTION READ ONLY')
@@ -76,24 +76,37 @@ jobs:
               print('MICRO_PREFLIGHT_OTHER_CATEGORIES=' + json.dumps([
                   {'slug': f.slug, 'placements': OfferFamilyPlacement.objects.filter(product_family=f).count()}
                   for f in ProductFamily.objects.exclude(pk=family.pk).order_by('pk')]))
+              assert len(rows) == 16 and len(visible) == 8
+              assert not Offer.objects.filter(external_product_id__in=["1005013055782696","1005011608553390","1005013392474041","1005013505296224","1005013230818515","1005008833932595","1005013492311233","1005013599388443"]).exists()
+              print('MICRO_ROLLBACK_LIVE_STATE_VERIFIED=PASS')
               client = AliExpressClient()
               for link in LINKS:
                   result = {'link': link}
                   try:
                       product_id, canonical = resolve_aliexpress_product_url(link)
                       result.update(product_id=product_id, canonical=canonical)
+                      assert product_id == '1005013505296224'
+                      print('MICRO_FOURTH_LINK_RESOLUTION=PASS')
                       result['existing'] = list(Offer.objects.filter(external_product_id=product_id).values(
                           'id', 'source', 'affiliate_url', 'is_active', 'owner_hidden'))
                       detail = client.get_product_detail(product_id, 'PT', 'EUR')
                       result['detail'] = {key: getattr(detail, key, None) for key in (
                           'product_id', 'title', 'image_url', 'price', 'original_price', 'currency', 'availability_raw')}
                       result['identity_match'] = detail.product_id == product_id
+                      assert detail.product_id == product_id and detail.title.strip() and detail.image_url.startswith('https://')
+                      assert detail.price is not None and detail.price > 0 and detail.currency == 'EUR'
+                      print('MICRO_FOURTH_PRODUCT_DETAILS_VALID=PASS')
                   except (AliExpressRateLimitError, AliExpressRuntimeStateError) as exc:
                       result['error_type'] = type(exc).__name__
                       print('MICRO_PREFLIGHT_LINK=' + json.dumps(result, ensure_ascii=False, default=str))
                       raise SystemExit('MICRO_PREFLIGHT_RATE_OR_RUNTIME_BLOCKED')
                   except Exception as exc:
                       result['error_type'] = type(exc).__name__
+                      cause = exc.__cause__
+                      result['cause_types'] = []
+                      while cause is not None:
+                          result['cause_types'].append(type(cause).__name__)
+                          cause = cause.__cause__
                       message = str(exc)
                       for secret in (client.config.app_key, client.config.app_secret, client.config.tracking_id):
                           if secret:
