@@ -1,0 +1,282 @@
+name: Lowcost one-time manual price revalidation 20261201
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/lowcost-manual-price-revalidation-20261201.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/lowcost-manual-price-revalidation-20261201.yml'
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-production-release
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Compile the exact embedded price review and check the remote shell syntax offline
+        run: |
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          import ast, subprocess
+          lines = Path('.github/workflows/lowcost-manual-price-revalidation-20261201.yml').read_text().splitlines()
+          start = next(i for i,l in enumerate(lines) if l.strip().endswith("<<'REMOTE'"))
+          end = next(i for i in range(start+1,len(lines)) if lines[i].strip()=='REMOTE')
+          remote = '\n'.join(l[10:] for l in lines[start+1:end])+'\n'
+          subprocess.run(['bash','-n'], input=remote, text=True, check=True)
+          a = remote.index("<<'PY'\n")+len("<<'PY'\n")
+          b = remote.index('\nPY\n',a)
+          tree = ast.parse(remote[a:b])
+          assert any(isinstance(n,ast.With) for n in ast.walk(tree))
+          print('PRICE_REVIEW_OFFLINE_SYNTAX=PASS')
+          PYTEST
+  revalidate:
+    needs: validate
+    if: github.repository == 'martaxi-boss/VPS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - name: Confirm existing VPS identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/lowcost-known-hosts"
+          chmod 600 "$RUNNER_TEMP/lowcost-known-hosts"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/lowcost-known-hosts" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo timeout 90s apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y -qq sshpass >/dev/null
+          fi
+      - name: Refresh only observed prices of existing stale owner offers
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/lowcost-known-hosts" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          export GIT_TERMINAL_PROMPT=0
+          ROOT=/srv/projects/lowcost-europa
+          ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
+          EXPECTED=8cfe9a9b2803d702159d02a2743462fd15e805da
+          g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
+          test -s "$ENVFILE" && test ! -L "$ENVFILE" && test -d "$ROOT/.git"
+          test "$(g rev-parse HEAD)" = "$EXPECTED"
+          test -z "$(g status --porcelain=v1)"
+          exec 9>"$ROOT/private/ops/ptes-deploy.lock"
+          flock -n 9
+          systemctl is-active --quiet lowcost-europa.service
+          nginx -t >/dev/null 2>&1
+          APPUSER="$(systemctl show lowcost-europa.service -p User --value)"
+          test "$APPUSER" = le001_1789265592
+          ENV_SHA="$(sha256sum "$ENVFILE" | awk '{print $1}')"
+          TIMER_BEFORE="$(systemctl list-timers --all --no-legend --no-pager | awk '/lowcost-europa/ {print $(NF-1),$NF}' | sort)"
+          cd "$ROOT"
+          set -a
+          . "$ENVFILE"
+          set +a
+          export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE=1
+          test -d "$ROOT/private/ops/deploy-backups-archived-20261201"
+          test ! -L "$ROOT/private/ops/deploy-backups-archived-20261201"
+          BACKUP="$(mktemp -d "$ROOT/private/ops/deploy-backups-archived-20261201/price-review-XXXXXXXX")"
+          runuser -u postgres -- pg_dump -Fc "$POSTGRES_DB" > "$BACKUP/before.dump"
+          test -s "$BACKUP/before.dump"
+          (cd "$BACKUP" && sha256sum before.dump > before.dump.sha256 && sha256sum -c before.dump.sha256 >/dev/null)
+          pg_restore --list "$BACKUP/before.dump" >/dev/null
+          echo PRICE_REVIEW_BACKUP=PASS
+          set +e
+          runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PY'
+          import hashlib, json, logging, re, time, subprocess
+          from collections import Counter
+          from decimal import Decimal
+          from datetime import timedelta
+          from html.parser import HTMLParser
+          from xml.etree import ElementTree as ET
+          import django
+          django.setup()
+          from django.db import transaction
+          from django.utils import timezone
+          from django.utils.translation import override
+          from apps.catalog.models import Offer, OfferObservation, OfferFamilyPlacement, ProductFamily
+          from apps.catalog.services.public_eligibility import public_eligibility_q
+          from apps.catalog.services.offer_maintenance import maintenance_run_lock, is_factually_available, is_factually_unavailable, is_factually_unavailable_error
+          from apps.catalog.services.observation_display import load_public_observation_histories, build_observation_display
+          from apps.integrations.aliexpress.client import AliExpressClient, format_execution_metrics
+          from apps.integrations.aliexpress.exceptions import AliExpressAPIError, AliExpressError, AliExpressResponseError
+          from apps.integrations.aliexpress.config import AliExpressConfig
+          
+          BASE = "https://www.lowcost-europa.eu"
+          COUNTS = {"cavitacao-rf-vacuum-corpo":20, "hydrodermoabrasao-aqua-facial-multifuncoes":20, "pressoterapia-vacuum-drenagem":17, "hifu":17, "diodo-laser-remocao-tatuagens-pigmentacao":16}
+          MAX_TARGETS = 50
+          # No provider request/response payloads in the Actions log.
+          logging.getLogger("apps.integrations.aliexpress").setLevel(logging.CRITICAL)
+          
+          def digest(qs):
+              return hashlib.sha256(json.dumps(list(qs.order_by("pk").values()), sort_keys=True, default=str).encode()).hexdigest()
+          
+          def select_public():
+              rows = list(OfferFamilyPlacement.objects.filter(product_family__slug__in=COUNTS).exclude(product_family__status=ProductFamily.Status.RETIRED).filter(public_eligibility_q(prefix="offer__")).select_related("offer","product_family").order_by("pk"))
+              assert Counter(p.product_family.slug for p in rows) == COUNTS, "Public catalogue changed"
+              offers = [p.offer for p in rows]
+              assert len(offers) == len({o.pk for o in offers}) == len({o.external_product_id for o in offers}) == 90
+              assert all(o.source == Offer.Source.ALIEXPRESS_OWNER and o.is_active and not o.owner_hidden and o.affiliate_url.startswith("https://") for o in offers)
+              load_public_observation_histories(offers)
+              prices = {}
+              cutoff = timezone.now() - timedelta(days=7)
+              for o in offers:
+                  observation = build_observation_display(o.observation_history, allow_historical_owner_price=True).price_observation
+                  assert observation and observation.price > 0 and observation.currency.upper() == "EUR"
+                  prices[o.pk] = (observation.price, observation.pk, observation.observed_at < cutoff)
+              return rows, prices
+          
+          class Cards(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.cards={}; self.current=None; self.canon=[]; self.noindex=False
+              def handle_starttag(self, tag, attrs):
+                  d=dict(attrs)
+                  if tag=="link" and d.get("rel")=="canonical": self.canon.append(d.get("href"))
+                  if tag=="meta" and d.get("name")=="robots" and "noindex" in d.get("content","").lower(): self.noindex=True
+                  if tag=="article" and "data-offer-card" in d:
+                      pk=int(d["data-offer-id"]); assert pk not in self.cards
+                      self.current=pk; self.cards[pk]={"price":d.get("data-price"),"currency":d.get("data-currency"),"old":False,"links":[],"images":[],"share":[]}
+                  if self.current is not None:
+                      c=self.cards[self.current]
+                      if tag=="p" and "fact-freshness-warning" in d.get("class","").split(): c["old"]=True
+                      if tag=="a" and (d.get("href") or "").startswith("/go/"): c["links"].append(d["href"])
+                      if tag=="img" and "data-product-image" in d: c["images"].append(d.get("src"))
+                      if "data-affiliate-original-url" in d: c["share"].append(hashlib.sha256(d["data-affiliate-original-url"].encode()).hexdigest())
+              def handle_endtag(self,tag):
+                  if tag=="article": self.current=None
+          
+          def get(path):
+              return subprocess.check_output(["curl","-fsS","--connect-timeout","5","--max-time","20","--resolve","www.lowcost-europa.eu:443:127.0.0.1",BASE+path],stderr=subprocess.DEVNULL).decode()
+          
+          def public_snapshot(rows, prices):
+              urls=get("/sitemap.txt").split()
+              xml=[n.text for n in ET.fromstring(get("/sitemap.xml")).iter() if n.tag.rsplit("}",1)[-1]=="loc"]
+              assert len(urls)==len(set(urls))==23 and set(urls)==set(xml)
+              observed={}; pt_old=Counter(); es_old=Counter()
+              for locale in ("pt","es"):
+                  for slug,n in COUNTS.items():
+                      path=f"/{locale}/products/{slug}/"
+                      p=Cards(); p.feed(get(path))
+                      assert p.canon==[BASE+path] and not p.noindex
+                      members={r.offer_id:r.offer for r in rows if r.product_family.slug==slug}
+                      assert len(p.cards)==n and set(p.cards)==set(members)
+                      for pk,c in p.cards.items():
+                          o=members[pk]
+                          assert c["links"]==[f"/go/{pk}/"] and c["images"]==[o.image_url]
+                          assert c["share"]==[hashlib.sha256(o.affiliate_url.encode()).hexdigest()]
+                          assert c["currency"]=="EUR" and Decimal(c["price"])>0
+                          if locale=="pt":
+                              assert Decimal(c["price"])==prices[pk][0] and c["old"]==prices[pk][2]
+                              pt_old[slug]+=int(c["old"])
+                          else:
+                              es_old[slug]+=int(c["old"])
+                          observed[(locale,slug,pk)]=(c["links"],c["images"],c["share"])
+              return urls,observed,dict(pt_old),dict(es_old)
+          
+          with maintenance_run_lock():
+              rows,prices=select_public()
+              offer_hash=digest(Offer.objects.all()); placement_hash=digest(OfferFamilyPlacement.objects.all())
+              urls,before,old_before,es_before=public_snapshot(rows,prices)
+              targets=[p for p in rows if prices[p.offer_id][2]]
+              targets.sort(key=lambda p:(-old_before.get(p.product_family.slug,0),p.product_family.slug,p.pk))
+              print("PRICE_REVIEW_BEFORE="+json.dumps({"public":len(rows),"old_pt":sum(old_before.values()),"by_category":old_before,"old_es":sum(es_before.values())}),flush=True)
+              assert len(targets)<=MAX_TARGETS,"Stale set exceeds explicitly authorized 50"
+              config=AliExpressConfig.from_env()
+              client=AliExpressClient()
+              stats=Counter(); created={}; deadline=time.monotonic()+540
+              stop=None; rate_pauses=0
+              for p in targets:
+                  if time.monotonic()>=deadline:
+                      stop="TIME_BUDGET"; break
+                  if stats["attempted"]:
+                      time.sleep(max(5.0,config.min_interval_seconds))
+                  o=p.offer
+                  # Do not overwrite or reset a previous pending negative stock signal.
+                  previous=OfferObservation.objects.filter(offer=o,destination_country="PT",observed_at__lte=timezone.now()).order_by("-observed_at","-pk").first()
+                  if previous is not None and previous.availability==OfferObservation.Availability.UNAVAILABLE:
+                      stats["pending_availability"]+=1
+                      continue
+                  stats["attempted"]+=1
+                  detail=None
+                  for attempt in range(2):
+                      try:
+                          detail=client.get_product_detail(o.external_product_id,"PT","EUR")
+                          break
+                      except AliExpressAPIError as exc:
+                          if is_factually_unavailable_error(exc):
+                              stats["unavailable_signal"]+=1; break
+                          pause=re.search(r"this ban will last ([0-9]+) seconds",str(exc))
+                          if (attempt==0 and str(exc).startswith("AliExpress API error ApiCallLimit:") and pause and int(pause.group(1))<=30 and config.max_retries>=1 and rate_pauses<3):
+                              wait=max(10,int(pause.group(1))+1)
+                              if wait<=min(30,config.max_retry_after_seconds):
+                                  rate_pauses+=1
+                                  print("PRICE_REVIEW_PROVIDER_PAUSE seconds="+str(wait),flush=True)
+                                  time.sleep(wait)
+                                  continue
+                          stop="PROVIDER_API_LIMIT_OR_ERROR"; break
+                      except AliExpressResponseError:
+                          stats["unconfirmed_detail"]+=1; break
+                      except AliExpressError as exc:
+                          stop=type(exc).__name__; break
+                  if stop: break
+                  if detail is None: continue
+                  if detail.product_id!=o.external_product_id or detail.destination_country!="PT":
+                      stop="PRODUCT_ID_OR_MARKET_MISMATCH"; break
+                  if is_factually_unavailable(detail):
+                      stats["unavailable_signal"]+=1; continue
+                  value=detail.price
+                  if (not isinstance(value,Decimal) or not value.is_finite() or not Decimal("0")<value<=Decimal("9999999999.99") or value!=value.quantize(Decimal("0.01")) or detail.currency!="EUR" or not (detail.title or detail.product_url)):
+                      stats["unconfirmed_price"]+=1; continue
+                  with transaction.atomic():
+                      locked=Offer.objects.select_for_update().get(pk=o.pk)
+                      assert locked.source==Offer.Source.ALIEXPRESS_OWNER and locked.is_active and not locked.owner_hidden and locked.external_product_id==o.external_product_id and locked.affiliate_url==o.affiliate_url
+                      assert OfferFamilyPlacement.objects.filter(pk=p.pk,offer=locked,product_family_id=p.product_family_id).exists()
+                      # New factual price-only observation; the existing history remains immutable.
+                      availability=OfferObservation.Availability.AVAILABLE if is_factually_available(detail) else OfferObservation.Availability.UNKNOWN
+                      new=OfferObservation.objects.create(offer=locked, destination_country="PT",currency="EUR",price=value,observed_at=timezone.now(),availability=availability)
+                      created[o.pk]=new.pk
+                  stats["verified"]+=1
+                  stats["price_changed"]+=int(value!=prices[o.pk][0])
+                  print("PRICE_REVIEW_PROGRESS="+json.dumps({"verified":stats["verified"],"attempted":stats["attempted"],"remaining":len(targets)-stats["verified"]}),flush=True)
+              current,new_prices=select_public()
+              assert digest(Offer.objects.all())==offer_hash and digest(OfferFamilyPlacement.objects.all())==placement_hash,"Offer/placement data changed"
+              assert all(new_prices[pk][1]==obs and not new_prices[pk][2] for pk,obs in created.items()),"New evidence not selected"
+              for pk,prior in prices.items():
+                  if pk not in created: assert new_prices[pk][:2]==prior[:2],"Unexpected price changed"
+              new_urls,after,old_after,es_after=public_snapshot(current,new_prices)
+              assert urls==new_urls and before==after,"Public links or catalogue changed"
+              print("PRICE_REVIEW_RESULT="+json.dumps({"requested":len(targets), "stats":dict(stats), "rate_pauses":rate_pauses, "old_pt_remaining":sum(old_after.values()),"by_category":old_after,"old_es_remaining":sum(es_after.values()),"stop":stop}),flush=True)
+              print("PRICE_REVIEW_PRESERVATION=PASS",flush=True)
+              print("\n".join(format_execution_metrics(client.execution_metrics)),flush=True)
+              if stop or sum(old_after.values()):
+                  print("PRICE_REVIEW_COMPLETE=PARTIAL",flush=True)
+                  raise SystemExit(2)
+              else:
+                  print("PRICE_REVIEW_COMPLETE=PASS",flush=True)
+          PY
+          review_exit=$?
+          set -e
+          test "$(g rev-parse HEAD)" = "$EXPECTED"
+          test -z "$(g status --porcelain=v1)"
+          test "$ENV_SHA" = "$(sha256sum "$ENVFILE" | awk '{print $1}')"
+          test "$TIMER_BEFORE" = "$(systemctl list-timers --all --no-legend --no-pager | awk '/lowcost-europa/ {print $(NF-1),$NF}' | sort)"
+          systemctl is-active --quiet lowcost-europa.service
+          nginx -t >/dev/null 2>&1
+          echo PRICE_REVIEW_SOURCE_ENV_SERVICES=PASS
+          exit "$review_exit"
+          REMOTE
