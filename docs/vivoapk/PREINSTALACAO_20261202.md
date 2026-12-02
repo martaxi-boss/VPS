@@ -21,3 +21,7 @@ Infraestrutura: martaxi-boss/VPS. Fonte de verdade: BOOTSTRAP do produto. Branch
 ## Atualização após terceira auditoria
 
 Apenas alinhamento documental do candidato, sem alteração da VPS ou do cenário REA histórico. O resultado de limpeza anterior continua evidência datada da infraestrutura, não validação do novo código. Verificar novamente os guardas da infraestrutura no início da Etapa 4 e instalar apenas o binário de SHA aprovado. Nginx sem logging de tokens, FFmpeg e FFprobe 9.1 pinados, proxy loopback e WebSocket preservados.
+
+## Estado atual após autorização da fase 4
+
+Instalação privada concluída, sem ativação ou rota pública. [Recibo e próximo gate](ETAPA4_20261202.md) e [REA #46988646278](https://github.com/martaxi-boss/VPS/actions/runs/46988646278). As descrições de ausência do diretório Vivoapk acima são a evidência histórica pré-instalação; não repetir o pedido anterior de higienização sobre a instalação nova.
