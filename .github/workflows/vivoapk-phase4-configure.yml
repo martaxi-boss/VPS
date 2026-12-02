@@ -2,10 +2,6 @@ name: VivoAPK - configure private acceptance origin
 # New, explicitly provisioned repository secret only. Do not recover old secrets.
 # Uses the already authorized GitHub Actions SSH transport; no Nginx changes.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'ops/vivoapk-acceptance-164633f-start.request'
   workflow_dispatch:
     inputs:
       allow_http_origin:
@@ -26,31 +22,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Require explicit one-shot activation request or manual dispatch
-        id: activation
-        shell: bash
-        env:
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
-        run: |
-          set -Eeuo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            echo 'execute=true' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          request='ops/vivoapk-acceptance-164633f-start.request'
-          added="$(git diff --name-only --diff-filter=A "$BEFORE" "$AFTER" -- "$request")"
-          if [[ -z "$added" ]]; then
-            echo 'execute=false' >> "$GITHUB_OUTPUT"
-            echo 'VIVOAPK_NO_NEW_ACTIVATION_REQUEST'
-            exit 0
-          fi
-          test "$added" = "$request"
-          test "$(cat "$request")" = '164633fe0f3d629ee0137f305d3d4a45fbca4c09'
-          echo 'execute=true' >> "$GITHUB_OUTPUT"
       - name: Validate new secret and prepare private payload (never print)
-        if: steps.activation.outputs.execute == 'true'
         shell: bash
         env:
           ORIGIN: ${{ secrets.VIVOAPK_XTREAM_ORIGIN }}
@@ -67,7 +39,6 @@ jobs:
           python3 -c 'import json,os,sys; json.dump({"origin":os.environ["ORIGIN"],"media":os.environ["MEDIA"],"artwork":os.environ["ARTWORK"],"allow_http":os.environ["ALLOW_HTTP"]=="true"},sys.stdout)' > "$RUNNER_TEMP/vivoapk-origin.json"
           chmod 600 "$RUNNER_TEMP/vivoapk-origin.json"
       - name: Verify the existing pinned VPS identity
-        if: steps.activation.outputs.execute == 'true'
         shell: bash
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -81,7 +52,6 @@ jobs:
             sudo timeout 90s apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 install -y -qq sshpass >/dev/null
           fi
       - name: Configure only the new private origin and verify loopback service
-        if: steps.activation.outputs.execute == 'true'
         shell: bash
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
