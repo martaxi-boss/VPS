@@ -77,7 +77,7 @@ try:
     for f in route_files:
         try:
             content=Path(f).read_text()
-            directives.extend(x.strip()[:300] for x in re.findall(r"(?:proxy_pass|include|location|set\\s+\\$|fastcgi_pass|grpc_pass)\\s+[^;{}]+[;{]",content))
+            directives.extend(x.strip()[:300] for x in re.findall(r"(?:proxy_pass|include|location|set\\s+\\$|fastcgi_pass|grpc_pass|return|error_page)\\s+[^;{}]+[;{]",content))
         except (OSError,UnicodeError):
             pass
     out["route_directives"]=sorted(set(directives))
