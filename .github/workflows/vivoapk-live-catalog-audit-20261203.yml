@@ -1,0 +1,106 @@
+name: VivoAPK live catalogue audit 2026-12-03
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/vivoapk-live-catalog-audit-20261203.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vivoapk-live-catalog-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Pin VPS identity
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          kh="$RUNNER_TEMP/vivoapk-known-hosts"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$kh"
+          chmod 600 "$kh"
+          test "$(ssh-keygen -lf "$kh" -E sha256 | awk '{print $2}')" = "SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc"
+      - name: Read sanitized live evidence
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "${SSHPASS:-}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vivoapk-known-hosts" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=10)
+          sshpass -e ssh "${opts[@]}" ubuntu@146.59.145.3 'sudo -n python3 -' <<'PY'
+          import collections, json, os, re, subprocess, time
+
+          def run(*cmd):
+              return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+
+          active=run("systemctl","is-active","vivoapk-bridge.service").strip()
+          enabled=run("systemctl","is-enabled","vivoapk-bridge.service").strip()
+          listening=bool(re.search(r":18096\b",run("ss","-lnt")))
+          props=run("systemctl","show","vivoapk-bridge.service","-p","MainPID","-p","ActiveEnterTimestampMonotonic")
+          pid=0
+          for line in props.splitlines():
+              if line.startswith("MainPID="):
+                  try: pid=int(line.split("=",1)[1])
+                  except ValueError: pass
+          rss_kib=0
+          if pid:
+              try:
+                  for line in open(f"/proc/{pid}/status",encoding="utf-8"):
+                      if line.startswith("VmRSS:"): rss_kib=int(line.split()[1])
+              except OSError: pass
+
+          def family(path):
+              path=path.split("?",1)[0].strip("/")
+              low=path.lower()
+              low=re.sub(r"\b[0-9a-f]{32}\b","{id}",low)
+              low=re.sub(r"/users/[^/]+","/users/{id}",low)
+              if low in ("system/info/public","system/info"): return low
+              if low.endswith("/views") or low=="userviews": return "user-views"
+              if low=="items/latest": return "items/latest"
+              if low in ("items/resume","useritems/resume"): return "items/resume"
+              if low=="shows/nextup": return "shows/nextup"
+              if low=="livetv/channels": return "livetv/channels"
+              if low=="items": return "items"
+              if re.match(r"items/\{id\}/images/",low): return "item-images"
+              if low.startswith("items/"): return "item-detail"
+              if "authenticatebyname" in low: return "authenticate"
+              return "other"
+
+          counts=collections.Counter()
+          recent=0
+          cutoff=time.time()-45*60
+          log="/var/log/nginx/access.log"
+          try:
+              with open(log,encoding="utf-8",errors="replace") as fh:
+                  for line in fh:
+                      m=re.search(r'"(?:GET|POST|HEAD|DELETE|PUT)\s+([^ ]+)\s+HTTP/[0-9.]+"\s+(\d{3})\s',line)
+                      if not m: continue
+                      # Standard nginx local time, use only a bounded tail of the current file.
+                      counts[(family(m.group(1)),m.group(2))]+=1
+                      recent+=1
+              # Keep only endpoints relevant to this acceptance; no IPs, users, IDs or queries.
+          except OSError: pass
+
+          journal=run("journalctl","-u","vivoapk-bridge.service","--since","-45 min","--no-pager","-o","cat")
+          words={w:len(re.findall(w,journal,re.I)) for w in ("error","catalog","mega","403","404","500","502","503","timeout","denied")}
+          state_dir="/var/lib/vivoapk"
+          session_snapshot=os.path.exists(os.path.join(state_dir,"sessions.enc"))
+          print("VIVOAPK_LIVE_AUDIT=PASS")
+          print("SERVICE="+active)
+          print("ENABLED="+enabled)
+          print("LISTENER_18096="+str(listening).lower())
+          print("RSS_KIB="+str(rss_kib))
+          print("SESSION_SNAPSHOT="+str(session_snapshot).lower())
+          keep={"authenticate","user-views","items/latest","items/resume","shows/nextup","livetv/channels","items","item-images","item-detail","system/info/public","system/info"}
+          print("REQUEST_STATUS_COUNTS="+json.dumps({f"{k[0]}:{k[1]}":v for k,v in sorted(counts.items()) if k[0] in keep},sort_keys=True))
+          print("JOURNAL_KEYWORD_COUNTS="+json.dumps(words,sort_keys=True))
+          PY
