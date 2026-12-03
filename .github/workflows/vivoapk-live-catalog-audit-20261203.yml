@@ -37,7 +37,7 @@ jobs:
           sudo apt-get install -y -qq sshpass >/dev/null
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vivoapk-known-hosts" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=10)
           sshpass -e ssh "${opts[@]}" ubuntu@146.59.145.3 'sudo -n python3 -' <<'PY'
-          import collections, json, os, re, subprocess, time
+          import collections, datetime, json, os, re, subprocess, time
 
           def run(*cmd):
               return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
@@ -60,15 +60,18 @@ jobs:
 
           def family(path):
               path=path.split("?",1)[0].strip("/")
-              low=path.lower()
+              low=path.lower().removeprefix("jellyfin/")
               low=re.sub(r"\b[0-9a-f]{32}\b","{id}",low)
-              low=re.sub(r"/users/[^/]+","/users/{id}",low)
+              low=re.sub(r"^users/[^/]+/","",low) if not low.startswith("users/authenticatebyname") else low
               if low in ("system/info/public","system/info"): return low
-              if low.endswith("/views") or low=="userviews": return "user-views"
+              if low.endswith("/views") or low in ("userviews","views"): return "user-views"
               if low=="items/latest": return "items/latest"
               if low in ("items/resume","useritems/resume"): return "items/resume"
               if low=="shows/nextup": return "shows/nextup"
               if low=="livetv/channels": return "livetv/channels"
+              if low.startswith("displaypreferences/"): return "displaypreferences"
+              if low=="livetv/programs/recommended": return "livetv/recommended"
+              if low=="livetv/info": return "livetv/info"
               if low=="items": return "items"
               if re.match(r"items/\{id\}/images/",low): return "item-images"
               if low.startswith("items/"): return "item-detail"
@@ -77,14 +80,18 @@ jobs:
 
           counts=collections.Counter()
           recent=0
-          cutoff=time.time()-45*60
+          cutoff=datetime.datetime(2026,12,3,8,46,46,tzinfo=datetime.timezone.utc).timestamp()
           log="/var/log/nginx/access.log"
           try:
               with open(log,encoding="utf-8",errors="replace") as fh:
                   for line in fh:
                       m=re.search(r'"(?:GET|POST|HEAD|DELETE|PUT)\s+([^ ]+)\s+HTTP/[0-9.]+"\s+(\d{3})\s',line)
                       if not m: continue
-                      # Standard nginx local time, use only a bounded tail of the current file.
+                      stamp=re.search(r"\[(\d{2}/[A-Za-z]{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]",line)
+                      if not stamp: continue
+                      try: when=datetime.datetime.strptime(stamp.group(1),"%d/%b/%Y:%H:%M:%S %z").timestamp()
+                      except ValueError: continue
+                      if when<cutoff: continue
                       counts[(family(m.group(1)),m.group(2))]+=1
                       recent+=1
               # Keep only endpoints relevant to this acceptance; no IPs, users, IDs or queries.
@@ -100,7 +107,8 @@ jobs:
           print("LISTENER_18096="+str(listening).lower())
           print("RSS_KIB="+str(rss_kib))
           print("SESSION_SNAPSHOT="+str(session_snapshot).lower())
-          keep={"authenticate","user-views","items/latest","items/resume","shows/nextup","livetv/channels","items","item-images","item-detail","system/info/public","system/info"}
+          keep={"authenticate","user-views","items/latest","items/resume","shows/nextup","livetv/channels","items","item-images","item-detail","system/info/public","system/info","displaypreferences","livetv/recommended","livetv/info"}
+          print("POST_UPDATE_REQUESTS="+str(recent))
           print("REQUEST_STATUS_COUNTS="+json.dumps({f"{k[0]}:{k[1]}":v for k,v in sorted(counts.items()) if k[0] in keep},sort_keys=True))
           print("JOURNAL_KEYWORD_COUNTS="+json.dumps(words,sort_keys=True))
           PY
