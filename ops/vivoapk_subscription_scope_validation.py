@@ -163,8 +163,8 @@ try:
     new_token = raw.decode("ascii")
     require(re.fullmatch(r"[A-Za-z0-9._~|+/=-]+", new_token) is not None, "new_token_format")
     old_token = read_env_value(OLD_ENV, "MEGA_OTT_API_TOKEN")
-    require(bool(old_token), "historical_token_unavailable")
-    require(re.fullmatch(r"[A-Za-z0-9._~|+/=-]{1,4096}", old_token) is not None, "historical_token_format")
+    if old_token:
+        require(re.fullmatch(r"[A-Za-z0-9._~|+/=-]{1,4096}", old_token) is not None, "historical_token_format")
     require(ROOT.resolve() == ROOT and ROOT.is_dir(), "project_directory")
     receipt = json.loads((ROOT / "ACCEPTANCE_RELEASE.json").read_text())
     require(receipt.get("candidate_sha") == SHA and receipt.get("binary_sha256") == BIN_SHA and receipt.get("status") == "installed-private-inactive", "receipt_mismatch")
@@ -176,11 +176,15 @@ try:
     require(not os.path.lexists(CONF), "private_configuration_exists_no_overwrite")
     require(all(run("systemctl", "is-active", s).returncode == 0 for s in ("nginx.service", "postgresql.service")), "shared_services_unavailable")
     r["stage"] = "subscription_scope_validation"
-    r["tokens_same"] = secrets.compare_digest(new_token, old_token)
-    r["probes"] = {"new": token_probe(new_token), "historical": token_probe(old_token)}
+    r["historical_token_present_on_vps"] = bool(old_token)
+    r["probes"] = {"new": token_probe(new_token)}
+    old_ok = False
+    if old_token:
+        r["tokens_same"] = secrets.compare_digest(new_token, old_token)
+        r["probes"]["historical"] = token_probe(old_token)
+        old_ok = r["probes"]["historical"]["subscription_by_username"]["authorized_negative_lookup"]
     new_ok = r["probes"]["new"]["subscription_by_username"]["authorized_negative_lookup"]
-    old_ok = r["probes"]["historical"]["subscription_by_username"]["authorized_negative_lookup"]
-    r["subscription_gate"] = "new_authorized" if new_ok else ("historical_only" if old_ok else "both_denied")
+    r["subscription_gate"] = "new_authorized" if new_ok else ("historical_only" if old_ok else "new_denied")
     require(new_ok, "new_subscription_read_not_verified")
     r["stage"] = "provision_private_config"
     if not os.path.lexists(CONF.parent):
