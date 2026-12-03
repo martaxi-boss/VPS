@@ -70,7 +70,7 @@ try:
         try:
             for line in Path(f).read_text().splitlines():
                 stripped=line.strip()
-                if re.search(r"^(?:set\\s+\\$|upstream\\s+|server\\s+(?:127\\.|localhost|unix:)|proxy_pass\\s+)",stripped):
+                if re.search(r"^(?:set\\s+\\$|upstream\\s+|server\\s+(?:127\\.|localhost|unix:)|proxy_pass\\s+|include\\s+|location\\s+|return\\s+|try_files\\s+|fastcgi_pass\\s+|grpc_pass\\s+)",stripped):
                     directives.append(stripped[:300])
         except (OSError,UnicodeError):
             pass
