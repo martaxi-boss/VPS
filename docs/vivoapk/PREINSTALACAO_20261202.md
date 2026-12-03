@@ -1,5 +1,18 @@
 # VivoAPK — gate pré-instalação, 02/12/2026
 
+## Substituição nativa em preparação — 03/12/2026
+
+A arquitetura definitiva para a próxima revisão é exclusivamente o núcleo original Polyfin v0.100.1 incorporado no VivoAPK, conforme [BOOTSTRAP candidato pinado](https://github.com/martaxi-boss/Vivoapk/blob/291f585547bbeb25bf9065fbab37474af760e08a/BOOTSTRAP.md) e [estado técnico](https://github.com/martaxi-boss/Vivoapk/blob/291f585547bbeb25bf9065fbab37474af760e08a/docs/NUCLEO_POLYFIN.md). Branch `vivoapk/polyfin-core-20261203`, commit `291f585547bbeb25bf9065fbab37474af760e08a`. [CI #47135269411](https://github.com/martaxi-boss/Vivoapk/actions/runs/47135269411) confirmou o isolamento das duas origens, PostgreSQL 16 e sessões nativas. [CI #47137594340](https://github.com/martaxi-boss/Vivoapk/actions/runs/47137594340) valida a rotação e ainda não está certificada nesta revisão documental.
+
+**Não confundir candidato com produção:** a última instalação comprovada é o bridge a0f085a85c69ae7fd1e05732dfe021edf9030a04 ([REA #47110895240](https://github.com/martaxi-boss/VPS/actions/runs/47110895240)); não é autorização para reinstalá-lo, nem nova medição de runtime. A correção parcial bb9e847 também não é candidata à promoção. Não recuperar arquiteturas antigas. Os registos abaixo são históricos; não executar novamente os pedidos concluídos.
+
+### Guardas da passagem à VPS
+
+- Aguardar CI verde do SHA exato e preparar pacote verificável do executável nativo, compatibilidade amd64, hash e dependências oficiais já disponíveis. Não instalar globalmente, criar segundo servidor, instância ou base PostgreSQL. Reutilizar o serviço existente e a rota HTTPS DuckDNS; conferir as guardas reais de infraestrutura e recurso antes de qualquer alteração.
+- Preservar os dois tokens, o cofre, as configurações de proxy/TLS, a chave e o snapshot cifrado de sessões. Usar exclusivamente a autorização subscription_read. PostgreSQL externo existente, role restrita, schema nativo isolado e chave persistente; confirmar capacidade e migrações em ambiente controlado. Manter a recuperação anterior privada, sem copiar credenciais nem reativar sessões revogadas.
+- Transição prevista: novo login único nas aplicações oficiais, sem copiar hashes/IDs incompatíveis. A aceitação real exige catálogo de uma subscrição própria autorizada, cartazes, guia quando disponível, filmes/séries/episódios, TV, reprodução/seek/Stop, reabertura e isolamento. Medir a escala de 163466 filmes, 65713 séries e 7611 canais, latência, RAM, disco e cache; CI sintética não certifica estes resultados. Remover resíduos da versão anterior apenas depois da aceitação e da garantia de recuperação. Não alterar a VPS nesta revisão documental.
+
+
 Produto: martaxi-boss/Vivoapk
 Candidato exato: `164633fe0f3d629ee0137f305d3d4a45fbca4c09`
 [Commit](https://github.com/martaxi-boss/Vivoapk/commit/164633fe0f3d629ee0137f305d3d4a45fbca4c09)
