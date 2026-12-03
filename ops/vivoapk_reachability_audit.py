@@ -44,6 +44,30 @@ try:
     out["route_to_18096"]="18096" in joined
     out["route_to_8920"]="8920" in joined
     out["route_websocket"]=("proxy_set_header Upgrade" in joined and "proxy_set_header Connection" in joined)
+    route_files=[]
+    proxy_targets=[]
+    seen=set()
+    for root in (Path("/etc/nginx/sites-enabled"),Path("/etc/nginx/conf.d")):
+        if not root.is_dir():
+            continue
+        for p in root.iterdir():
+            try:
+                target=p.resolve(strict=True)
+                if target in seen or not target.is_file():
+                    continue
+                seen.add(target)
+                content=target.read_text()
+                if HOST not in content:
+                    continue
+                route_files.append(str(target))
+                proxy_targets.extend(re.findall(r"proxy_pass\\s+([^;\\s]+)",content))
+            except (OSError,UnicodeError):
+                continue
+    out["route_files"]=sorted(route_files)
+    out["proxy_targets"]=sorted(set(proxy_targets))
+    cat=run("systemctl","cat",UNIT).stdout
+    out["unit_uses_acceptance_env"]="/etc/vivoapk/acceptance.env" in cat
+    out["unit_mentions_18096"]="18096" in cat
     try:
         ips=sorted({x[4][0] for x in socket.getaddrinfo(HOST,443,type=socket.SOCK_STREAM)})
         out["dns_answers"]=len(ips)
