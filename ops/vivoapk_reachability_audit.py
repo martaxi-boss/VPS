@@ -81,6 +81,19 @@ try:
         except (OSError,UnicodeError):
             pass
     out["route_directives"]=sorted(set(directives))
+    normalized=[]
+    for f in route_files:
+        try:
+            for n,line in enumerate(Path(f).read_text().splitlines(),1):
+                q=line.strip()
+                if not q or q.startswith("#"):
+                    continue
+                q=re.sub(r"(ssl_certificate(?:_key)?\\s+)[^;]+",r"\\1<PRESERVED>",q)
+                q=re.sub(r"(?<!127\\.0\\.0\\.)\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b","<IP>",q)
+                normalized.append(str(n)+":"+q[:500])
+        except (OSError,UnicodeError):
+            pass
+    out["route_config_normalized"]=normalized
     cat=run("systemctl","cat",UNIT).stdout
     out["unit_uses_acceptance_env"]="/etc/vivoapk/acceptance.env" in cat
     out["unit_mentions_18096"]="18096" in cat
