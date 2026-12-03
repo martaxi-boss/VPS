@@ -102,6 +102,16 @@ try:
     out["pass"]=out.pop("pass_")
 except Exception as e:
     out["reason"]=str(e) if isinstance(e,RuntimeError) else type(e).__name__
+    try:
+        log=run("tail","-n","30","/var/log/nginx/error.log").stdout.splitlines()
+        safe=[]
+        for line in log[-10:]:
+            line=line.replace("serveriptv.duckdns.org","<HOST>")
+            line=__import__("re").sub(r"(?<!127\\.0\\.0\\.)\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b","<IP>",line)
+            safe.append(line[-500:])
+        out["nginx_error_tail"]=safe
+    except Exception:
+        out["nginx_error_tail"]=[]
 finally:
     if not out["pass"]:
         if route_changed and original is not None and route_meta is not None:
