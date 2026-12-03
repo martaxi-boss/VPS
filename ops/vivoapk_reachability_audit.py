@@ -65,6 +65,16 @@ try:
                 continue
     out["route_files"]=sorted(route_files)
     out["proxy_targets"]=sorted(set(proxy_targets))
+    directives=[]
+    for f in route_files:
+        try:
+            for line in Path(f).read_text().splitlines():
+                stripped=line.strip()
+                if re.search(r"^(?:set\\s+\\$|upstream\\s+|server\\s+(?:127\\.|localhost|unix:)|proxy_pass\\s+)",stripped):
+                    directives.append(stripped[:300])
+        except (OSError,UnicodeError):
+            pass
+    out["route_directives"]=directives
     cat=run("systemctl","cat",UNIT).stdout
     out["unit_uses_acceptance_env"]="/etc/vivoapk/acceptance.env" in cat
     out["unit_mentions_18096"]="18096" in cat
