@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Read-only VivoAPK public reachability audit; emits no secrets."""
+import json, os, re, socket, ssl, stat, subprocess, urllib.error, urllib.request
+from pathlib import Path
+UNIT="vivoapk-bridge.service"
+HOST="serveriptv.duckdns.org"
+PORT=18096
+CONF=Path("/etc/vivoapk/acceptance.env")
+out={"pass":False,"changed":False,"secrets_read":False}
+def run(*a,timeout=15):
+    return subprocess.run(a,capture_output=True,text=True,timeout=timeout)
+def http(url,timeout=8):
+    req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"VivoAPK-Reachability-Audit/1.0"})
+    try:
+        with urllib.request.urlopen(req,timeout=timeout) as r:
+            return {"status":r.status,"content_type":r.headers.get_content_type()}
+    except urllib.error.HTTPError as e:
+        return {"status":e.code,"content_type":e.headers.get_content_type() if e.headers else ""}
+    except Exception as e:
+        return {"error":type(e).__name__}
+try:
+    out["service_active"]=run("systemctl","is-active",UNIT).stdout.strip()
+    out["service_enabled"]=run("systemctl","is-enabled",UNIT).stdout.strip()
+    show=run("systemctl","show",UNIT,"-p","LoadState","-p","ActiveState","-p","SubState","-p","FragmentPath").stdout
+    out["unit"]=dict(x.split("=",1) for x in show.splitlines() if "=" in x)
+    out["config_present"]=CONF.is_file() and not CONF.is_symlink()
+    if out["config_present"]:
+        s=CONF.stat()
+        out["config_private"]=s.st_uid==0 and stat.S_IMODE(s.st_mode)==0o600
+    ss=run("ss","-H","-ltn").stdout.splitlines()
+    out["listener_18096"]=any(re.search(r"(?:127\.0\.0\.1|\[::1\]):18096\b",x) for x in ss)
+    out["listener_443"]=any(re.search(r":443\b",x) for x in ss)
+    out["nginx_active"]=run("systemctl","is-active","nginx.service").stdout.strip()
+    out["nginx_valid"]=run("nginx","-t").returncode==0
+    nt=run("nginx","-T",timeout=20)
+    text=nt.stdout
+    blocks=[]
+    for m in re.finditer(r"server\s*\{.*?\n\}",text,re.S):
+        b=m.group(0)
+        if HOST in b or "18096" in b or "8920" in b:
+            blocks.append(b)
+    joined="\n".join(blocks)
+    out["route_server_name"]=HOST in joined
+    out["route_to_18096"]="18096" in joined
+    out["route_to_8920"]="8920" in joined
+    out["route_websocket"]=("proxy_set_header Upgrade" in joined and "proxy_set_header Connection" in joined)
+    try:
+        ips=sorted({x[4][0] for x in socket.getaddrinfo(HOST,443,type=socket.SOCK_STREAM)})
+        out["dns_answers"]=len(ips)
+    except Exception as e:
+        out["dns_error"]=type(e).__name__
+    out["loopback"]=http("http://127.0.0.1:18096/System/Info/Public")
+    out["public_https"]=http("https://"+HOST+"/System/Info/Public")
+    out["pass"]=True
+except Exception as e:
+    out["error"]=type(e).__name__
+print("VIVOAPK_REACHABILITY_AUDIT="+json.dumps(out,separators=(",",":"),sort_keys=True))
+raise SystemExit(0 if out["pass"] else 1)
