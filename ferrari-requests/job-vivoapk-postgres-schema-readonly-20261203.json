@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-postgres-schema-readonly-20261203",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import json,subprocess\\ndef query(db,sql):\\n p=subprocess.run(['/usr/sbin/runuser','-u','postgres','--','/usr/bin/psql','-X','-w','-d',db,'-At','-v','ON_ERROR_STOP=1','-c',sql],capture_output=True,text=True,timeout=25,cwd='/tmp')\\n if p.returncode!=0: raise RuntimeError('readonly_query_failed')\\n return json.loads(p.stdout)\\nr={'scope':'VivoAPK database schema and role readiness, read-only','mutations':0}\\ntry:\\n d=query('postgres',\\\"\\\"\\\"SELECT coalesce(json_agg(json_build_object('name',datname,'owner_is_vivoapk',pg_get_userbyid(datdba)='vivoapk','allow_connections',datallowconn,'bytes',pg_database_size(oid))), '[]'::json) FROM pg_database WHERE lower(datname)='vivoapk'\\\"\\\"\\\")\\n r['database_count']=len(d)\\n if len(d)!=1: raise RuntimeError('ambiguous_or_missing_database')\\n db=d[0].pop('name');r['database']=d[0]\\n r['role']=query('postgres',\\\"\\\"\\\"SELECT coalesce((SELECT json_build_object('exists',true,'login',rolcanlogin,'superuser',rolsuper,'create_db',rolcreatedb,'create_role',rolcreaterole,'replication',rolreplication,'bypass_rls',rolbypassrls) FROM pg_roles WHERE rolname='vivoapk'),json_build_object('exists',false))\\\"\\\"\\\")\\n r['schema']=query(db,\\\"\\\"\\\"SELECT json_build_object('relations',coalesce(json_agg(json_build_object('schema',n.nspname,'name',c.relname,'type',c.relkind,'owner_is_vivoapk',pg_get_userbyid(c.relowner)='vivoapk','total_bytes',pg_total_relation_size(c.oid))) FILTER(WHERE c.relkind IN ('r','p','m','S')), '[]'::json),'relation_count',count(*) FILTER(WHERE c.relkind IN ('r','p','m','S'))) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'\\\"\\\"\\\")\\n r['public_connect']=query('postgres',\\\"\\\"\\\"SELECT to_json(EXISTS(SELECT 1 FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) a WHERE lower(d.datname)='vivoapk' AND a.grantee=0 AND a.privilege_type='CONNECT'))\\\"\\\"\\\")\\n r['autovacuum']=query(db,\\\"SELECT to_json(current_setting('autovacuum'))\\\")\\n r['pass']=True\\nexcept Exception as e:\\n r['pass']=False;r['failure']=str(e) if isinstance(e,RuntimeError) else 'inspection_failed'\\nprint(json.dumps(r,separators=(',',':')),flush=True)\\nraise SystemExit(0 if r['pass'] else 1)\\n\"],capture_output=True,text=True,timeout=110)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 120000,
+          "idle_timeout_ms": 119000,
+          "limits": {
+            "output_bytes": 12000
+          }
+        }
+      }
+    }
+  ]
+}
