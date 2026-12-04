@@ -1,5 +1,7 @@
 # VivoAPK — pós-instalação, 04/12/2026
 
+**Estado atual — 11:16 UTC:** [auditoria consolidada](AUDITORIA_CONSOLIDADA_20261204.md), produção c08eab1 exata, 10/10 verificações, aceitação Android parcial. Correção candidata não instalada; registos anteriores são históricos.
+
 **INSTALADO E ATIVO — 13/13 verificações técnicas PASS. Aceitação real NOT_RUN.**
 
 A instalação foi realizada pelo proprietário via ConnectBot; verificação posterior independente, somente leitura, [Ferrari/REA #47313607029](https://github.com/martaxi-boss/VPS/actions/runs/47313607029), [artefacto #15829344534](https://github.com/martaxi-boss/VPS/actions/runs/47313607029/artifacts/15829344534). Exit 0, pass=true, mutations=0 (escopo declarado). Quality gate Ferrari not_certified. Sem certificação de utilização real.
