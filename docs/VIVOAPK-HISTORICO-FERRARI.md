@@ -1,5 +1,7 @@
 # VivoAPK — histórico Ferrari e referência vigente
 
+**Atualização: inspeção final de leitura #47306538493 concluída e analisada.** [Evidência atual](https://github.com/martaxi-boss/VPS/blob/main/docs/vivoapk/PRE_GATE_FINAL_READONLY_20261204.md). Instalação não autorizada; schema/estado/configuração nativos ainda deliberadamente ausentes. As medições históricas abaixo não substituem esta evidência.
+
 **Alinhamento documental concluído em 04/12/2026; instalação NÃO AUTORIZADA.** Nenhuma ordem de execução Ferrari/REA criada nesta consolidação. Não confundir o repositório VPS com o runtime.
 
 Referência única: [BOOTSTRAP vigente](https://github.com/martaxi-boss/Vivoapk/blob/3f253a8f4fd63cbfff4de2d48c35aa7b07b23567/BOOTSTRAP.md) · [manifesto](https://github.com/martaxi-boss/Vivoapk/blob/3f253a8f4fd63cbfff4de2d48c35aa7b07b23567/docs/CANDIDATO.json) · [recibo de consolidação](https://github.com/martaxi-boss/Vivoapk/blob/3f253a8f4fd63cbfff4de2d48c35aa7b07b23567/docs/RECIBO_CONSOLIDACAO.json) · [gate de aceitação](https://github.com/martaxi-boss/Vivoapk/blob/3f253a8f4fd63cbfff4de2d48c35aa7b07b23567/docs/ACEITACAO_20261204.md). Ramo `vivoapk/release-candidate-20261204`; documentação consolidada `3f253a8f4fd63cbfff4de2d48c35aa7b07b23567`; fonte executável `c08eab1a6a01437e3be9d70e17915c0b487157ec`, árvore nativa `c9d51dec6613db67daa7c9e71d981d7a0273dff9`.
