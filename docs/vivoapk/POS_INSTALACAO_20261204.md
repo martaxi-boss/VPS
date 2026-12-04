@@ -1,6 +1,6 @@
 # VivoAPK — pós-instalação, 04/12/2026
 
-**Estado atual — 11:16 UTC:** [auditoria consolidada](AUDITORIA_CONSOLIDADA_20261204.md), produção c08eab1 exata, 10/10 verificações, aceitação Android parcial. Correção candidata não instalada; registos anteriores são históricos.
+**Estado atual — 11:16 UTC:** [auditoria consolidada](AUDITORIA_CONSOLIDADA_20261204.md), produção c08eab1 exata, 10/10 verificações, aceitação Android parcial. Correção candidata CI aprovado, não instalada; registos anteriores são históricos.
 
 **INSTALADO E ATIVO — 13/13 verificações técnicas PASS. Aceitação real NOT_RUN.**
 
