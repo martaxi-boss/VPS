@@ -1,5 +1,7 @@
 # VivoAPK — histórico Ferrari e referência vigente
 
+**ATUALIZAÇÃO — INSTALADO E ATIVO (04/12/2026, 10:12 UTC).** [Evidência atual pós-instalação](https://github.com/martaxi-boss/VPS/blob/main/docs/vivoapk/POS_INSTALACAO_20261204.md). Verificação independente #47313607029 PASS 13/13. O pré-gate abaixo é histórico e não deve ser repetido. Aceitação real NOT_RUN.
+
 **Atualização: inspeção final de leitura #47306538493 concluída e analisada.** [Evidência atual](https://github.com/martaxi-boss/VPS/blob/main/docs/vivoapk/PRE_GATE_FINAL_READONLY_20261204.md). Instalação não autorizada; schema/estado/configuração nativos ainda deliberadamente ausentes. As medições históricas abaixo não substituem esta evidência.
 
 **Alinhamento documental concluído em 04/12/2026; instalação NÃO AUTORIZADA.** Nenhuma ordem de execução Ferrari/REA criada nesta consolidação. Não confundir o repositório VPS com o runtime.

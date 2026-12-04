@@ -1,5 +1,7 @@
 # VivoAPK — inspeção final de leitura, 04/12/2026
 
+**ATUALIZAÇÃO — INSTALADO E ATIVO (04/12/2026, 10:12 UTC).** [Evidência atual pós-instalação](https://github.com/martaxi-boss/VPS/blob/main/docs/vivoapk/POS_INSTALACAO_20261204.md). Verificação independente #47313607029 PASS 13/13. O pré-gate abaixo é histórico e não deve ser repetido. Aceitação real NOT_RUN.
+
 **PASS — pré-gate de infraestrutura em leitura. NÃO AUTORIZA INSTALAÇÃO.** [REA #47306538493](https://github.com/martaxi-boss/VPS/actions/runs/47306538493), [artefacto #15826267611](https://github.com/martaxi-boss/VPS/actions/runs/47306538493/artifacts/15826267611), dois relatórios internos pass=true, mutations=0, installation_authorized=false. Qualidade Ferrari not_certified (assinatura de artefacto aprovada); não é certificação de produção. Pedido original preservado no Git em 9d09e027c4445c054b14bf62a4871f68f9c6da86.
 
 - Candidato consolidado: martaxi-boss/Vivoapk, revisão documental 3f253a8f4fd63cbfff4de2d48c35aa7b07b23567, fonte c08eab1a6a01437e3be9d70e17915c0b487157ec, árvore nativa c9d51dec6613db67daa7c9e71d981d7a0273dff9; 3.686 blobs nativos idênticos ao aprovado. CI #47246825688, smoke #47302101280 e consolidação #47305020732 SUCCESS; artefacto #15825234795 não expirado, expira 04/03/2027 09:16:42 UTC. Manifesto/recibo e índice VPS concordam.
