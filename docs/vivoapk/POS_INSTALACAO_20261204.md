@@ -12,3 +12,7 @@ Referência única: [recibo pós-instalação VivoAPK](https://github.com/martax
 - Recuperação do bridge comparada com os originais, staging de entrega nativo zero. Não apagar recuperação ou schema legado antes de aceitação; não reiniciar serviço por rotina. Aceitação real Mega OTT e apps originais Jellyfin pendente.
 
 Pedido de leitura concluído retirado da fila ativa; evidência permanece no Git e Actions. Nenhuma escrita no runtime por esta atualização. Não executar pedidos antigos.
+
+## Estado inicial de aceitação funcional — 04/12/2026, 10:18 UTC
+
+[Ferrari/REA #47314627730](https://github.com/martaxi-boss/VPS/actions/runs/47314627730), [artefacto #15829732754](https://github.com/martaxi-boss/VPS/actions/runs/47314627730/artifacts/15829732754): relatório interno exit 0 e pass=true; transação somente leitura, schema vivoapk_native, sem mutações. Contas comerciais, logins bem-sucedidos, dispositivos, fontes, fontes importadas, filmes, séries, canais, categorias, referências de cartazes, detalhes, canais de guia e programas: todos 0. Fontes com erro 0; retry do fornecedor inativo, falhas registadas 0. A ausência de erros não prova a autenticação no fornecedor. Login, importação e reprodução continuam NOT_RUN / NOT_CONFIRMED. Não reutilizar sessão antiga nem importar credenciais; primeiro login de uma subscrição própria autorizada na aplicação Jellyfin original através de HTTPS. Nenhuma falha nova demonstrada, nenhuma alteração ao executável, base ou serviço. Pedido de leitura concluído retirado da fila.
