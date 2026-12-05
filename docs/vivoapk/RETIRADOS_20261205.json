@@ -1,0 +1,54 @@
+{
+  "status": "RETIRED_COMPLETED_REQUESTS",
+  "previous_main": "e26428c658470a4c1b2e1789a7bc428a96e09b95",
+  "archived_requests": [
+    {
+      "path": "ferrari-requests/job-vivoapk-da1eeae-android-channel-log-diagnostic-r2-20261204.json",
+      "sha": "34ab8f203e3b0ddbbe3d250aa1f313085bfa7e37"
+    },
+    {
+      "path": "ferrari-requests/job-vivoapk-da1eeae-android-channels-regression-readonly-20261204.json",
+      "sha": "5554e999f1ee80cb41332ba2dedf6e96651d7ac6"
+    },
+    {
+      "path": "ferrari-requests/job-vivoapk-da1eeae-epg-hygiene-20261204.json",
+      "sha": "8c831bf154f373a5f3bdcdae1afdf7b347e76e9f"
+    },
+    {
+      "path": "ferrari-requests/job-vivoapk-e0e3826-android-post-paging-diagnostic-20261205.json",
+      "sha": "0d671fe5881a6151c0082e198312af9c38060309"
+    },
+    {
+      "path": "ferrari-requests/job-vivoapk-e0e3826-android-post-paging-diagnostic-r2-20261205.json",
+      "sha": "e65d758ecc6fde13f39cdf21152ca4d67a943264"
+    },
+    {
+      "path": "ferrari-requests/job-vivoapk-e0e3826-grid-identity-diagnostic-20261205.json",
+      "sha": "f52f38e4b0915bf8b1ed196a65d038660d64ea16"
+    },
+    {
+      "path": "ferrari-requests/job-vivoapk-e0e3826-independent-hygiene-20261205.json",
+      "sha": "7ba0f251f3e1cb9d3c2bb351a873708c8a2182ac"
+    },
+    {
+      "path": "ferrari-requests/job-vivoapk-native-da1eeae-controlled-update-20261204.json",
+      "sha": "733eedc42048bf950657415b4085130befd70130"
+    },
+    {
+      "path": "ferrari-requests/job-vivoapk-native-e0e3826-controlled-update-20261205.json",
+      "sha": "3dcb3ff2085d88dd62a031b97e5367d482d6ab7f"
+    }
+  ],
+  "completed_runs": [
+    47458764212,
+    47456927667,
+    47456757006,
+    47456601001,
+    47455614428,
+    47450908330,
+    47450730533,
+    47449965878,
+    47449571103
+  ],
+  "scope": "VivoAPK only; no runtime action, no other project changed"
+}
