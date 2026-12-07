@@ -135,6 +135,14 @@ jobs:
           trap rollback EXIT
           DEPLOYED=1
           g checkout --detach "$TARGET" >/dev/null
+          chmod 644 \
+            "$ROOT/apps/catalog/management/commands/revalidate_storefront_prices.py" \
+            "$ROOT/apps/catalog/services/existing_offer_refresh.py" \
+            "$ROOT/apps/catalog/tests/test_existing_offer_refresh.py" \
+            "$ROOT/apps/integrations/aliexpress/client.py" \
+            "$ROOT/apps/integrations/tests/test_aliexpress.py" \
+            "$ROOT/docs/integrations/aliexpress.md"
+          runuser -u "$APPUSER" -- test -r "$ROOT/apps/integrations/aliexpress/client.py"
           runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py check
           runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py migrate --noinput
           DRY_RUN=$(runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py revalidate_storefront_prices --days 7 --batch-size 5)
