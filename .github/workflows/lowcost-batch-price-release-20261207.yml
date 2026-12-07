@@ -1,0 +1,165 @@
+name: Lowcost batch price release 20261207
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/lowcost-batch-price-release-20261207.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/lowcost-batch-price-release-20261207.yml'
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-production-release
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validate embedded remote shell syntax
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          path=Path('.github/workflows/lowcost-batch-price-release-20261207.yml')
+          lines=path.read_text().splitlines()
+          start=next(i for i,line in enumerate(lines) if line.strip().endswith("<<'REMOTE'"))
+          end=next(i for i in range(start+1,len(lines)) if lines[i].strip()=='REMOTE')
+          remote='\n'.join(line[10:] for line in lines[start+1:end])+'\n'
+          subprocess.run(['bash','-n'],input=remote,text=True,check=True)
+          print('REMOTE_SHELL_SYNTAX=PASS')
+          PY
+  release:
+    needs: validate
+    if: github.repository == 'martaxi-boss/VPS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Confirm existing VPS identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          chmod 600 "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo timeout 90s apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 \
+              -o Acquire::https::Timeout=15 install -y -qq sshpass >/dev/null
+          fi
+      - name: Deploy approved batch client and revalidate stale PT EUR prices
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          export GIT_TERMINAL_PROMPT=0
+          ROOT=/srv/projects/lowcost-europa
+          ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
+          OLD_EXPECTED=8cfe9a9b2803d702159d02a2743462fd15e805da
+          TARGET=ce6ce4e049fe1c9cfd65a48bff90d18cf6fda5d8
+          g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
+          test -s "$ENVFILE" && test ! -L "$ENVFILE" && test -d "$ROOT/.git"
+          test "$(g rev-parse HEAD)" = "$OLD_EXPECTED"
+          test -z "$(g status --porcelain=v1)"
+          case "$(g remote get-url origin)" in
+            https://github.com/martaxi-boss/lowcost-europa|https://github.com/martaxi-boss/lowcost-europa.git|git@github.com:martaxi-boss/lowcost-europa.git) ;;
+            *) echo LOWCOST_ORIGIN_UNEXPECTED; exit 1 ;;
+          esac
+          exec 9>"$ROOT/private/ops/ptes-deploy.lock"
+          flock -n 9
+          APPUSER=$(systemctl show lowcost-europa.service -p User --value)
+          test "$APPUSER" = le001_1789265592
+          systemctl is-active --quiet lowcost-europa.service
+          nginx -t >/dev/null 2>&1
+          TIMER_BEFORE=$(systemctl list-timers --all --no-legend --no-pager | awk '/lowcost-europa/ {print $(NF-1),$NF}' | sort)
+          ENV_SHA=$(sha256sum "$ENVFILE" | awk '{print $1}')
+          cd "$ROOT"
+          set -a; . "$ENVFILE"; set +a
+          export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE=1
+          snapshot() {
+            runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PY'
+          import hashlib,json,django
+          django.setup()
+          from apps.catalog.models import Offer,OfferFamilyPlacement
+          def digest(rows):
+              raw=json.dumps(list(rows),sort_keys=True,default=str,separators=(',',':')).encode()
+              return hashlib.sha256(raw).hexdigest()
+          offers=Offer.objects.order_by('pk').values('pk','source','external_product_id','product_family_id','title','image_url','affiliate_url','is_active','owner_hidden')
+          placements=OfferFamilyPlacement.objects.order_by('pk').values('pk','offer_id','product_family_id','selection_position','display_order')
+          print(digest(offers)+':'+digest(placements))
+          PY
+          }
+          INTEGRITY_BEFORE=$(snapshot)
+          g fetch -q --no-tags origin main
+          test "$(g rev-parse FETCH_HEAD)" = "$TARGET"
+          g merge-base --is-ancestor "$OLD_EXPECTED" "$TARGET"
+          changed=$(g diff --name-only "$OLD_EXPECTED" "$TARGET" | sort)
+          expected=$(printf '%s\n' \
+            apps/catalog/management/commands/revalidate_storefront_prices.py \
+            apps/catalog/services/existing_offer_refresh.py \
+            apps/catalog/tests/test_existing_offer_refresh.py \
+            apps/integrations/aliexpress/client.py \
+            apps/integrations/tests/test_aliexpress.py \
+            docs/integrations/aliexpress.md | sort)
+          test "$changed" = "$expected"
+          BACKUP=$(mktemp -d "$ROOT/private/ops/deploy-backups-archived-20261201/batch-price-XXXXXXXX")
+          runuser -u postgres -- pg_dump -Fc "$POSTGRES_DB" > "$BACKUP/before.dump"
+          test -s "$BACKUP/before.dump"
+          (cd "$BACKUP" && sha256sum before.dump > before.dump.sha256 && sha256sum -c before.dump.sha256 >/dev/null)
+          pg_restore --list "$BACKUP/before.dump" >/dev/null
+          echo PRICE_REVALIDATION_BACKUP=PASS
+          DEPLOYED=0
+          rollback() {
+            code=$?
+            if [ "$code" -ne 0 ] && [ "$DEPLOYED" = 1 ]; then
+              g checkout --detach "$OLD_EXPECTED" >/dev/null || true
+              systemctl restart lowcost-europa.service || true
+              echo SOURCE_ROLLBACK_ATTEMPTED=YES
+              echo "DATABASE_RECOVERY_BACKUP=$BACKUP"
+            fi
+            exit "$code"
+          }
+          trap rollback EXIT
+          DEPLOYED=1
+          g checkout --detach "$TARGET" >/dev/null
+          runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py check
+          runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py migrate --noinput
+          DRY_RUN=$(runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py revalidate_storefront_prices --days 7 --batch-size 5)
+          echo "$DRY_RUN"
+          echo "$DRY_RUN" | grep -q '^STALE_OFFERS=49 MARKET=PT CURRENCY=EUR$'
+          RESULT=$(runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py revalidate_storefront_prices --commit --days 7 --batch-size 5)
+          echo "$RESULT"
+          echo "$RESULT" | grep -q '^PRICE_REVALIDATION_PASS$'
+          systemctl restart lowcost-europa.service
+          for attempt in 1 2 3 4 5; do
+            if systemctl is-active --quiet lowcost-europa.service && curl -fsS --connect-timeout 5 --max-time 20 --resolve www.lowcost-europa.eu:443:127.0.0.1 https://www.lowcost-europa.eu/ >/dev/null; then break; fi
+            test "$attempt" -lt 5
+            sleep 2
+          done
+          INTEGRITY_AFTER=$(snapshot)
+          test "$INTEGRITY_BEFORE" = "$INTEGRITY_AFTER"
+          test "$(curl -fsS --resolve www.lowcost-europa.eu:443:127.0.0.1 https://www.lowcost-europa.eu/sitemap.txt | sed '/^[[:space:]]*$/d' | sort -u | wc -l)" = 23
+          test "$(g rev-parse HEAD)" = "$TARGET"
+          test -z "$(g status --porcelain=v1)"
+          test "$ENV_SHA" = "$(sha256sum "$ENVFILE" | awk '{print $1}')"
+          test "$TIMER_BEFORE" = "$(systemctl list-timers --all --no-legend --no-pager | awk '/lowcost-europa/ {print $(NF-1),$NF}' | sort)"
+          nginx -t >/dev/null 2>&1
+          echo CATALOG_LINK_IMAGE_CATEGORY_INTEGRITY=PASS
+          echo SITEMAP_23_URLS=PASS
+          echo "LOWCOST_DEPLOYED_SHA=$TARGET"
+          echo GITHUB_VPS_ALIGNMENT=PASS
+          DEPLOYED=0
+          REMOTE
