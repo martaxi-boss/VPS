@@ -1,0 +1,185 @@
+name: Sevelora CJ EU read-only diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-cj-eu-audit-20261208.yml']
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-cj-read-only-diagnostic
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'martaxi-boss/VPS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Run restricted supplier audit via existing pinned SSH bridge
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          chmod 600 "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          if ! command -v sshpass >/dev/null 2>&1; then sudo timeout 60s apt-get install -y -qq sshpass >/dev/null; fi
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15 ubuntu@146.59.145.3 'sudo -n python3 -' <<'PYCJ'
+          CERT = """-----BEGIN CERTIFICATE-----
+          MIIDGzCCAgOgAwIBAgIUdh8ETu44zzarUxwdTxhe/dkMc+EwDQYJKoZIhvcNAQEL
+          BQAwHTEbMBkGA1UEAwwSQ0otYXVkaXQtZXBoZW1lcmFsMB4XDTI2MTIwODA2MTcw
+          OVoXDTI2MTIwOTA2MTcwOVowHTEbMBkGA1UEAwwSQ0otYXVkaXQtZXBoZW1lcmFs
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzkSH1RJ9x7E4wqSbCE+0
+          2OqeNF2qhyMO6m1pZrgJCHqHQQxmsTPNUxwWsTc5fIQMAV4Dz9+AZDP+ei8uUBQd
+          QFa+IrriVuQ1VSpMHw/zU1UqwzA3zoj193nTi9Gg1Q2FMI8whCZv+wvmigPWcVmY
+          +QImBiMWg7KWD60Xfsq16Ji73nrkrpFcnApKoonM4mCkKiU5rwG6fZH1/yWY26ys
+          4nIZagKhxYavcIr1KN8CnTEJBtp/jGeO0HiEUwwCe1SdOZD3C9HoiPdXBMuX07j9
+          rXtsxJELo8SrjdQPWKkoL6601GeMBAaTUP1TFZRuU/iu3pjdZvAyzWTrTtnje4V5
+          vQIDAQABo1MwUTAdBgNVHQ4EFgQUtn8JNY7gc0/8PWNtiuvDpiin+HUwHwYDVR0j
+          BBgwFoAUtn8JNY7gc0/8PWNtiuvDpiin+HUwDwYDVR0TAQH/BAUwAwEB/zANBgkq
+          hkiG9w0BAQsFAAOCAQEAWvjidu0c9DVpTjaokPpWb0jn46CrZm2LHtq/IKZw1Gk1
+          KOQysJv2u3N8xDh7e19IHs+JwPU8hZYox26VWin/om4mvP5Xzbp56RqsI8JP6tWo
+          r1KBWy2KoYc/kIQZpZ2Y5h95Np9yzLzj9Oe4s/ZB7FZRrd8he+wk1oP002t0KOwW
+          4qrsXt5NMIwTkSw1gPLsw/y/t//sn/i8MDY7kn6yFERfyH1o16PAwojnl/Kfm8Qt
+          p9aDpTznVkMIFG8whSbSFMZK4RsVo/r24CQghPJcPBL2VyZ/QWflgmI/zNS86P1b
+          64JvGQdHqFJ/Fpj/xC1gg+aXMfSPL5dxNON+Uxy+xw==
+          -----END CERTIFICATE-----
+          """
+          import base64, json, os, re, stat, subprocess, tempfile, time, urllib.error, urllib.parse, urllib.request, zlib
+          from pathlib import Path
+          BASE = "https://developers.cjdropshipping.com/api2.0/v1"
+          KEY = Path("/root/project-secrets/sevelora/cj-api-key")
+          EU = ("DE", "FR", "ES")
+          TARGETS = {"PL": "00-001", "RO": "010011"}
+          report = {"scope": "bounded discovery; no order, payment or site changes", "errors": [], "queries": [], "samples": [], "warehouses": [], "subwarehouses": [], "categories": [], "counts": {}}
+          token = None
+          calls = 0
+          start = time.monotonic()
+          last = 0
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          def api(path, params=None, body=None, label=None):
+              global calls,last
+              if calls >= 95 or time.monotonic()-start > 240:
+                  raise RuntimeError("audit budget reached")
+              if last:
+                  time.sleep(max(0, 1.15-(time.monotonic()-last)))
+              calls += 1
+              last = time.monotonic()
+              url = BASE + path + ("?" + urllib.parse.urlencode(params, doseq=True) if params else "")
+              h = {"Accept":"application/json"}
+              if token: h["CJ-Access-Token"] = token
+              if body is not None: h["Content-Type"]="application/json"
+              req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers=h)
+              try:
+                  with opener.open(req, timeout=20) as r:
+                      raw=r.read(12*1024*1024+1)
+                  if len(raw)>12*1024*1024: raise ValueError("response limit")
+                  obj=json.loads(raw)
+              except urllib.error.HTTPError as e:
+                  try: obj=json.loads(e.read(20000))
+                  except Exception: obj={}
+                  report["errors"].append({"stage":label or path,"http":e.code,"code":obj.get("code")})
+                  return None
+              except Exception as e:
+                  report["errors"].append({"stage":label or path,"type":type(e).__name__})
+                  return None
+              if obj.get("code") not in (0,200,None) or obj.get("result") is False or obj.get("success") is False:
+                  report["errors"].append({"stage":label or path,"code":obj.get("code")})
+                  return None
+              return obj.get("data")
+          def items(v):
+              return [x for x in v if isinstance(x,dict)] if isinstance(v,list) else []
+          def number(x):
+              try: return float(x)
+              except (ValueError,TypeError): return None
+          def quantity(x):
+              return number(x) or 0
+          try:
+              st=KEY.lstat()
+              if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_mode & 0o077:
+                  raise RuntimeError("key ownership or permissions unsafe")
+              key=KEY.read_text().strip()
+              if not key: raise RuntimeError("empty key")
+              auth=api("/authentication/getAccessToken",body={"apiKey":key})
+              del key
+              token=(auth or {}).get("accessToken")
+              del auth
+              if not token: raise RuntimeError("authentication unavailable")
+              report["auth"]=True
+              for w in items(api("/product/globalWarehouseList")):
+                  report["warehouses"].append({k:w.get(k) for k in ("countryCode","nameEn","en","areaId","disabled")})
+              wh=api("/warehouse/list")
+              if isinstance(wh,dict):
+                  report["subwarehouses"]=[{k:w.get(k) for k in ("countryCode","name","city","areaId")} for w in items(wh.get("list")) if w.get("countryCode") in EU]
+                  report["warehouse_location_unavailable"]=wh.get("locationUnavailableAreas")
+              cats=api("/product/getCategory")
+              rx=re.compile(r"\b(adult|sexual|sex|intimate|intimacy|condom|lubricant|erotic)\b",re.I)
+              for a in items(cats):
+                  for b in items(a.get("categoryFirstList")):
+                      for c in items(b.get("categorySecondList")):
+                          names=" / ".join(str(x or "") for x in (a.get("categoryFirstName"),b.get("categorySecondName"),c.get("categoryName")))
+                          if rx.search(names) and c.get("categoryId"):
+                              report["categories"].append({"id":c["categoryId"],"name":names})
+              # Explicit bounded sample: category filters plus keywords; never treat an incomplete search as the whole catalogue.
+              filters=[("categoryId",c["id"]) for c in report["categories"][:8]]
+              filters += [("keyWord",q) for q in ("sexual wellness","adult toys","intimate care","personal lubricant","condom")]
+              found={c:{} for c in EU}
+              for country in EU:
+                  for field,value in filters:
+                      d=api("/product/listV2",{"page":1,"size":100,"countryCode":country,"verifiedWarehouse":1,"startWarehouseInventory":1,field:value},label="catalog:"+country+":"+field)
+                      if not isinstance(d,dict): continue
+                      rows=[]
+                      for group in items(d.get("content")):
+                          rows.extend(items(group.get("productList")))
+                      report["queries"].append({"origin":country,"field":field,"value":value,"total":d.get("totalRecords"),"returned":len(rows)})
+                      for p in rows:
+                          if p.get("id"):
+                              found[country][str(p["id"])]=p
+                  report["counts"][country]={"distinct_search_results":len(found[country]),"inventory_checks":0,"confirmed_stock":0}
+              for country in EU:
+                  # Up to three product checks per origin; use actual CJ stock by variant, not virtual factory stock.
+                  for pid,p in list(found[country].items())[:3]:
+                      inv=api("/product/stock/getInventoryByPid",{"pid":pid},label="stock:"+country)
+                      if not isinstance(inv,dict): continue
+                      report["counts"][country]["inventory_checks"]+=1
+                      variants=[]
+                      for v in items(inv.get("variantInventories")):
+                          for s in items(v.get("inventory")):
+                              if s.get("countryCode")==country and quantity(s.get("cjInventory"))>0 and str(s.get("verifiedWarehouse"))=="1" and v.get("vid"):
+                                  variants.append((v["vid"],s))
+                      if not variants: continue
+                      report["counts"][country]["confirmed_stock"]+=1
+                      vid,stock=variants[0]
+                      vs=api("/product/variant/query",{"pid":pid,"countryCode":country},label="variant:"+country)
+                      v=next((x for x in items(vs) if str(x.get("vid"))==str(vid)),{})
+                      sample={"origin":country,"pid":pid,"name":p.get("nameEn"),"sku":v.get("variantSku"),"vid":vid,"actual_stock":stock.get("cjInventory"),"price_usd":number(v.get("variantSellPrice")),"catalog_price_usd":p.get("sellPrice"),"ce_claim":p.get("hasCECertification"),"shipping":{}}
+                      ids=[s["stockId"] for s in items(stock.get("stock")) if s.get("stockId") and quantity(s.get("inventory"))>0]
+                      for country_to,zip_code in TARGETS.items():
+                          body={"startCountryCode":country,"endCountryCode":country_to,"zip":zip_code,"products":[{"vid":vid,"quantity":1}]}
+                          if ids: body["storageIdList"]=ids
+                          q=api("/logistic/freightCalculate",body=body,label="freight:"+country+":"+country_to)
+                          sample["shipping"][country_to]=None if q is None else [{k:s.get(k) for k in ("logisticName","logisticPrice","logisticAging","taxesFee","clearanceOperationFee","totalPostageFee")} for s in items(q)]
+                      report["samples"].append(sample)
+              report["completed"]=True
+          except Exception as e:
+              report["completed"]=False
+              report["fatal_type"]=type(e).__name__
+              if isinstance(e,RuntimeError): report["fatal_reason"]=str(e)
+          finally:
+              report["calls"]=calls
+              # Return only encrypted commercial report; never return secrets, tokens, raw responses or identifying account data.
+              packed=zlib.compress(json.dumps(report,ensure_ascii=True,separators=(",",":")).encode(),9)
+              with tempfile.TemporaryDirectory(prefix="cj-audit-") as tmp:
+                  cp=Path(tmp)/"recipient.pem"
+                  cp.write_text(CERT)
+                  result=subprocess.run(["openssl","cms","-encrypt","-aes-256-gcm","-binary","-outform","DER","-recip",str(cp)],input=packed,capture_output=True,check=True)
+              data=base64.b64encode(result.stdout).decode("ascii")
+              for i in range(0,len(data),1200):
+                  print("CJ_ENCRYPTED_REPORT",i//1200,data[i:i+1200],flush=True)
+              print("CJ_REPORT_TRANSPORT=PASS",flush=True)
+          
+          PYCJ
