@@ -1,4 +1,4 @@
-name: Lowcost sitemap parallel XML release 20261208
+name: Lowcost accepted sitemap robots release 20261208
 on:
   pull_request:
     branches: [main]
@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Deploy exact parallel sitemap revision
+      - name: Deploy robots advertisement of accepted sitemap
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
@@ -41,8 +41,8 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           ROOT=/srv/projects/lowcost-europa
           ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
-          OLD=c943390700c161b1ca873641bbb75e0414d1300f
-          TARGET=e5a591ecd160e765b17bc15d92a9675f49f82c65
+          OLD=e5a591ecd160e765b17bc15d92a9675f49f82c65
+          TARGET=4636762020b397a9c1dee7281586dc089b5fcdd9
           g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
           test -s "$ENVFILE" && test ! -L "$ENVFILE" && test -d "$ROOT/.git"
           test "$(g rev-parse HEAD)" = "$OLD"
@@ -72,7 +72,7 @@ jobs:
           test "$(g rev-parse FETCH_HEAD)" = "$TARGET"
           g merge-base --is-ancestor "$OLD" "$TARGET"
           changed=$(g diff --name-only "$OLD" "$TARGET" | sort)
-          expected=$(printf '%s\n' apps/storefront/tests/test_seo_locale_core.py apps/storefront/urls.py | sort)
+          expected=$(printf '%s\n' apps/storefront/tests/test_seo_locale_core.py apps/storefront/tests/test_views.py apps/storefront/views.py | sort)
           test "$changed" = "$expected"
           BACKUP=$(mktemp -d "$ROOT/private/ops/deploy-backups-archived-20261201/sitemap-parallel-XXXXXXXX")
           runuser -u postgres -- pg_dump -Fc "$POSTGRES_DB" > "$BACKUP/before.dump"
@@ -93,7 +93,7 @@ jobs:
           trap rollback EXIT
           DEPLOYED=1
           g checkout --detach "$TARGET" >/dev/null
-          chmod 644 "$ROOT/apps/storefront/urls.py" "$ROOT/apps/storefront/tests/test_seo_locale_core.py"
+          chmod 644 "$ROOT/apps/storefront/views.py" "$ROOT/apps/storefront/tests/test_views.py" "$ROOT/apps/storefront/tests/test_seo_locale_core.py"
           runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py check
           test -z "$(runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py makemigrations --check --dry-run 2>&1 | grep -v '^No changes detected$' || true)"
           systemctl restart lowcost-europa.service
@@ -106,6 +106,10 @@ jobs:
           curl -fsS --resolve www.lowcost-europa.eu:443:127.0.0.1 -o "$BACKUP/sitemap-search.xml" https://www.lowcost-europa.eu/sitemap-search.xml
           cmp -s "$BACKUP/sitemap.xml" "$BACKUP/sitemap-search.xml"
           curl -fsS --resolve www.lowcost-europa.eu:443:127.0.0.1 -o "$BACKUP/sitemap.txt" https://www.lowcost-europa.eu/sitemap.txt
+          curl -fsS --resolve www.lowcost-europa.eu:443:127.0.0.1 -o "$BACKUP/robots.txt" https://www.lowcost-europa.eu/robots.txt
+          grep -Fxq "Sitemap: https://www.lowcost-europa.eu/sitemap-search.xml" "$BACKUP/robots.txt"
+          grep -Fxq "Sitemap: https://www.lowcost-europa.eu/sitemap.txt" "$BACKUP/robots.txt"
+          ! grep -Fxq "Sitemap: https://www.lowcost-europa.eu/sitemap.xml" "$BACKUP/robots.txt"
           python3 - "$BACKUP/sitemap.xml" "$BACKUP/sitemap.txt" "$BACKUP/xml.headers" <<'PY'
           import sys,xml.etree.ElementTree as ET
           xp,tp,hp=sys.argv[1:]
@@ -119,7 +123,7 @@ jobs:
           urls=[n.text for n in root.findall(ns+'url/'+ns+'loc')]
           txt=open(tp,encoding='utf-8').read().splitlines()
           assert len(urls)==23 and len(set(urls))==23 and urls==txt
-          print('SITEMAP_XML_PARALLEL=PASS urls=23 txt_match=yes')
+          print('SITEMAP_XML_ACCEPTED_ROBOTS=PASS urls=23 txt_match=yes')
           PY
           test "$INTEGRITY_BEFORE" = "$(snapshot)"
           test "$(g rev-parse HEAD)" = "$TARGET"
