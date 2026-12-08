@@ -1,0 +1,58 @@
+name: Lowcost IndexNow guarded retry 20261208
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-indexnow-retry-20261208.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-indexnow-retry-20261208.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-indexnow-guarded-retry
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo INDEXNOW_RETRY_WORKFLOW=VALID
+  retry:
+    needs: validate
+    if: github.repository == 'martaxi-boss/VPS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Retry existing service through pinned SSH
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          chmod 600 "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          if ! command -v sshpass >/dev/null 2>&1; then sudo apt-get install -y -qq sshpass >/dev/null; fi
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          ROOT=/srv/projects/lowcost-europa
+          g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
+          test "$(g rev-parse HEAD)" = fdb88a10152fda6009afa76a8eb550c1f6e7d102
+          test -z "$(g status --porcelain=v1)"
+          systemctl is-active --quiet lowcost-europa.service
+          systemctl is-active --quiet lowcost-europa-indexnow.timer
+          systemctl reset-failed lowcost-europa-indexnow.service || true
+          systemctl start lowcost-europa-indexnow.service
+          test "$(systemctl show lowcost-europa-indexnow.service -p Result --value)" = success
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path=Path('/srv/projects/lowcost-europa/.indexnow/accepted.json')
+          data=json.loads(path.read_text())
+          assert isinstance(data,dict) and len(data)==23
+          print('INDEXNOW_ACCEPTED_STATE=PASS urls=23')
+          PY
+          echo INDEXNOW_LAST_RESULT=success
+          REMOTE
