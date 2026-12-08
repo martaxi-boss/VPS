@@ -1,0 +1,111 @@
+name: Lowcost deep read-only audit 20261207
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/lowcost-deep-audit-readonly-20261207.yml'
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-deep-audit-readonly
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Pinned SSH read-only audit
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          chmod 600 "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          if ! command -v sshpass >/dev/null 2>&1; then
+            sudo timeout 90s apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 \
+              -o Acquire::https::Timeout=15 install -y -qq sshpass >/dev/null
+          fi
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          ROOT=/srv/projects/lowcost-europa
+          ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
+          g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
+          failures=0
+          echo AUDIT_MODE=READ_ONLY
+          actual=$(g rev-parse HEAD)
+          expected=$(g ls-remote https://github.com/martaxi-boss/lowcost-europa.git refs/heads/main | awk '{print $1}')
+          echo "VPS_SHA=$actual"
+          echo "GITHUB_MAIN_SHA=$expected"
+          if [[ -n "$expected" && "$actual" = "$expected" ]]; then echo SHA_ALIGNMENT=PASS; else echo SHA_ALIGNMENT=FAIL; failures=$((failures+1)); fi
+          if test -z "$(g status --porcelain=v1 --untracked-files=no)"; then echo TRACKED_WORKTREE=PASS; else echo TRACKED_WORKTREE=FAIL; failures=$((failures+1)); fi
+          echo "UNTRACKED_NONIGNORED_COUNT=$(g ls-files --others --exclude-standard | wc -l)"
+          echo "PROJECT_DISK_KIB=$(du -sk "$ROOT" | awk '{print $1}')"
+          echo "FILESYSTEM_USE_PERCENT=$(df -P "$ROOT" | awk 'NR==2{print $5}')"
+          if nginx -t >/dev/null 2>&1; then echo NGINX_CONFIG=PASS; else echo NGINX_CONFIG=FAIL; failures=$((failures+1)); fi
+          if systemctl is-active --quiet postgresql; then echo POSTGRESQL=PASS; else echo POSTGRESQL=FAIL; failures=$((failures+1)); fi
+          for unit in lowcost-europa.service lowcost-europa-indexnow.timer lowcost-europa-affiliate-report.timer lowcost-europa-cavitation-availability.timer lowcost-europa-backup.timer lowcost-europa-offsite-backup.timer lowcost-europa-offsite-backup-health.timer; do
+            if systemctl is-active --quiet "$unit"; then echo "ACTIVE_$unit=PASS"; else echo "ACTIVE_$unit=FAIL"; failures=$((failures+1)); fi
+          done
+          for unit in lowcost-europa-weekly-discovery.timer lowcost-europa-catalog-maintenance.timer; do
+            if ! systemctl is-active --quiet "$unit"; then echo "LEGACY_INACTIVE_$unit=PASS"; else echo "LEGACY_INACTIVE_$unit=FAIL"; failures=$((failures+1)); fi
+          done
+          latest=$(find "$ROOT/backups/daily" -maxdepth 1 -type f -name '*.dump' -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
+          if test -n "$latest" && test -s "$latest" && test -s "$latest.sha256" && (cd "$ROOT/backups/daily" && sha256sum --status -c "$(basename "$latest.sha256")"); then echo BACKUP_CHECKSUM=PASS; else echo BACKUP_CHECKSUM=UNCONFIRMED; failures=$((failures+1)); fi
+          echo "INDEXNOW_LAST_RESULT=$(systemctl show lowcost-europa-indexnow.service -p Result --value)"
+          test -s "$ENVFILE" && test ! -L "$ENVFILE"
+          set -a; . "$ENVFILE"; set +a
+          export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE=1
+          cd "$ROOT"
+          APPUSER=$(systemctl show lowcost-europa.service -p User --value)
+          runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PY'
+          import json
+          from datetime import timedelta
+          from pathlib import Path
+          import django
+          django.setup()
+          from django.db.models import Count
+          from django.utils import timezone
+          from apps.catalog.models import ExternalMetricsSnapshot, Offer, OfferClick, OfferFamilyPlacement, OfferObservation, ProductFamily
+
+          now=timezone.now()
+          operational=[s for s in ProductFamily.Status.values if s != ProductFamily.Status.RETIRED]
+          placements=OfferFamilyPlacement.objects.filter(
+              offer__is_active=True, offer__owner_hidden=False,
+              product_family__status__in=operational,
+          )
+          by_category=dict(placements.values_list('product_family__slug').annotate(total=Count('offer_id', distinct=True)))
+          print('CATALOG='+json.dumps({'published_placements':placements.count(),'offers':Offer.objects.count(),'by_category':by_category},sort_keys=True))
+          print('OUTBOUND='+json.dumps({
+              'requests_7d':OfferClick.objects.filter(clicked_at__gte=now-timedelta(days=7)).count(),
+              'requests_previous_7d':OfferClick.objects.filter(clicked_at__gte=now-timedelta(days=14),clicked_at__lt=now-timedelta(days=7)).count(),
+              'requests_28d':OfferClick.objects.filter(clicked_at__gte=now-timedelta(days=28)).count(),
+              'all_time':OfferClick.objects.count(),
+          },sort_keys=True))
+          cutoff=now-timedelta(days=7)
+          stale=0
+          for offer_id in placements.values_list('offer_id',flat=True).distinct():
+              latest=OfferObservation.objects.filter(offer_id=offer_id,destination_country='PT',currency__iexact='EUR',price__gt=0).order_by('-observed_at','-pk').first()
+              stale += int(latest is None or latest.observed_at < cutoff)
+          print('PRICE_EVIDENCE='+json.dumps({'stale_over_7d':stale,'market':'PT','currency':'EUR'},sort_keys=True))
+          snapshot=ExternalMetricsSnapshot.objects.filter(source='ALIEXPRESS').first()
+          payload=snapshot.payload if snapshot and isinstance(snapshot.payload,dict) else {}
+          safe={key:payload.get(key) for key in ('paid_count','received_count','excluded_count') if key in payload}
+          print('AFFILIATE_ORDERS='+json.dumps({'checked_at':snapshot.checked_at.isoformat() if snapshot else None,'aggregate':safe},sort_keys=True))
+          path=Path('.local-metrics/search-referrers.json')
+          try:
+              data=json.loads(path.read_text())
+              safe_search={key:data.get(key) for key in ('observed_public_search_requests','engines','generated_at')}
+          except (OSError,ValueError):
+              safe_search={'status':'UNAVAILABLE'}
+          print('SEARCH_REFERRALS='+json.dumps(safe_search,sort_keys=True))
+          PY
+          echo "AUDIT_CRITICAL_FAILURES=$failures"
+          test "$failures" = 0
+          REMOTE
