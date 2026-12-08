@@ -69,7 +69,7 @@ jobs:
           ROOT=/srv/projects/lowcost-europa
           ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
           OLD_EXPECTED=8cfe9a9b2803d702159d02a2743462fd15e805da
-          TARGET=ce6ce4e049fe1c9cfd65a48bff90d18cf6fda5d8
+          TARGET=fdb88a10152fda6009afa76a8eb550c1f6e7d102
           g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
           test -s "$ENVFILE" && test ! -L "$ENVFILE" && test -d "$ROOT/.git"
           test "$(g rev-parse HEAD)" = "$OLD_EXPECTED"
@@ -112,7 +112,9 @@ jobs:
             apps/catalog/services/existing_offer_refresh.py \
             apps/catalog/tests/test_existing_offer_refresh.py \
             apps/integrations/aliexpress/client.py \
+            apps/integrations/aliexpress/exceptions.py \
             apps/integrations/tests/test_aliexpress.py \
+            apps/integrations/tests/test_aliexpress_safety.py \
             docs/integrations/aliexpress.md | sort)
           test "$changed" = "$expected"
           BACKUP=$(mktemp -d "$ROOT/private/ops/deploy-backups-archived-20261201/batch-price-XXXXXXXX")
@@ -140,7 +142,9 @@ jobs:
             "$ROOT/apps/catalog/services/existing_offer_refresh.py" \
             "$ROOT/apps/catalog/tests/test_existing_offer_refresh.py" \
             "$ROOT/apps/integrations/aliexpress/client.py" \
+            "$ROOT/apps/integrations/aliexpress/exceptions.py" \
             "$ROOT/apps/integrations/tests/test_aliexpress.py" \
+            "$ROOT/apps/integrations/tests/test_aliexpress_safety.py" \
             "$ROOT/docs/integrations/aliexpress.md"
           runuser -u "$APPUSER" -- test -r "$ROOT/apps/integrations/aliexpress/client.py"
           runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py check
