@@ -1,4 +1,4 @@
-name: Sevelora CJ EU read-only diagnostic
+name: Sevelora CJ EU read-only diagnostic - filter cross-check
 on:
   push:
     branches: [main]
@@ -61,12 +61,12 @@ jobs:
               def redirect_request(self, *args, **kwargs):
                   return None
           opener = urllib.request.build_opener(NoRedirect())
-          def api(path, params=None, body=None, label=None):
+          def single_api(path, params=None, body=None, label=None):
               global calls,last
               if calls >= 95 or time.monotonic()-start > 240:
                   raise RuntimeError("audit budget reached")
               if last:
-                  time.sleep(max(0, 1.15-(time.monotonic()-last)))
+                  time.sleep(max(0, 2.5-(time.monotonic()-last)))
               calls += 1
               last = time.monotonic()
               url = BASE + path + ("?" + urllib.parse.urlencode(params, doseq=True) if params else "")
@@ -91,6 +91,17 @@ jobs:
                   report["errors"].append({"stage":label or path,"code":obj.get("code")})
                   return None
               return obj.get("data")
+          def api(path, params=None, body=None, label=None):
+              for attempt in range(3):
+                  before=len(report["errors"])
+                  data=single_api(path,params,body,label)
+                  if data is not None or len(report["errors"])==before: return data
+                  error=report["errors"][-1]
+                  if error.get("http")!=429 and error.get("code")!=1600200: return None
+                  if attempt<2:
+                      error["retry"]=True
+                      time.sleep(5*(attempt+1))
+              return None
           def items(v):
               return [x for x in v if isinstance(x,dict)] if isinstance(v,list) else []
           def number(x):
@@ -124,46 +135,78 @@ jobs:
                           names=" / ".join(str(x or "") for x in (a.get("categoryFirstName"),b.get("categorySecondName"),c.get("categoryName")))
                           if rx.search(names) and c.get("categoryId"):
                               report["categories"].append({"id":c["categoryId"],"name":names})
-              # Explicit bounded sample: category filters plus keywords; never treat an incomplete search as the whole catalogue.
-              filters=[("categoryId",c["id"]) for c in report["categories"][:8]]
-              filters += [("keyWord",q) for q in ("sexual wellness","adult toys","intimate care","personal lubricant","condom")]
-              found={c:{} for c in EU}
+              # Cross-check category globally, EU by country without stock filters, and warehouse controls.
+              cat=report["categories"][0]["id"] if report["categories"] else "1697200256204677120"
+              report["scope"]="bounded cross-check of search filters, real variant stock, trial delivery quotes"
+              queries=[("global_category",{"categoryId":cat}),("china_category",{"categoryId":cat,"countryCode":"CN"})]
               for country in EU:
-                  for field,value in filters:
-                      d=api("/product/listV2",{"page":1,"size":100,"countryCode":country,"verifiedWarehouse":1,"startWarehouseInventory":1,field:value},label="catalog:"+country+":"+field)
-                      if not isinstance(d,dict): continue
-                      rows=[]
-                      for group in items(d.get("content")):
-                          rows.extend(items(group.get("productList")))
-                      report["queries"].append({"origin":country,"field":field,"value":value,"total":d.get("totalRecords"),"returned":len(rows)})
+                  queries.extend([
+                      (country+"_category_relaxed",{"categoryId":cat,"countryCode":country}),
+                      (country+"_category_warehouse",{"categoryId":cat,"countryCode":country,"isWarehouse":"true"}),
+                      (country+"_category_verified",{"categoryId":cat,"countryCode":country,"verifiedWarehouse":1,"startWarehouseInventory":1}),
+                      (country+"_control",{"countryCode":country})
+                  ])
+              queries.extend([
+                  ("global_keyword",{"keyWord":"adult wellness"}),
+                  ("eu_keyword",{"keyWord":"adult wellness","countryCode":",".join(EU)}),
+                  ("eu_intimate_keyword",{"keyWord":"intimate care","countryCode":",".join(EU)}),
+                  ("eu_lubricant_keyword",{"keyWord":"personal lubricant","countryCode":",".join(EU)})
+              ])
+              found={k:{} for k in ("global",)+EU}
+              for label,params in queries:
+                  d=api("/product/listV2",{"page":1,"size":30 if label.endswith("_control") else 100,**params},label=label)
+                  if not isinstance(d,dict):
+                      report["queries"].append({"query":label,"status":"failed"})
+                      continue
+                  rows=[]
+                  for group in items(d.get("content")):
+                      rows.extend(items(group.get("productList")))
+                  report["queries"].append({"query":label,"total":d.get("totalRecords"),"returned":len(rows),"status":"ok"})
+                  if label.endswith("_control"): continue
+                  origins=([label[:2]] if label[:2] in EU else list(EU) if label.startswith("eu_") else ["global"] if label.startswith("global_") else [])
+                  for origin in origins:
                       for p in rows:
-                          if p.get("id"):
-                              found[country][str(p["id"])]=p
-                  report["counts"][country]={"distinct_search_results":len(found[country]),"inventory_checks":0,"confirmed_stock":0}
-              for country in EU:
-                  # Up to three product checks per origin; use actual CJ stock by variant, not virtual factory stock.
-                  for pid,p in list(found[country].items())[:3]:
-                      inv=api("/product/stock/getInventoryByPid",{"pid":pid},label="stock:"+country)
+                          if p.get("id"): found[origin][str(p["id"])]=p
+              report["counts"]={k:{"distinct_search_results":len(v),"inventory_checks":0,"confirmed_stock":0} for k,v in found.items()}
+              inspected=set()
+              all_confirmed=[]
+              for group in EU+("global",):
+                  for pid,p in list(found[group].items())[:(4 if group in EU else 8)]:
+                      if pid in inspected: continue
+                      inspected.add(pid)
+                      inv=api("/product/stock/getInventoryByPid",{"pid":pid},label="stock:"+group)
                       if not isinstance(inv,dict): continue
-                      report["counts"][country]["inventory_checks"]+=1
-                      variants=[]
+                      report["counts"][group]["inventory_checks"]+=1
+                      by_country={}
+                      candidates={}
                       for v in items(inv.get("variantInventories")):
                           for s in items(v.get("inventory")):
-                              if s.get("countryCode")==country and quantity(s.get("cjInventory"))>0 and str(s.get("verifiedWarehouse"))=="1" and v.get("vid"):
-                                  variants.append((v["vid"],s))
-                      if not variants: continue
-                      report["counts"][country]["confirmed_stock"]+=1
-                      vid,stock=variants[0]
-                      vs=api("/product/variant/query",{"pid":pid,"countryCode":country},label="variant:"+country)
-                      v=next((x for x in items(vs) if str(x.get("vid"))==str(vid)),{})
-                      sample={"origin":country,"pid":pid,"name":p.get("nameEn"),"sku":v.get("variantSku"),"vid":vid,"actual_stock":stock.get("cjInventory"),"price_usd":number(v.get("variantSellPrice")),"catalog_price_usd":p.get("sellPrice"),"ce_claim":p.get("hasCECertification"),"shipping":{}}
-                      ids=[s["stockId"] for s in items(stock.get("stock")) if s.get("stockId") and quantity(s.get("inventory"))>0]
-                      for country_to,zip_code in TARGETS.items():
-                          body={"startCountryCode":country,"endCountryCode":country_to,"zip":zip_code,"products":[{"vid":vid,"quantity":1}]}
-                          if ids: body["storageIdList"]=ids
-                          q=api("/logistic/freightCalculate",body=body,label="freight:"+country+":"+country_to)
-                          sample["shipping"][country_to]=None if q is None else [{k:s.get(k) for k in ("logisticName","logisticPrice","logisticAging","taxesFee","clearanceOperationFee","totalPostageFee")} for s in items(q)]
-                      report["samples"].append(sample)
+                              country=s.get("countryCode")
+                              actual=quantity(s.get("cjInventory"))
+                              virtual=quantity(s.get("factoryInventory"))
+                              rec=by_country.setdefault(str(country),{"actual":0,"virtual":0,"verified_actual":0})
+                              rec["actual"]+=actual
+                              rec["virtual"]+=virtual
+                              if str(s.get("verifiedWarehouse"))=="1" and actual>0:
+                                  rec["verified_actual"]+=actual
+                                  if country in EU and v.get("vid") and country not in candidates:
+                                      candidates[country]=(v["vid"],s)
+                      report["samples"].append({"group":group,"pid":pid,"inventory":by_country})
+                      if candidates: report["counts"][group]["confirmed_stock"]+=1
+                      for country,(vid,stock) in candidates.items():
+                          all_confirmed.append((country,pid,vid,stock,p))
+              report["quotes"]=[]
+              for country,pid,vid,stock,p in all_confirmed[:6]:
+                  vs=api("/product/variant/query",{"pid":pid,"countryCode":country},label="variant:"+country)
+                  v=next((x for x in items(vs) if str(x.get("vid"))==str(vid)),{})
+                  sample={"origin":country,"pid":pid,"vid":vid,"actual_stock":stock.get("cjInventory"),"price_usd":number(v.get("variantSellPrice")),"catalog_price_usd":p.get("sellPrice"),"shipping":{}}
+                  ids=[s["stockId"] for s in items(stock.get("stock")) if s.get("stockId") and quantity(s.get("inventory"))>0]
+                  for country_to,zip_code in TARGETS.items():
+                      body={"startCountryCode":country,"endCountryCode":country_to,"zip":zip_code,"products":[{"vid":vid,"quantity":1}]}
+                      if ids: body["storageIdList"]=ids
+                      q=api("/logistic/freightCalculate",body=body,label="freight:"+country+":"+country_to)
+                      sample["shipping"][country_to]=None if q is None else [{k:s.get(k) for k in ("logisticName","logisticPrice","logisticAging","taxesFee","clearanceOperationFee","totalPostageFee")} for s in items(q)]
+                  report["quotes"].append(sample)
               report["completed"]=True
           except Exception as e:
               report["completed"]=False
