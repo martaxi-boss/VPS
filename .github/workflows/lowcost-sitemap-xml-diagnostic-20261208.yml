@@ -1,0 +1,106 @@
+name: Lowcost sitemap XML root-cause diagnostic 20261208
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-sitemap-xml-diagnostic-20261208.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-sitemap-xml-diagnostic-20261208.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-production-audit
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo SITEMAP_XML_DIAGNOSTIC_WORKFLOW=VALID
+  diagnose:
+    needs: validate
+    if: github.repository == 'martaxi-boss/VPS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Diagnose current production XML without mutation
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          chmod 600 "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          if ! command -v sshpass >/dev/null 2>&1; then sudo apt-get install -y -qq sshpass >/dev/null; fi
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          ROOT=/srv/projects/lowcost-europa
+          g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
+          test "$(g rev-parse HEAD)" = fdb88a10152fda6009afa76a8eb550c1f6e7d102
+          test -z "$(g status --porcelain=v1)"
+          systemctl is-active --quiet nginx
+          systemctl is-active --quiet lowcost-europa.service
+          nginx -t >/dev/null
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          url=https://www.lowcost-europa.eu/sitemap.xml
+          txt=https://www.lowcost-europa.eu/sitemap.txt
+          for profile in default googlebot smartphone gzip; do
+            case "$profile" in
+              default) ua='curl-audit/1.0'; extra=() ;;
+              googlebot) ua='Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'; extra=() ;;
+              smartphone) ua='Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'; extra=() ;;
+              gzip) ua='Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'; extra=(--compressed) ;;
+            esac
+            curl --fail --silent --show-error --location --max-redirs 3 --connect-timeout 10 --max-time 30 \
+              -A "$ua" "${extra[@]}" -D "$tmp/$profile.headers" -o "$tmp/$profile.xml" "$url"
+            code=$(awk 'toupper($1) ~ /^HTTP\// {c=$2} END {print c}' "$tmp/$profile.headers")
+            ctype=$(awk 'BEGIN{IGNORECASE=1} /^content-type:/ {sub(/\r$/,""); print substr($0,index($0,":")+2)}' "$tmp/$profile.headers" | tail -1)
+            cenc=$(awk 'BEGIN{IGNORECASE=1} /^content-encoding:/ {sub(/\r$/,""); print substr($0,index($0,":")+2)}' "$tmp/$profile.headers" | tail -1)
+            xrobots=$(awk 'BEGIN{IGNORECASE=1} /^x-robots-tag:/ {sub(/\r$/,""); print substr($0,index($0,":")+2)}' "$tmp/$profile.headers" | tail -1)
+            printf 'PROFILE=%s HTTP=%s TYPE=%s ENCODING=%s X_ROBOTS=%s BYTES=%s SHA256=%s\n' \
+              "$profile" "$code" "$ctype" "${cenc:-identity}" "${xrobots:-absent}" \
+              "$(wc -c < "$tmp/$profile.xml")" "$(sha256sum "$tmp/$profile.xml" | awk '{print $1}')"
+          done
+          cmp -s "$tmp/default.xml" "$tmp/googlebot.xml"
+          cmp -s "$tmp/default.xml" "$tmp/smartphone.xml"
+          cmp -s "$tmp/default.xml" "$tmp/gzip.xml"
+          curl --fail --silent --show-error --location --max-redirs 3 --connect-timeout 10 --max-time 30 -o "$tmp/sitemap.txt" "$txt"
+          python3 - "$tmp/default.xml" "$tmp/sitemap.txt" <<'PY'
+          import sys
+          import urllib.parse
+          import xml.etree.ElementTree as ET
+          xml_path, txt_path = sys.argv[1:]
+          raw = open(xml_path, 'rb').read()
+          assert not raw.startswith(b'\xef\xbb\xbf'), 'unexpected UTF-8 BOM'
+          text = raw.decode('utf-8')
+          assert text.startswith('<?xml version="1.0" encoding="UTF-8"?>')
+          root = ET.fromstring(raw)
+          assert root.tag == '{http://www.sitemaps.org/schemas/sitemap/0.9}urlset'
+          locs = [node.text for node in root.findall('{http://www.sitemaps.org/schemas/sitemap/0.9}url/{http://www.sitemaps.org/schemas/sitemap/0.9}loc')]
+          txt = open(txt_path, encoding='utf-8').read().splitlines()
+          assert len(locs) == 23 and len(set(locs)) == 23
+          assert locs == txt
+          assert all(urllib.parse.urlsplit(u).scheme == 'https' and urllib.parse.urlsplit(u).netloc == 'www.lowcost-europa.eu' for u in locs)
+          print('XML_PARSE_UTF8_NAMESPACE_URLS=PASS count=23 duplicates=0 txt_match=yes')
+          PY
+          head_code=$(curl --silent --show-error --head --max-redirs 0 --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' "$url")
+          test "$head_code" = 200
+          echo "HEAD_HTTP=$head_code"
+          echo 'RECENT_SITEMAP_REQUESTS_BEGIN'
+          find /var/log/nginx -maxdepth 1 -type f -name '*access*.log' -mmin -2880 -print0 2>/dev/null | \
+            xargs -0 -r grep -hE '(/sitemap\.xml([? ]|HTTP))' 2>/dev/null | tail -100 | \
+            awk '{status="unknown"; for(i=1;i<=NF;i++) if($i ~ /^[1-5][0-9][0-9]$/){status=$i; break} ua=($0 ~ /Googlebot|Google-InspectionTool/) ? "google" : "other"; print "SITEMAP_LOG status=" status " agent=" ua}' | \
+            sort | uniq -c || true
+          echo 'RECENT_SITEMAP_REQUESTS_END'
+          if journalctl -u nginx --since '48 hours ago' --no-pager 2>/dev/null | grep -Ei 'sitemap|upstream.*(fail|timeout|refused)' | tail -50 | grep -q .; then
+            echo NGINX_RELEVANT_ERRORS=PRESENT
+          else
+            echo NGINX_RELEVANT_ERRORS=NONE
+          fi
+          echo SITEMAP_XML_DIAGNOSTIC=PASS
+          REMOTE
