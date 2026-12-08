@@ -1,0 +1,111 @@
+name: Lowcost merged branch hygiene 20261208
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-merged-branch-hygiene-20261208.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-merged-branch-hygiene-20261208.yml']
+permissions:
+  contents: write
+  pull-requests: read
+concurrency:
+  group: lowcost-merged-branch-hygiene
+  cancel-in-progress: false
+jobs:
+  prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APPLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Inventory, prove merged heads, and prune only on main
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, time, urllib.error, urllib.parse, urllib.request
+          repo=os.environ['REPOSITORY']
+          if repo != 'martaxi-boss/VPS':
+              raise SystemExit('Wrong repository')
+          apply=os.environ['APPLY']=='true'
+          token=os.environ['GH_TOKEN']
+          root='https://api.github.com/repos/'+repo
+          headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json',
+                   'X-GitHub-Api-Version':'2022-11-28','User-Agent':'lowcost-merged-branch-hygiene'}
+          def request(path, method='GET'):
+              req=urllib.request.Request(root+path,headers=headers,method=method)
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(req,timeout=30) as resp:
+                          raw=resp.read()
+                          return json.loads(raw) if raw else {}
+                  except urllib.error.HTTPError as e:
+                      if e.code in (403,429,502,503) and attempt<2:
+                          time.sleep(2**attempt*3)
+                          continue
+                      raise
+          branches=[]
+          for page in range(1,21):
+              batch=request(f'/branches?per_page=100&page={page}')
+              branches.extend(batch)
+              if len(batch)<100: break
+          else:
+              raise SystemExit('Branch inventory exceeds 2000; no deletion')
+          selected=[b for b in branches if 'lowcost' in b['name'].lower() and b['name']!='main']
+          if len(selected)>300:
+              raise SystemExit('Unexpected Lowcost branch count; no deletion')
+          eligible=[]
+          retained=[]
+          for b in selected:
+              name=b['name']
+              sha=b['commit']['sha']
+              if b['protected']:
+                  retained.append((name,'protected'))
+                  continue
+              prs=request('/commits/'+sha+'/pulls?per_page=100')
+              match=[p for p in prs if p.get('merged_at') and p['base']['ref']=='main'
+                     and p['base']['repo']['full_name']==repo
+                     and p['head']['ref']==name and p['head']['sha']==sha
+                     and p['head']['repo'] and p['head']['repo']['full_name']==repo]
+              if match:
+                  eligible.append((name,sha,match[0]['number']))
+              else:
+                  retained.append((name,'no exact merged PR head'))
+          print('MODE='+('APPLY' if apply else 'DRY_RUN'))
+          print('TOTAL_BRANCHES='+str(len(branches)))
+          print('LOWCOST_BRANCHES='+str(len(selected)))
+          print('ELIGIBLE='+str(len(eligible)))
+          print('RETAINED='+str(len(retained)))
+          for name,sha,pr in eligible:
+              print(f'PROVEN_MERGED PR#{pr} {name} {sha}')
+          for name,reason in retained:
+              print(f'PRESERVE {name}: {reason}')
+          if not apply:
+              sys.exit(0)
+          deleted=[]
+          skipped=[]
+          for name,sha,pr in eligible:
+              encoded=urllib.parse.quote('heads/'+name,safe='/')
+              fresh=request('/git/ref/'+encoded)
+              if fresh['object']['sha']!=sha:
+                  skipped.append(name)
+                  print('CHANGED_PRESERVE '+name)
+                  continue
+              request('/git/refs/'+encoded,method='DELETE')
+              deleted.append(name)
+              print(f'DELETED PR#{pr} {name}')
+          print('DELETED_COUNT='+str(len(deleted)))
+          print('CHANGED_PRESERVED_COUNT='+str(len(skipped)))
+          remaining=[]
+          for page in range(1,21):
+              batch=request(f'/branches?per_page=100&page={page}')
+              remaining.extend(batch)
+              if len(batch)<100: break
+          remaining_names={b['name'] for b in remaining}
+          if any(n in remaining_names for n in deleted):
+              raise SystemExit('Deleted branch still appears in inventory')
+          print('REMAINING_LOWCOST_COUNT='+str(sum('lowcost' in n.lower() for n in remaining_names)))
+          PY
