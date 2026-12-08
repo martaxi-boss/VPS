@@ -110,12 +110,12 @@ jobs:
           for ip, stamp, path, status, bot_ua in entries:
               cls = 'verified_google' if bot_ua and verified.get(ip) else 'unverified_bot_ua' if bot_ua else 'other'
               counts[(path, status, cls)] += 1
-              if bot_ua:
+              if bot_ua or status != '200':
                   samples.append((stamp.isoformat(), path, status, cls))
           for (path,status,cls), count in sorted(counts.items()):
               print(f'LOG_COUNT path={path} status={status} class={cls} count={count}')
-          for stamp,path,status,cls in sorted(samples)[-30:]:
-              print(f'BOT_SAMPLE utc={stamp} path={path} status={status} class={cls}')
+          for stamp,path,status,cls in sorted(samples)[-50:]:
+              print(f'FOCUSED_SAMPLE utc={stamp} path={path} status={status} class={cls}')
           PY
           echo 'NGINX_RELEVANT_ERROR_COUNT_BEGIN'
           for log in /var/log/nginx/lowcost-europa.error.log /var/log/nginx/error.log; do
@@ -124,5 +124,12 @@ jobs:
             fi
           done
           echo 'NGINX_RELEVANT_ERROR_COUNT_END'
+          echo 'UPSTREAM_ERROR_TYPES_BEGIN'
+          if test -f /var/log/nginx/error.log; then
+            grep -E 'sitemap\.(xml|txt)' /var/log/nginx/error.log | \
+              sed -E 's/^.*\] [0-9]+#[0-9]+: \*?[0-9]* ?//' | \
+              sed -E 's/, client: .*$//' | sort | uniq -c | tail -15 || true
+          fi
+          echo 'UPSTREAM_ERROR_TYPES_END'
           echo READ_ONLY_GOOGLE_FETCH_DIAGNOSTIC=COMPLETE
           REMOTE
