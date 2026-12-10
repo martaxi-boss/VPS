@@ -68,7 +68,7 @@ jobs:
           assert all(urlsplit(u).scheme=='https' and urlsplit(u).netloc=='sevelora.eu' and not urlsplit(u).query for u in urls)
           class Audit(HTMLParser):
               def __init__(self):
-                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0
+                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0;self.in_ld=False;self.ld_text='';self.schemas=[];self.invalid_ld=0
               def handle_starttag(self,tag,attrs):
                   a=dict(attrs)
                   if tag=='meta':
@@ -77,11 +77,16 @@ jobs:
                   elif tag=='link' and a.get('rel')=='canonical':self.canon.append(a.get('href',''))
                   elif tag=='h1':self.h1+=1
                   elif tag=='title':self.in_title=True
-                  elif tag=='script' and a.get('type')=='application/ld+json':self.ld+=1
+                  elif tag=='script' and a.get('type')=='application/ld+json':self.ld+=1;self.in_ld=True;self.ld_text=''
               def handle_endtag(self,tag):
                   if tag=='title':self.in_title=False
+                  if tag=='script' and self.in_ld:
+                      self.in_ld=False
+                      try:self.schemas.append(json.loads(self.ld_text))
+                      except (ValueError,TypeError):self.invalid_ld+=1
               def handle_data(self,data):
                   if self.in_title:self.title+=data
+                  if self.in_ld:self.ld_text+=data
           def norm(u):
               return u.rstrip('/') if u in (base,base+'/') else u
           def check(u):
@@ -91,7 +96,8 @@ jobs:
                   with urllib.request.urlopen(req,timeout=25) as r:
                       a=Audit();a.feed(r.read().decode('utf-8'));code=r.status;final=r.geturl()
                       hdr=r.headers.get('X-Robots-Tag','')
-                  return {'url':u,'http':code,'redirect':norm(final)!=norm(u),'canonical':len(a.canon)==1 and norm(a.canon[0])==norm(u),'noindex':'noindex' in (a.meta.get('robots','')+' '+hdr).lower(),'title':a.title.strip(),'description':a.meta.get('description','').strip(),'h1':a.h1,'ld':a.ld,'og_image':bool(a.meta.get('og:image')),'og_url':bool(a.meta.get('og:url'))}
+                      hsts='max-age=31536000' in r.headers.get('Strict-Transport-Security','')
+                  return {'url':u,'http':code,'redirect':norm(final)!=norm(u),'canonical':len(a.canon)==1 and norm(a.canon[0])==norm(u),'noindex':'noindex' in (a.meta.get('robots','')+' '+hdr).lower(),'title':a.title.strip(),'description':a.meta.get('description','').strip(),'h1':a.h1,'ld':a.ld,'og_image':a.meta.get('og:image')==base+'/share-image','og_url':norm(a.meta.get('og:url',''))==norm(u),'hsts':hsts,'invalid_ld':a.invalid_ld,'breadcrumb':any(isinstance(d,dict) and d.get('@type')=='BreadcrumbList' for d in a.schemas),'product_schema':sum(isinstance(d,dict) and d.get('@type')=='Product' for d in a.schemas),'invalid_product':sum(isinstance(d,dict) and d.get('@type')=='Product' and (d.get('hasAdultConsideration')!='https://schema.org/SexualContentConsideration' or d.get('offers',{}).get('seller',{}).get('name')!='ViveLaVita' or d.get('offers',{}).get('priceCurrency')!='EUR') for d in a.schemas)}
               except Exception as e:
                   return {'url':u,'error':type(e).__name__}
           with ThreadPoolExecutor(max_workers=3) as pool:
@@ -100,7 +106,7 @@ jobs:
           ok=[x for x in result if 'error' not in x]
           titles=Counter(x['title'] for x in ok if x.get('title'))
           descriptions=Counter(x['description'] for x in ok if x.get('description'))
-          print('FULL_PUBLIC_AUDIT='+json.dumps({'urls':len(result),'http_200':sum(x.get('http')==200 for x in result),'canonical_ok':sum(x.get('canonical') is True for x in result),'noindex':sum(x.get('noindex') is True for x in result),'redirects':sum(x.get('redirect') is True for x in result),'errors':len(errors),'missing_description':sum(not x.get('description') for x in ok),'duplicate_title_groups':sum(n>1 for n in titles.values()),'duplicate_description_groups':sum(n>1 for n in descriptions.values()),'one_h1':sum(x.get('h1')==1 for x in ok),'pages_with_jsonld':sum(x.get('ld',0)>0 for x in ok),'pages_with_og_image':sum(x.get('og_image') is True for x in ok),'pages_with_og_url':sum(x.get('og_url') is True for x in ok)},sort_keys=True))
+          print('FULL_PUBLIC_AUDIT='+json.dumps({'urls':len(result),'http_200':sum(x.get('http')==200 for x in result),'canonical_ok':sum(x.get('canonical') is True for x in result),'noindex':sum(x.get('noindex') is True for x in result),'redirects':sum(x.get('redirect') is True for x in result),'errors':len(errors),'missing_description':sum(not x.get('description') for x in ok),'duplicate_title_groups':sum(n>1 for n in titles.values()),'duplicate_description_groups':sum(n>1 for n in descriptions.values()),'one_h1':sum(x.get('h1')==1 for x in ok),'pages_with_jsonld':sum(x.get('ld',0)>0 for x in ok),'pages_with_og_image':sum(x.get('og_image') is True for x in ok),'pages_with_og_url':sum(x.get('og_url') is True for x in ok),'pages_with_hsts':sum(x.get('hsts') is True for x in ok),'invalid_jsonld':sum(x.get('invalid_ld',0) for x in ok),'product_schema':sum(x.get('product_schema',0) for x in ok),'invalid_product_schema':sum(x.get('invalid_product',0) for x in ok),'breadcrumb_pages':sum(x.get('breadcrumb') is True for x in ok)},sort_keys=True))
           for e in errors[:20]:print('AUDIT_ERROR='+json.dumps({k:v for k,v in e.items() if k not in ('title','description')},sort_keys=True))
           homepage=Audit();homepage.feed(home)
           catpage=Audit();catpage.feed(catalog)
@@ -108,5 +114,42 @@ jobs:
           assert 'kits' not in homepage.meta.get('description','').lower()
           assert 'bdsm' not in catpage.meta.get('description','').lower()
           assert norm(homepage.meta.get('og:url',''))==norm(base) and homepage.ld>0
+          assert len(ok)==314 and all(x['description'] and x['h1']==1 and x['ld']>0 and x['invalid_ld']==0 and x['og_image'] and x['og_url'] and x['hsts'] and x['invalid_product']==0 for x in ok),'SEO completeness failed'
+          assert all(n==1 for n in titles.values()) and all(n==1 for n in descriptions.values()),'Duplicate metadata remains'
+          assert all(x['breadcrumb'] for x in ok if norm(x['url'])!=norm(base))
+          import struct
+          with urllib.request.urlopen(base+'/share-image',timeout=30) as r:
+              assert r.status==200 and r.headers.get('Content-Type','').startswith('image/png')
+              png=r.read()
+              assert png[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',png[16:24])==(1200,630)
+          print('PUBLIC_SHARE_IMAGE=PASS PNG 1200x630')
           print('POST_HYGIENE_FULL_AUDIT=PASS')
           PY
+  core-vitals-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Measure mobile loading and stability with pinned Lighthouse
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+          test -x "$CHROME_PATH"
+          for label in home catalog; do
+            url=https://sevelora.eu/
+            if test "$label" = catalog; then url=https://sevelora.eu/catalogo; fi
+            report="$RUNNER_TEMP/lighthouse-$label.json"
+            npm exec --yes --package=lighthouse@13.7.0 -- lighthouse "$url" --quiet --only-categories=performance,seo,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="$report"
+            node - "$label" "$report" <<'JS'
+          const fs=require('node:fs');const label=process.argv[2];const report=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
+          if(report.runtimeError)throw Error('Lighthouse runtime error: '+report.runtimeError.code);
+          const audits=report.audits,categories=report.categories;
+          const val=(id)=>audits[id]?.numericValue??null;
+          const score=(id)=>categories[id]?.score==null?null:Math.round(categories[id].score*100);
+          console.log('CORE_LAB='+JSON.stringify({page:label,mode:'mobile',performance:score('performance'),seo:score('seo'),accessibility:score('accessibility'),best_practices:score('best-practices'),lcp_ms:val('largest-contentful-paint'),cls:val('cumulative-layout-shift'),tbt_ms:val('total-blocking-time'),fcp_ms:val('first-contentful-paint'),diagnostics:Object.values(audits).filter(a=>a.score!==null&&a.score<0.9&&a.numericValue!=null&&['metricSavings','numeric','binary'].includes(a.scoreDisplayMode)).map(a=>({id:a.id,score:a.score,value:a.numericValue})).slice(0,12)}));
+          JS
+          done
+          echo CORE_LAB_COMPLETE=PASS
