@@ -146,6 +146,41 @@ jobs:
                   assert response.status==200 and response.headers.get('Content-Type','').startswith('image/webp') and len(data)>100
                   print('PUBLIC_OPTIMIZED_IMAGE=PASS width='+str(width)+' bytes='+str(len(data)))
           print('PUBLIC_CATALOG_IMAGE_PRIORITY=PASS')
+          # Validate every published product's affiliate link without visiting the merchant
+          # (avoid creating artificial affiliate traffic). No private feed URL is accessed.
+          from urllib.parse import parse_qs, unquote
+          class AffiliateLinks(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.links=[]
+              def handle_starttag(self,tag,attrs):
+                  if tag=='a':
+                      a=dict(attrs)
+                      href=a.get('href','')
+                      if urlsplit(href).hostname=='www.vivelavita.com' or 'sponsored' in a.get('rel','').split():
+                          self.links.append((href,a.get('rel','')))
+          def valid_affiliate(href,rel):
+              u=urlsplit(href);q=parse_qs(u.query,keep_blank_values=True)
+              return (u.scheme=='https' and u.netloc=='www.vivelavita.com'
+                      and u.path.startswith('/pt/') and len(u.path)>4
+                      and q.get('af')==['WBOCBOLI']
+                      and q.get('utm_source')==['afiliado']
+                      and q.get('utm_campaign')==['feed']
+                      and 'sponsored' in rel.split())
+          def affiliate_check(url):
+              try:
+                  html,status=get(url[len(base):])
+                  a=AffiliateLinks();a.feed(html)
+                  return {'id':unquote(urlsplit(url).path.rsplit('/',1)[1]),'http':status,
+                          'links':len(a.links),'valid':sum(valid_affiliate(h,r) for h,r in a.links)}
+              except Exception as e:
+                  return {'id':urlsplit(url).path.rsplit('/',1)[1],'error':type(e).__name__}
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              aff=list(pool.map(affiliate_check,ids))
+          bad=[p for p in aff if p.get('http')!=200 or p.get('links',0)<1 or p.get('valid')!=p.get('links')]
+          print('AFFILIATE_PUBLIC_ALL='+json.dumps({'products':len(aff),'valid_products':len(aff)-len(bad),'invalid_products':len(bad),'links':sum(p.get('links',0) for p in aff),'valid_links':sum(p.get('valid',0) for p in aff),'unique_ids':len({p['id'] for p in aff}),'merchant_requests':0,'code':'WBOCBOLI'},sort_keys=True))
+          for b in bad[:20]:print('AFFILIATE_ERROR='+json.dumps(b,sort_keys=True))
+          assert len(aff)==300 and len({p['id'] for p in aff})==300 and not bad,'Affiliate link audit failed'
+          print('AFFILIATE_TRACKING_LINKS=PASS')
           print('POST_HYGIENE_FULL_AUDIT=PASS')
           PY
   core-vitals-lab:
