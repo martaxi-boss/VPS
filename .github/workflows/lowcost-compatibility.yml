@@ -1,0 +1,191 @@
+name: Low Cost Europa - compatibilidade multiplataforma real
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/lowcost-compatibility.yml'
+      - 'qa/lowcost/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-compatibility-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, browser: chrome, label: windows-chrome}
+          - {os: windows-latest, browser: msedge, label: windows-edge}
+          - {os: windows-latest, browser: firefox, label: windows-firefox}
+          - {os: macos-15, browser: chrome, label: macos-chrome}
+          - {os: macos-15, browser: firefox, label: macos-firefox}
+          - {os: ubuntu-24.04, browser: chrome, label: linux-chrome}
+          - {os: ubuntu-24.04, browser: webkit, label: iphone-webkit-emulation, device: "iPhone 13", mobile: "true"}
+          - {os: ubuntu-24.04, browser: chromium, label: android-chromium-emulation, device: "Pixel 7", mobile: "true"}
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned browser test tooling
+        shell: bash
+        env:
+          QA_BROWSER: ${{ matrix.browser }}
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/qa" playwright@1.58.2
+          if [[ "$QA_BROWSER" = firefox || "$QA_BROWSER" = webkit || "$QA_BROWSER" = chromium ]]; then
+            if [[ "$RUNNER_OS" = Linux ]]; then
+              "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install --with-deps "$QA_BROWSER"
+            else
+              "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install "$QA_BROWSER"
+            fi
+          fi
+      - name: Render live site, verify navigation, images, search and safe affiliate links
+        shell: bash
+        env:
+          QA_BROWSER: ${{ matrix.browser }}
+          QA_LABEL: ${{ matrix.label }}
+          QA_DEVICE: ${{ matrix.device }}
+          QA_MOBILE: ${{ matrix.mobile }}
+        run: |
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/qa/node_modules/playwright"
+          node qa/lowcost/playwright.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility-${{ matrix.label }}
+          path: qa-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+  macos-safari:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Launch native Apple Safari through WebDriver
+        run: |
+          set -euo pipefail
+          mkdir -p qa-evidence
+          /usr/bin/safaridriver --version
+          sudo /usr/bin/safaridriver --enable
+          /usr/bin/safaridriver -p 4444 > qa-evidence/safaridriver.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4444/status && break; sleep 1; done
+          node qa/lowcost/webdriver.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility-macos-native-safari
+          path: qa-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+  ios-safari:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Select and boot Apple iPhone Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa-evidence
+          xcodebuild -version | tee qa-evidence/xcode.txt
+          xcrun simctl list devices available -j > qa-evidence/devices.json
+          python3 - <<'PY'
+          import json,os
+          d=json.load(open('qa-evidence/devices.json'))['devices']
+          rows=[(k,v) for k,vs in d.items() if 'iOS' in k for v in vs if v.get('isAvailable') and 'iPhone' in v.get('name','')]
+          if not rows: raise RuntimeError('No available iPhone Simulator; infrastructure unavailable')
+          runtime,v=rows[-1]
+          print('IOS_MODEL='+v['name']+' RUNTIME='+runtime)
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write('IOS_UUID='+v['udid']+'\nIOS_NAME='+v['name']+'\n')
+          PY
+          # Newly exported variables apply to the following step.
+      - name: Boot and inspect iOS simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "$IOS_UUID" || true
+          xcrun simctl bootstatus "$IOS_UUID" -b
+          xcrun simctl status_bar "$IOS_UUID" override --time 09:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState charged --batteryLevel 100 || true
+      - name: Install pinned Appium and Apple XCUITest driver
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/appium" appium@3.2.0
+          export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          "$RUNNER_TEMP/appium/node_modules/.bin/appium" driver install xcuitest@12.12.4
+      - name: Verify native Mobile Safari via Apple XCUITest
+        env:
+          QA_IOS: 'true'
+          WEBDRIVER_URL: http://127.0.0.1:4723
+        run: |
+          set -euo pipefail
+          export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          "$RUNNER_TEMP/appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 --log-level warn > qa-evidence/appium.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4723/status && break; sleep 1; done
+          node qa/lowcost/webdriver.cjs
+      - name: Save actual simulator screen
+        if: always()
+        run: |
+          if test -n "${IOS_UUID:-}"; then xcrun simctl io "$IOS_UUID" screenshot qa-evidence/ios-screen.png || true; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility-ios-native-safari
+          path: qa-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+  android-chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Enable hardware accelerated Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install Android browser test tooling
+        run: npm install --prefix "$RUNNER_TEMP/qa" playwright@1.58.2
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis_playstore
+          arch: x86_64
+          profile: pixel_7_pro
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash qa/lowcost/android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility-android-native-chrome
+          path: qa-evidence/
+          retention-days: 7
+          if-no-files-found: warn
