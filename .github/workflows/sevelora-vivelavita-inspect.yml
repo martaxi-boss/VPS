@@ -1,19 +1,16 @@
-name: Sevelora - higiene de releases verificadas
+name: Sevelora - inventario e diagnostico isolado
 on:
   push:
     branches: [main]
     paths: [.github/workflows/sevelora-vivelavita-inspect.yml]
 permissions:
   contents: read
-concurrency:
-  group: sevelora-vivelavita-migration
-  cancel-in-progress: false
 jobs:
   inspect:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - name: Inventory, remove only approved old releases and validate health
+      - name: Read-only inventory and staged SEO diagnostics
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
@@ -58,76 +55,28 @@ jobs:
           systemctl is-active --quiet sexshop-vivelavita-sync.timer
           systemctl is-active --quiet lowcost-europa.service
           systemctl is-active --quiet nginx
-          test "$(readlink "$ROOT/current")" = 'releases/97f75e2dc91506536d860f48848186e5ac2f2fc4/app'
-          test "$(cat "$ROOT/infra/previous-release.txt")" = 'releases/42d428985a5f6e1e5d81571aa7d73ec649e5c2eb/app'
           python3 - <<'PY'
-          import os, pathlib, shutil, subprocess
-          root=pathlib.Path('/srv/projects/Sexshop')
-          assert root.resolve()==root
-          releases=root/'releases'
-          assert releases.resolve()==releases
-          keep={'97f75e2dc91506536d860f48848186e5ac2f2fc4','42d428985a5f6e1e5d81571aa7d73ec649e5c2eb','2ae5c2de90997e3c07318664c0462e89dd25fbfb'}
-          candidates={'1213f5a12ef2862de373f1dd79eed35474d93556','1dcce34ea0259de74a0ec73fb8ce6a84204d7265','43255b24f4eacdc6bb7b0d16d7a162354bcadb68','4d42b147f554b089678390ffa6ddeb642f7f407c','7978a34a87ae7cd4325fdae748b1159ba91d4d1c','8c892150013293988b7116e2fb7ffa99a67fcfb3','c25cb97545ec74f6b9ce375f4d2cc50edb1174da','e594211c575333aebee39968d2427ddcdcf0595a'}
-          assert not (keep & candidates)
-          assert all((releases/k/'app').is_dir() for k in keep)
-          unit_refs=subprocess.check_output(['systemctl','show','sexshop.service','sexshop-vivelavita-sync.service','sexshop-catalog-sync.service','-p','ExecStart','-p','WorkingDirectory','-p','FragmentPath','-p','DropInPaths'],text=True)
-          refs=[]
-          for proc in pathlib.Path('/proc').iterdir():
-              if not proc.name.isdigit(): continue
-              paths=[proc/'cwd',proc/'root',proc/'exe']
-              try: paths.extend((proc/'fd').iterdir())
-              except (OSError,FileNotFoundError): pass
-              for path in paths:
-                  try:
-                      dest=os.readlink(path)
-                      if dest.startswith(str(root)+'/'): refs.append(dest)
-                  except OSError: pass
-          for folder in [root, root/'infra',root/'scripts']:
-              for path in folder.iterdir():
-                  if path.is_symlink(): refs.append(str(path.resolve()))
-                  if folder!=root and path.is_file() and not path.is_symlink() and path.stat().st_size<1000000:
-                      try: refs.append(path.read_text(errors='replace'))
-                      except OSError: pass
-          mounts=subprocess.check_output(['findmnt','-rn','-o','TARGET'],text=True).splitlines()
-          def safe(p):
-              key=str(p)
-              return not p.is_symlink() and p.resolve()==p and not any(key in r for r in refs+[unit_refs]) and not any(m==key or m.startswith(key+'/') for m in mounts)
-          before=shutil.disk_usage(root).free
-          removed=0
-          for sha in sorted(candidates):
-              p=releases/sha
-              if not p.exists(): continue
-              if not p.is_dir() or not safe(p):
-                  print('PRESERVED_REFERENCED_OR_UNSAFE='+sha);continue
-              shutil.rmtree(p)
-              print('REMOVED_OLD_RELEASE='+sha)
-              removed+=1
-          stages={'vivelavita-deploy':{'release.tgz','release.sha256','preview.log','preview-catalog.html','preview-product.html','preview-sitemap.xml','preview-robots.txt','live-catalog.html','live-product.html','live-sitemap.xml'},'vivelavita-recategorize':{'release.tgz','release.sha256','preview.log','preview-casais.html','preview-aneis.html','preview-sitemap.xml','preview-ring.html','preview-couple.html','live-casais.html','live-sitemap.xml'}}
-          incoming=root/'.incoming'
-          assert incoming.resolve()==incoming
-          temp_removed=0
-          for stage,names in stages.items():
-              d=incoming/stage
-              if not d.is_dir() or d.is_symlink() or d.resolve()!=d: continue
-              for name in sorted(names):
-                  p=d/name
-                  if p.is_file() and safe(p) and p.stat().st_nlink==1:
-                      p.unlink();temp_removed+=1
-          print('REMOVED_RELEASES='+str(removed))
-          print('REMOVED_TEMP_FILES='+str(temp_removed))
-          print('FREE_BYTES_BEFORE='+str(before))
-          print('FREE_BYTES_AFTER='+str(shutil.disk_usage(root).free))
-          print('RELEASES_REMAINING='+str(len([p for p in releases.iterdir() if p.is_dir()])))
+          import json,pathlib,xml.etree.ElementTree as ET
+          from html.parser import HTMLParser
+          class Tags(HTMLParser):
+              def __init__(self):super().__init__();self.meta={};self.canon=[];self.ld=0
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='meta':
+                      key=a.get('name') or a.get('property')
+                      if key:self.meta[key]=a.get('content','')
+                  if tag=='link' and a.get('rel')=='canonical':self.canon.append(a.get('href',''))
+                  if tag=='script' and a.get('type')=='application/ld+json':self.ld+=1
+          stage=pathlib.Path('/srv/projects/Sexshop/.incoming/main-alignment-b8e80910710e')
+          for name in ['home.html','catalog.html']:
+              p=stage/name
+              if not p.is_file():continue
+              a=Tags();a.feed(p.read_text())
+              print('STAGED_SEO='+json.dumps({'page':name,'canonical':a.canon,'robots':a.meta.get('robots'),'og_url':a.meta.get('og:url'),'has_kits':'kits' in a.meta.get('description','').lower(),'has_bdsm':'bdsm' in a.meta.get('description','').lower(),'jsonld':a.ld}))
+          p=stage/'sitemap.xml'
+          if p.is_file():
+              urls=[e.text for e in ET.parse(p).getroot().iter() if e.tag.endswith('loc')]
+              print('STAGED_SITEMAP_COUNT='+str(len(urls)))
           PY
-          test -d "$ROOT/releases/97f75e2dc91506536d860f48848186e5ac2f2fc4/app"
-          test -d "$ROOT/releases/42d428985a5f6e1e5d81571aa7d73ec649e5c2eb/app"
-          test -d "$ROOT/releases/2ae5c2de90997e3c07318664c0462e89dd25fbfb/app"
-          test -s "$ROOT/.private/vivelavita-feed-url"
-          test -s "$ROOT/data/vivelavita-catalog.json"
-          systemctl is-active --quiet sexshop.service
-          systemctl is-active --quiet sexshop-vivelavita-sync.timer
-          systemctl is-active --quiet lowcost-europa.service
-          systemctl is-active --quiet nginx
-          test "$(curl -sS -o /dev/null -w '%{http_code}' --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/)" = 200
-          echo VPS_SEVELORA_HYGIENE=PASS
+          echo VPS_READ_ONLY_INSPECTION=PASS
           REMOTE
