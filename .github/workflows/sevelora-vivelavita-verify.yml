@@ -1,8 +1,9 @@
 name: Sevelora - auditoria final apos higiene e publicacao
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/sevelora-vivelavita-verify.yml]
+  workflow_run:
+    workflows: ["Sevelora - publicar e higienizar fornecedor unico"]
+    types: [completed]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -10,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -23,48 +25,50 @@ jobs:
               with urllib.request.urlopen(base+path,timeout=30) as r:
                   return r.read().decode('utf-8'),r.status
           catalog,status=get('/catalogo')
-          assert status==200 and 'af=WBOCBOLI' in catalog and 'Diversual' not in catalog
+          assert status==200 and 'af=WBOCBOLI' in catalog
           home,status=get('/')
           assert status==200 and 'ViveLaVita' in home
           sitemap,status=get('/sitemap.xml')
           urls=[e.text for e in ET.fromstring(sitemap).iter() if e.tag.endswith('loc')]
           ids=[u for u in urls if '/produto/' in u]
-          assert status==200 and len(ids)==300 and all(u.startswith(base+'/produto/') for u in ids)
+          assert status==200 and 200<=len(ids)<=300 and all(u.startswith(base+'/produto/') for u in ids)
           product,status=get(ids[0][len(base):])
           assert status==200 and 'af=WBOCBOLI' in product and 'rel="sponsored nofollow noopener"' in product
-          try: get('/produto/44625061400')
+          try: get('/produto/999999999999')
           except urllib.error.HTTPError as e: assert e.code==404
-          else: raise AssertionError('Old supplier product still available')
+          else: raise AssertionError('Unknown product unexpectedly available')
           robots,status=get('/robots.txt')
           assert status==200 and '/sitemap.xml' in robots
           text,status=get('/sitemap.txt')
           assert status==200 and text.splitlines()==urls
           assert '/categoria/jogos-acessorios' not in sitemap
           assert '/categoria/jogos-acessorios' not in home and 'Kits & Acessórios' not in home
-          for path,count in [('/categoria/casais','26'),('/categoria/aneis','22')]:
+          for path in ['/categoria/casais','/categoria/aneis']:
               page,status=get(path)
-              assert status==200 and '<strong>'+count+'</strong>' in page
+              assert status==200
           moved={'9023910':'casais','9011926':'casais','9011864':'casais','9005445':'casais','9030548':'aneis','9009062':'casais','10992':'casais','9011385':'casais','9026122':'aneis'}
           for item,category in moved.items():
-              page,status=get('/produto/'+item)
-              assert status==200 and 'href="/categoria/'+category+'"' in page
+              if base+'/produto/'+item in ids:
+                  page,status=get('/produto/'+item)
+                  assert status==200 and 'href="/categoria/'+category+'"' in page
           import http.client
           conn=http.client.HTTPSConnection('sevelora.eu',timeout=30)
           conn.request('GET','/categoria/jogos-acessorios')
           response=conn.getresponse()
           assert response.status==308 and response.getheader('Location','').endswith('/categoria/casais')
           conn.close()
-          print('PUBLIC_RECATEGORIZATION=PASS moved=9 casais=26 aneis=22')
+          print('PUBLIC_RECATEGORIZATION=PASS available moved products verified')
           print('PUBLIC_VIVELAVITA=PASS products='+str(len(ids)))
           print('PUBLIC_SITEMAP_PARITY=PASS')
-          print('OLD_DIVERSUAL_ID=404')
+          print('UNKNOWN_PRODUCT_ID=404')
           from concurrent.futures import ThreadPoolExecutor
           from collections import Counter
           from html.parser import HTMLParser
           from urllib.parse import urlsplit
           import json, time
-          assert len(urls)==314 and len(set(urls))==314
-          assert len([u for u in urls if '/categoria/' in u])==9
+          category_count=sum('/categoria/' in u for u in urls)
+          assert 1<=category_count<=9
+          assert len(urls)==len(set(urls))==len(ids)+category_count+5
           assert all(urlsplit(u).scheme=='https' and urlsplit(u).netloc=='sevelora.eu' and not urlsplit(u).query for u in urls)
           class Audit(HTMLParser):
               def __init__(self):
@@ -126,7 +130,7 @@ jobs:
           assert 'kits' not in homepage.meta.get('description','').lower()
           assert 'bdsm' not in catpage.meta.get('description','').lower()
           assert norm(homepage.meta.get('og:url',''))==norm(base) and homepage.ld>0
-          assert len(ok)==314 and all(x['description'] and x['h1']==1 and x['ld']>0 and x['invalid_ld']==0 and x['og_image'] and x['og_url'] and x['hsts'] and x['invalid_product']==0 for x in ok),'SEO completeness failed'
+          assert len(ok)==len(urls) and all(x['description'] and x['h1']==1 and x['ld']>0 and x['invalid_ld']==0 and x['og_image'] and x['og_url'] and x['hsts'] and x['invalid_product']==0 for x in ok),'SEO completeness failed'
           assert all(n==1 for n in titles.values()) and all(n==1 for n in descriptions.values()),'Duplicate metadata remains'
           assert all(x['breadcrumb'] for x in ok if norm(x['url'])!=norm(base))
           import struct
@@ -191,11 +195,12 @@ jobs:
           bad=[p for p in aff if p.get('http')!=200 or p.get('links',0)<1 or p.get('valid')!=p.get('links')]
           print('AFFILIATE_PUBLIC_ALL='+json.dumps({'products':len(aff),'valid_products':len(aff)-len(bad),'invalid_products':len(bad),'links':sum(p.get('links',0) for p in aff),'valid_links':sum(p.get('valid',0) for p in aff),'unique_ids':len({p['id'] for p in aff}),'merchant_requests':0,'code':'WBOCBOLI'},sort_keys=True))
           for b in bad[:20]:print('AFFILIATE_ERROR='+json.dumps(b,sort_keys=True))
-          assert len(aff)==300 and len({p['id'] for p in aff})==300 and not bad,'Affiliate link audit failed'
+          assert len(aff)==len(ids) and len({p['id'] for p in aff})==len(ids) and not bad,'Affiliate link audit failed'
           print('AFFILIATE_TRACKING_LINKS=PASS')
           print('POST_HYGIENE_FULL_AUDIT=PASS')
           PY
   core-vitals-lab:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

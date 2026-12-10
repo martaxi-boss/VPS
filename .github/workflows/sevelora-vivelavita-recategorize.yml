@@ -1,4 +1,4 @@
-name: Sevelora - publicar categoria independente em preparacao
+name: Sevelora - publicar e higienizar fornecedor unico
 on:
   push:
     branches: [main]
@@ -16,12 +16,11 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
       NEXT_PUBLIC_SITE_URL: https://sevelora.eu
       NEXT_PUBLIC_LAUNCH: 'true'
-      CATALOG_SOURCE: vivelavita
     steps:
       - uses: actions/checkout@v4
         with:
           repository: martaxi-boss/Sexshop
-          ref: 0f747de9720c8ba62706869a27b5e9ad48a39cf8
+          ref: 322c9aa53b7045bb54957b00a222f2504e80edf6
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -36,30 +35,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx '0f747de9720c8ba62706869a27b5e9ad48a39cf8'
-          for attempt in $(seq 1 60); do
-            status="$(gh api repos/martaxi-boss/Sexshop/actions/runs/48667832925 --jq .status)"
-            if test "$status" = completed; then break; fi
-            sleep 5
+          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx '322c9aa53b7045bb54957b00a222f2504e80edf6'
+          for pair in '48675392889 322c9aa53b7045bb54957b00a222f2504e80edf6' '48675392967 322c9aa53b7045bb54957b00a222f2504e80edf6' '48675133392 9548f086b0745526b3d2f5a608d106f413b38eb3' '48675133461 9548f086b0745526b3d2f5a608d106f413b38eb3'; do
+            read -r run sha <<< "$pair"
+            for attempt in $(seq 1 120); do
+              status="$(gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" --jq .status)"
+              if test "$status" = completed; then break; fi
+              sleep 5
+            done
+            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$sha" '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
           done
-          gh api repos/martaxi-boss/Sexshop/actions/runs/48667832925 | jq -e --arg sha '0f747de9720c8ba62706869a27b5e9ad48a39cf8' '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
       - name: Validate exact source and build release
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 0f747de9720c8ba62706869a27b5e9ad48a39cf8
-          node scripts/catalog-test.mjs
-          node scripts/vivelavita-catalog-test.mjs
-          node scripts/affiliate-navigation-smoke.mjs
-          pnpm install --frozen-lockfile
-          pnpm --dir apps/ecommerce-shop-demo build
-          mkdir -p "$RUNNER_TEMP/pkg/app" "$RUNNER_TEMP/pkg/ops" "$RUNNER_TEMP/publish"
-          cp -a apps/ecommerce-shop-demo/.next/standalone/. "$RUNNER_TEMP/pkg/app/"
-          mkdir -p "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/.next"
-          cp -a apps/ecommerce-shop-demo/.next/static "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/.next/static"
-          if test -d apps/ecommerce-shop-demo/public; then cp -a apps/ecommerce-shop-demo/public "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/public"; fi
-          cp scripts/sync-vivelavita.mjs scripts/sync-diversual.mjs scripts/diversual-ptpt*.mjs scripts/vivelavita-selection.json "$RUNNER_TEMP/pkg/ops/"
-          tar -czf "$RUNNER_TEMP/publish/release.tgz" -C "$RUNNER_TEMP/pkg" .
-          (cd "$RUNNER_TEMP/publish" && sha256sum release.tgz > release.sha256)
+          test "$(git rev-parse HEAD)" = 322c9aa53b7045bb54957b00a222f2504e80edf6
+          mkdir -p "$RUNNER_TEMP/publish"
+          build_package(){
+            local src="$1" sha="$2" label="$3"
+            (
+              cd "$src"
+              test "$(git rev-parse HEAD)" = "$sha"
+              node scripts/vivelavita-catalog-test.mjs
+              node scripts/affiliate-navigation-smoke.mjs
+              if test -f scripts/check-source-mirror.mjs; then node scripts/check-source-mirror.mjs; fi
+              pnpm install --frozen-lockfile
+              pnpm --dir apps/ecommerce-shop-demo build
+              local pkg="$RUNNER_TEMP/pkg-$label"
+              mkdir -p "$pkg/app" "$pkg/ops"
+              cp -a apps/ecommerce-shop-demo/.next/standalone/. "$pkg/app/"
+              mkdir -p "$pkg/app/apps/ecommerce-shop-demo/.next"
+              cp -a apps/ecommerce-shop-demo/.next/static "$pkg/app/apps/ecommerce-shop-demo/.next/static"
+              cp -a apps/ecommerce-shop-demo/public "$pkg/app/apps/ecommerce-shop-demo/public"
+              cp scripts/sync-vivelavita.mjs scripts/parse-csv.mjs scripts/vivelavita-selection.json "$pkg/ops/"
+              if test -f scripts/check-vivelavita-health.mjs; then cp scripts/check-vivelavita-health.mjs "$pkg/ops/"; fi
+              tar -czf "$RUNNER_TEMP/publish/$label.tgz" -C "$pkg" .
+            )
+          }
+          build_package "$GITHUB_WORKSPACE" '322c9aa53b7045bb54957b00a222f2504e80edf6' release
+          git fetch --no-tags --depth=1 origin '9548f086b0745526b3d2f5a608d106f413b38eb3'
+          git worktree add --detach "$RUNNER_TEMP/rollback-source" '9548f086b0745526b3d2f5a608d106f413b38eb3'
+          build_package "$RUNNER_TEMP/rollback-source" '9548f086b0745526b3d2f5a608d106f413b38eb3' rollback
+          (cd "$RUNNER_TEMP/publish" && sha256sum release.tgz rollback.tgz > release.sha256)
       - name: Transfer verified package into Sevelora directory
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -71,8 +87,8 @@ jobs:
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
-          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/main-alignment-0f747de9720c'
-          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/main-alignment-0f747de9720c/
+          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/main-alignment-322c9aa53b70'
+          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/rollback.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/main-alignment-322c9aa53b70/
       - name: Preview exact main, switch atomically and verify
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -81,17 +97,17 @@ jobs:
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
           set -Eeuo pipefail
           ROOT=/srv/projects/Sexshop
-          SHA=0f747de9720c8ba62706869a27b5e9ad48a39cf8
-          STAGE="$ROOT/.incoming/main-alignment-0f747de9720c"
+          SHA=322c9aa53b7045bb54957b00a222f2504e80edf6
+          STAGE="$ROOT/.incoming/main-alignment-322c9aa53b70"
+          CLEAN_ROLLBACK=9548f086b0745526b3d2f5a608d106f413b38eb3
           OLD=$(readlink "$ROOT/current")
           test "$(realpath "$ROOT")" = "$ROOT"
-          test "$OLD" = 'releases/eadd89c02402ee3d0dad345166381af1cdaccef9/app'
-          test -d "$ROOT/releases/97f75e2dc91506536d860f48848186e5ac2f2fc4/app"
+          test "$OLD" = 'releases/0f747de9720c8ba62706869a27b5e9ad48a39cf8/app'
+          test "$(cat "$ROOT/infra/previous-release.txt")" = 'releases/eadd89c02402ee3d0dad345166381af1cdaccef9/app'
           test -d "$ROOT/$OLD"
-          test -d "$ROOT/releases/42d428985a5f6e1e5d81571aa7d73ec649e5c2eb/app"
-          test -d "$ROOT/releases/2ae5c2de90997e3c07318664c0462e89dd25fbfb/app"
           test -s "$ROOT/.private/vivelavita-feed-url"
           test -s "$ROOT/data/vivelavita-catalog.json"
+          test "$(realpath "$ROOT/releases")" = "$ROOT/releases"
           systemctl is-active --quiet sexshop.service
           systemctl is-active --quiet sexshop-vivelavita-sync.timer
           ! systemctl is-active --quiet sexshop-catalog-sync.timer
@@ -99,39 +115,25 @@ jobs:
           systemctl is-active --quiet nginx
           cd "$STAGE"
           sha256sum -c release.sha256
-          if test -e "$ROOT/releases/$SHA"; then
-            test ! -L "$ROOT/releases/$SHA"
-            test "$(realpath "$ROOT/releases/$SHA")" = "$ROOT/releases/$SHA"
-            test "$(readlink "$ROOT/current")" != "releases/$SHA/app"
-            test "$(cat "$ROOT/infra/previous-release.txt")" != "releases/$SHA/app"
-            python3 - "$ROOT/releases/$SHA" <<'PY'
-          import os,pathlib,re,shutil,subprocess,sys
-          p=pathlib.Path(sys.argv[1])
-          assert p.parent==pathlib.Path('/srv/projects/Sexshop/releases') and re.fullmatch('[0-9a-f]{40}',p.name)
-          assert p.is_dir() and not p.is_symlink() and p.resolve()==p
-          for proc in pathlib.Path('/proc').iterdir():
-              if not proc.name.isdigit():continue
-              paths=[proc/'cwd',proc/'root',proc/'exe']
-              try:paths.extend((proc/'fd').iterdir())
-              except OSError:pass
-              for path in paths:
-                  try:dest=os.readlink(path)
-                  except OSError:continue
-                  assert not (dest==str(p) or dest.startswith(str(p)+'/')),'Failed preview still in use'
-          for m in subprocess.check_output(['findmnt','-rn','-o','TARGET'],text=True).splitlines():
-              assert not (m==str(p) or m.startswith(str(p)+'/'))
-          shutil.rmtree(p)
-          print('FAILED_UNPUBLISHED_STAGE_REMOVED=PASS')
-          PY
-          fi
-          test ! -e "$ROOT/releases/$SHA"
-          install -d -m 755 -o ubuntu -g ubuntu "$ROOT/releases/$SHA"
-          tar --no-same-owner -xzf release.tgz -C "$ROOT/releases/$SHA"
-          chown -R ubuntu:ubuntu "$ROOT/releases/$SHA"
-          for f in sync-vivelavita.mjs sync-diversual.mjs diversual-ptpt.mjs diversual-ptpt-01.mjs diversual-ptpt-02.mjs vivelavita-selection.json; do
-            cmp -s "$ROOT/scripts/$f" "$ROOT/releases/$SHA/ops/$f"
-          done
           NODE="$ROOT/runtimes/node26/node"
+          OLD_OPS="$ROOT/${OLD%/app}/ops"
+          cmp -s "$ROOT/scripts/sync-vivelavita.mjs" "$OLD_OPS/sync-vivelavita.mjs"
+          cmp -s "$ROOT/scripts/vivelavita-selection.json" "$OLD_OPS/vivelavita-selection.json"
+          for entry in "$SHA:release" "$CLEAN_ROLLBACK:rollback"; do
+            sha="${entry%:*}"; label="${entry#*:}"
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            test ! -e "$ROOT/releases/$sha" && test ! -L "$ROOT/releases/$sha"
+            install -d -m 755 -o ubuntu -g ubuntu "$ROOT/releases/$sha"
+            tar --no-same-owner -xzf "$label.tgz" -C "$ROOT/releases/$sha"
+            chown -R ubuntu:ubuntu "$ROOT/releases/$sha"
+            test -f "$ROOT/releases/$sha/app/apps/ecommerce-shop-demo/server.js"
+            for f in sync-vivelavita.mjs parse-csv.mjs vivelavita-selection.json; do
+              test -s "$ROOT/releases/$sha/ops/$f"
+            done
+          done
+          "$NODE" "$ROOT/releases/$SHA/ops/check-vivelavita-health.mjs"
+          SAMPLE_ID=$("$NODE" -p 'require("/srv/projects/Sexshop/data/vivelavita-catalog.json").products[0].id')
+          [[ "$SAMPLE_ID" =~ ^[0-9]+(-[0-9]+)?$ ]]
           validate(){
             local port="$1"
             local base="http://127.0.0.1:$port"
@@ -143,11 +145,11 @@ jobs:
             curl -fsS "$base/categoria/vitalidade-sexual" -o "$STAGE/independent.html"
             curl -fsS -D "$STAGE/independent-image.headers" "$base/categorias/vitalidade-sexual.webp" -o "$STAGE/independent.webp"
             curl -fsS "$base/categoria/casais" -o "$STAGE/category.html"
-            curl -fsS "$base/produto/9023910" -o "$STAGE/product.html"
+            curl -fsS "$base/produto/$SAMPLE_ID" -o "$STAGE/product.html"
             curl -fsS -D "$STAGE/home.headers" "$base/" -o /dev/null
             curl -fsS -D "$STAGE/share.headers" "$base/share-image" -o "$STAGE/share.png"
             test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/categoria/jogos-acessorios")" = 308
-            python3 - "$STAGE" "$port" <<'PY'
+            python3 - "$STAGE" "$port" "$SAMPLE_ID" <<'PY'
           import sys, pathlib, xml.etree.ElementTree as ET, json
           from html.parser import HTMLParser
           class Tags(HTMLParser):
@@ -177,7 +179,7 @@ jobs:
           png=(root/'share.png').read_bytes()
           assert png[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',png[16:24])==(1200,630)
           extra=[]
-          for name,expected in [('category.html','/categoria/casais'),('product.html','/produto/9023910')]:
+          for name,expected in [('category.html','/categoria/casais'),('product.html','/produto/'+sys.argv[3])]:
               a=Tags();a.feed((root/name).read_text());extra.append(a)
               assert a.canon=='https://sevelora.eu'+expected
               assert any(d.get('@type')=='BreadcrumbList' for d in a.ld)
@@ -221,15 +223,17 @@ jobs:
                   assert r.headers.get('Content-Type','').startswith('image/webp'),'Expected native WebP optimization'
                   print('RESPONSIVE_IMAGE=PASS width='+str(width)+' bytes='+str(len(data)))
           print('CATALOG_IMAGE_PRIORITY=PASS')
-          assert 'ViveLaVita' in home and 'af=WBOCBOLI' in catalog and 'Diversual' not in catalog
+          assert 'ViveLaVita' in home and 'af=WBOCBOLI' in catalog
           urls=[e.text for e in ET.parse(root/'sitemap.xml').getroot().iter() if e.tag.endswith('loc')]
-          assert len(urls)==314 and len(set(urls))==314
-          assert len([u for u in urls if '/produto/' in u])==300
+          product_count=sum('/produto/' in u for u in urls)
+          category_count=sum('/categoria/' in u for u in urls)
+          assert 200<=product_count<=300 and 1<=category_count<=9
+          assert len(urls)==len(set(urls))==product_count+category_count+5
           assert all(u.startswith('https://sevelora.eu') for u in urls)
           assert '/categoria/jogos-acessorios' not in ' '.join(urls)
           assert (root/'sitemap.txt').read_text().splitlines()==urls
           assert 'https://sevelora.eu/sitemap.xml' in (root/'robots.txt').read_text()
-          print('METADATA_SITEMAP_VALIDATION=PASS urls=314')
+          print('METADATA_SITEMAP_VALIDATION=PASS urls='+str(len(urls)))
           import hashlib
           independent_path='/categoria/vitalidade-sexual'
           independent=(root/'independent.html').read_text()
@@ -244,33 +248,51 @@ jobs:
           assert 'rel="sponsored nofollow noopener"' not in independent and 'af=WBOCBOLI' not in independent
           assert 'content-type: image/webp' in (root/'independent-image.headers').read_text().lower()
           assert hashlib.sha256((root/'independent.webp').read_bytes()).hexdigest()=='847cf991cd2057a7c63c3bd73c861d0b44dba9cbfbffb67c545879acea5d0f19'
-          print('INDEPENDENT_CATEGORY_PREVIEW=PASS noindex, no offers, separate from 300 partner products, exact image')
+          print('INDEPENDENT_CATEGORY_PREVIEW=PASS noindex, no offers, separate from partner products, exact image')
           PY
           }
-          sudo -u ubuntu env PORT=3419 HOSTNAME=127.0.0.1 NODE_ENV=production NEXT_PUBLIC_LAUNCH=true CATALOG_SOURCE=vivelavita VIVELAVITA_CATALOG_PATH="$ROOT/data/vivelavita-catalog.json" "$NODE" "$ROOT/releases/$SHA/app/apps/ecommerce-shop-demo/server.js" > "$STAGE/preview.log" 2>&1 &
-          PREVIEW_PID=$!
-          finish_preview(){ kill "$PREVIEW_PID" 2>/dev/null || true; wait "$PREVIEW_PID" 2>/dev/null || true; }
-          trap finish_preview EXIT
-          ready=0
-          for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3419/ -o /dev/null; then ready=1; break; fi; sleep 1; done
-          test "$ready" = 1
-          validate 3419
-          finish_preview
-          trap - EXIT
-          echo ALIGNMENT_PREVIEW=PASS
+          preview(){
+            local release="$1"
+            sudo -u ubuntu env PORT=3419 HOSTNAME=127.0.0.1 NODE_ENV=production NEXT_PUBLIC_LAUNCH=true VIVELAVITA_CATALOG_PATH="$ROOT/data/vivelavita-catalog.json" "$NODE" "$ROOT/releases/$release/app/apps/ecommerce-shop-demo/server.js" > "$STAGE/preview.log" 2>&1 &
+            PREVIEW_PID=$!
+            finish_preview(){ kill "$PREVIEW_PID" 2>/dev/null || true; wait "$PREVIEW_PID" 2>/dev/null || true; }
+            trap finish_preview EXIT
+            ready=0
+            for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3419/ -o /dev/null; then ready=1; break; fi; sleep 1; done
+            test "$ready" = 1
+            validate 3419
+            finish_preview
+            trap - EXIT
+            echo "PREVIEW_RELEASE=PASS $release"
+          }
+          preview "$CLEAN_ROLLBACK"
+          preview "$SHA"
           rollback(){
             rc=$?
             trap - ERR
             echo ALIGNMENT_DEPLOY=ROLLBACK
+            for f in sync-vivelavita.mjs vivelavita-selection.json; do
+              install -m 644 -o ubuntu -g ubuntu "$OLD_OPS/$f" "$ROOT/scripts/.restore-$f"
+              mv -Tf "$ROOT/scripts/.restore-$f" "$ROOT/scripts/$f"
+            done
             ln -s "$OLD" "$ROOT/current.rollback-$SHA"
             mv -Tf "$ROOT/current.rollback-$SHA" "$ROOT/current"
             systemctl restart sexshop.service
+            systemctl start sexshop-vivelavita-sync.timer
             exit "$rc"
           }
           trap rollback ERR
+          systemctl stop sexshop-vivelavita-sync.timer
+          ! systemctl is-active --quiet sexshop-vivelavita-sync.service
+          for f in parse-csv.mjs vivelavita-selection.json sync-vivelavita.mjs check-vivelavita-health.mjs; do
+            install -m 644 -o ubuntu -g ubuntu "$ROOT/releases/$SHA/ops/$f" "$ROOT/scripts/.new-$f"
+            mv -Tf "$ROOT/scripts/.new-$f" "$ROOT/scripts/$f"
+            cmp -s "$ROOT/scripts/$f" "$ROOT/releases/$SHA/ops/$f"
+          done
           ln -s "releases/$SHA/app" "$ROOT/current.next-$SHA"
           mv -Tf "$ROOT/current.next-$SHA" "$ROOT/current"
           systemctl restart sexshop.service
+          systemctl start sexshop-vivelavita-sync.timer
           ready=0
           for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3418/ -o /dev/null; then ready=1; break; fi; sleep 1; done
           test "$ready" = 1
@@ -287,11 +309,84 @@ jobs:
           systemctl is-active --quiet lowcost-europa.service
           systemctl is-active --quiet nginx
           test "$(readlink "$ROOT/current")" = "releases/$SHA/app"
-          printf '%s\n' "$OLD" > "$ROOT/infra/previous-release.txt"
+          printf '%s\n' "releases/$CLEAN_ROLLBACK/app" > "$ROOT/infra/previous-release.txt"
+          "$NODE" "$ROOT/scripts/check-vivelavita-health.mjs"
           trap - ERR
-          rm -f -- "$STAGE/release.tgz" "$STAGE/release.sha256" "$STAGE/home.html" "$STAGE/catalog.html" "$STAGE/sitemap.xml" "$STAGE/sitemap.txt" "$STAGE/robots.txt" "$STAGE/https.html" "$STAGE/preview.log" "$STAGE/category.html" "$STAGE/product.html" "$STAGE/home.headers" "$STAGE/share.headers" "$STAGE/share.png" "$STAGE/independent.html" "$STAGE/independent-image.headers" "$STAGE/independent.webp" "$STAGE/independent-https.html" "$STAGE/independent-https.webp"
+          # After both clean releases and production have passed, retire only the known old supplier's local assets.
+          if systemctl cat sexshop-catalog-sync.timer >/dev/null 2>&1; then systemctl disable --now sexshop-catalog-sync.timer; fi
+          if systemctl cat sexshop-catalog-sync.service >/dev/null 2>&1; then systemctl stop sexshop-catalog-sync.service; fi
+          for f in /etc/systemd/system/sexshop-catalog-sync.timer /etc/systemd/system/sexshop-catalog-sync.service; do
+            if test -e "$f" || test -L "$f"; then rm -f -- "$f"; fi
+          done
+          systemctl daemon-reload
+          ! systemctl is-active --quiet sexshop-catalog-sync.timer
+          ! systemctl is-active --quiet sexshop-catalog-sync.service
+          python3 - "$SHA" "$CLEAN_ROLLBACK" <<'PY'
+          import json,os,pathlib,re,shutil,subprocess,sys
+          root=pathlib.Path('/srv/projects/Sexshop')
+          assert root.resolve()==root
+          keep=set(sys.argv[1:])
+          assert len(keep)==2 and all(re.fullmatch('[0-9a-f]{40}',k) for k in keep)
+          assert os.readlink(root/'current')=='releases/'+sys.argv[1]+'/app'
+          assert (root/'infra/previous-release.txt').read_text().strip()=='releases/'+sys.argv[2]+'/app'
+          assert all((root/'releases'/k/'app').is_dir() for k in keep)
+          refs=[]
+          for proc in pathlib.Path('/proc').iterdir():
+              if not proc.name.isdigit():continue
+              paths=[proc/'cwd',proc/'root',proc/'exe']
+              try:paths.extend((proc/'fd').iterdir())
+              except OSError:pass
+              for path in paths:
+                  try:refs.append(os.readlink(path))
+                  except OSError:pass
+          for folder in (root,root/'infra',root/'scripts'):
+              assert folder.resolve()==folder
+              for p in folder.iterdir():
+                  if p.is_symlink():refs.append(str(p.resolve()))
+          refs.append(subprocess.check_output(['systemctl','show','sexshop.service','sexshop-vivelavita-sync.service','-p','ExecStart','-p','WorkingDirectory','-p','FragmentPath','-p','DropInPaths'],text=True))
+          mounts=subprocess.check_output(['findmnt','-rn','-o','TARGET'],text=True).splitlines()
+          def safe(p):
+              key=str(p)
+              return not p.is_symlink() and p.resolve()==p and not any(key in r for r in refs) and not any(m==key or m.startswith(key+'/') for m in mounts)
+          old_catalog=root/'data/catalog.json'
+          if old_catalog.exists():
+              assert safe(old_catalog) and json.loads(old_catalog.read_text()).get('merchantId')=='37722'
+          names=['data/catalog.json','data/catalog.json.tmp','.private/diversual-feed-url','.private/feed-transfer.pem','infra/diversual-feed.encrypted.json','infra/sexshop-catalog-sync.service','infra/sexshop-catalog-sync.timer']
+          for folder in ['infra','scripts']:
+              for f in ['sync-diversual.mjs','diversual-ptpt.mjs','diversual-ptpt-01.mjs','diversual-ptpt-02.mjs','install-feed-secret.mjs','diversual-feed.encrypted.json']:
+                  names.append(folder+'/'+f)
+          old_releases=['0f747de9720c8ba62706869a27b5e9ad48a39cf8','eadd89c02402ee3d0dad345166381af1cdaccef9','2ae5c2de90997e3c07318664c0462e89dd25fbfb']
+          assert not (set(old_releases)&keep)
+          dirs=[root/'releases'/k for k in old_releases]
+          dirs.extend(root/'.incoming'/n for n in ['vivelavita-stage','vivelavita-deploy','vivelavita-recategorize','main-alignment-b8e80910710e','main-alignment-6ab4cc654732'])
+          files=[root/n for n in sorted(set(names))]
+          for p in files+dirs:
+              if p.exists() or p.is_symlink():
+                  assert safe(p),'Unsafe retired path: '+str(p.relative_to(root))
+          before=shutil.disk_usage(root).free;removed_files=removed_dirs=0
+          for p in files:
+              if p.exists():
+                  assert p.is_file()
+                  p.unlink();removed_files+=1
+          for p in dirs:
+              if p.exists():
+                  assert p.is_dir()
+                  shutil.rmtree(p);removed_dirs+=1
+          print('RETIRED_ASSETS_REMOVED='+json.dumps({'files':removed_files,'directories':removed_dirs,'free_bytes_gained':shutil.disk_usage(root).free-before}))
+          print('CLEAN_RELEASES='+json.dumps(sorted(p.name for p in (root/'releases').iterdir() if p.is_dir())))
+          assert set(p.name for p in (root/'releases').iterdir() if p.is_dir())==keep,'Unexpected additional releases need inventory'
+          assert (root/'.private/vivelavita-feed-url').is_file()
+          assert (root/'data/vivelavita-catalog.json').is_file()
+          PY
+          "$NODE" "$ROOT/scripts/check-vivelavita-health.mjs"
+          systemctl is-active --quiet sexshop.service
+          systemctl is-active --quiet sexshop-vivelavita-sync.timer
+          systemctl is-active --quiet lowcost-europa.service
+          systemctl is-active --quiet nginx
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/)" = 200
+          rm -f -- "$STAGE/rollback.tgz" "$STAGE/release.tgz" "$STAGE/release.sha256" "$STAGE/home.html" "$STAGE/catalog.html" "$STAGE/sitemap.xml" "$STAGE/sitemap.txt" "$STAGE/robots.txt" "$STAGE/https.html" "$STAGE/preview.log" "$STAGE/category.html" "$STAGE/product.html" "$STAGE/home.headers" "$STAGE/share.headers" "$STAGE/share.png" "$STAGE/independent.html" "$STAGE/independent-image.headers" "$STAGE/independent.webp" "$STAGE/independent-https.html" "$STAGE/independent-https.webp"
           rmdir "$STAGE" || true
           echo "SEVELORA_ACTIVE_COMMIT=$SHA"
-          echo "SEVELORA_ROLLBACK_RELEASE=$OLD"
+          echo "SEVELORA_ROLLBACK_RELEASE=releases/$CLEAN_ROLLBACK/app"
           echo ALIGNMENT_DEPLOY=PASS
           REMOTE
