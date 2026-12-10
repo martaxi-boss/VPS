@@ -1,4 +1,4 @@
-name: Sevelora - auditoria publica integral
+name: Sevelora - auditoria SEO e Core Web Vitals final
 on:
   push:
     branches: [main]
@@ -123,6 +123,29 @@ jobs:
               png=r.read()
               assert png[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',png[16:24])==(1200,630)
           print('PUBLIC_SHARE_IMAGE=PASS PNG 1200x630')
+          import re
+          class Images(HTMLParser):
+              def __init__(self):super().__init__();self.images=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='img' and '/_next/image?' in a.get('src',''):self.images.append(a)
+          image_parser=Images();image_parser.feed(catalog)
+          assert len(image_parser.images)>=2
+          assert image_parser.images[0].get('loading')=='eager' and image_parser.images[0].get('fetchpriority','').lower()=='high'
+          for image in image_parser.images[:2]:
+              candidates=[]
+              for raw in image.get('srcset','').split(','):
+                  bits=raw.strip().rsplit(' ',1)
+                  if len(bits)==2 and re.fullmatch(r'\d+w',bits[1]):candidates.append((int(bits[1][:-1]),bits[0]))
+              assert candidates
+              width,src=min(candidates,key=lambda x:abs(x[0]-384))
+              assert src.startswith('/_next/image?')
+              req=urllib.request.Request(base+src,headers={'Accept':'image/webp,image/*'})
+              with urllib.request.urlopen(req,timeout=40) as response:
+                  data=response.read()
+                  assert response.status==200 and response.headers.get('Content-Type','').startswith('image/webp') and len(data)>100
+                  print('PUBLIC_OPTIMIZED_IMAGE=PASS width='+str(width)+' bytes='+str(len(data)))
+          print('PUBLIC_CATALOG_IMAGE_PRIORITY=PASS')
           print('POST_HYGIENE_FULL_AUDIT=PASS')
           PY
   core-vitals-lab:
