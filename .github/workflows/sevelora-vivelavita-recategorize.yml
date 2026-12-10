@@ -1,4 +1,4 @@
-name: Sevelora - alinhar main validada com VPS
+name: Sevelora - fechar SEO tecnico e alinhar main
 on:
   push:
     branches: [main]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: martaxi-boss/Sexshop
-          ref: b8e80910710edfbcacb34f2d5eddb38fcbb6ae89
+          ref: 6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -36,12 +36,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx 'b8e80910710edfbcacb34f2d5eddb38fcbb6ae89'
-          gh api repos/martaxi-boss/Sexshop/actions/runs/48647886110 | jq -e --arg sha 'b8e80910710edfbcacb34f2d5eddb38fcbb6ae89' '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
+          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx '6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5'
+          for attempt in $(seq 1 36); do
+            status="$(gh api repos/martaxi-boss/Sexshop/actions/runs/48650003499 --jq .status)"
+            if test "$status" = completed; then break; fi
+            sleep 5
+          done
+          gh api repos/martaxi-boss/Sexshop/actions/runs/48650003499 | jq -e --arg sha '6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5' '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
       - name: Validate exact source and build release
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = b8e80910710edfbcacb34f2d5eddb38fcbb6ae89
+          test "$(git rev-parse HEAD)" = 6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5
           node scripts/catalog-test.mjs
           node scripts/vivelavita-catalog-test.mjs
           node scripts/affiliate-navigation-smoke.mjs
@@ -66,8 +71,8 @@ jobs:
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
-          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/main-alignment-b8e80910710e'
-          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/main-alignment-b8e80910710e/
+          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/main-alignment-6ab4cc654732'
+          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/main-alignment-6ab4cc654732/
       - name: Preview exact main, switch atomically and verify
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -76,11 +81,12 @@ jobs:
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
           set -Eeuo pipefail
           ROOT=/srv/projects/Sexshop
-          SHA=b8e80910710edfbcacb34f2d5eddb38fcbb6ae89
-          STAGE="$ROOT/.incoming/main-alignment-b8e80910710e"
+          SHA=6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5
+          STAGE="$ROOT/.incoming/main-alignment-6ab4cc654732"
           OLD=$(readlink "$ROOT/current")
           test "$(realpath "$ROOT")" = "$ROOT"
-          test "$OLD" = 'releases/97f75e2dc91506536d860f48848186e5ac2f2fc4/app'
+          test "$OLD" = 'releases/b8e80910710edfbcacb34f2d5eddb38fcbb6ae89/app'
+          test -d "$ROOT/releases/97f75e2dc91506536d860f48848186e5ac2f2fc4/app"
           test -d "$ROOT/$OLD"
           test -d "$ROOT/releases/42d428985a5f6e1e5d81571aa7d73ec649e5c2eb/app"
           test -d "$ROOT/releases/2ae5c2de90997e3c07318664c0462e89dd25fbfb/app"
@@ -134,6 +140,10 @@ jobs:
             curl -fsS "$base/sitemap.xml" -o "$STAGE/sitemap.xml"
             curl -fsS "$base/sitemap.txt" -o "$STAGE/sitemap.txt"
             curl -fsS "$base/robots.txt" -o "$STAGE/robots.txt"
+            curl -fsS "$base/categoria/casais" -o "$STAGE/category.html"
+            curl -fsS "$base/produto/9023910" -o "$STAGE/product.html"
+            curl -fsS -D "$STAGE/home.headers" "$base/" -o /dev/null
+            curl -fsS -D "$STAGE/share.headers" "$base/share-image" -o "$STAGE/share.png"
             test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/categoria/jogos-acessorios")" = 308
             python3 - "$STAGE" <<'PY'
           import sys, pathlib, xml.etree.ElementTree as ET, json
@@ -159,6 +169,28 @@ jobs:
           assert 'bdsm' not in cat.meta.get('description','').lower()
           assert tags.meta.get('og:url') in ('https://sevelora.eu','https://sevelora.eu/')
           assert any(d.get('@type')=='Organization' and d.get('name')=='Sevelora' for d in tags.ld)
+          import struct
+          assert 'strict-transport-security: max-age=31536000' in (root/'home.headers').read_text().lower()
+          assert 'content-type: image/png' in (root/'share.headers').read_text().lower()
+          png=(root/'share.png').read_bytes()
+          assert png[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',png[16:24])==(1200,630)
+          extra=[]
+          for name,expected in [('category.html','/categoria/casais'),('product.html','/produto/9023910')]:
+              a=Tags();a.feed((root/name).read_text());extra.append(a)
+              assert a.canon=='https://sevelora.eu'+expected
+              assert any(d.get('@type')=='BreadcrumbList' for d in a.ld)
+          for a in [tags,cat,*extra]:
+              assert a.meta.get('og:image')=='https://sevelora.eu/share-image'
+              assert a.meta.get('og:url','').rstrip('/')==a.canon.rstrip('/')
+              assert a.meta.get('description')
+          assert len(set(a.meta['description'] for a in [tags,cat,*extra]))==4
+          for d in extra[1].ld:
+              if d.get('@type')=='Product':
+                  assert d['hasAdultConsideration']=='https://schema.org/SexualContentConsideration'
+                  assert d['offers']['priceCurrency']=='EUR'
+                  assert d['offers']['seller']['name']=='ViveLaVita'
+                  assert d['offers']['price']>=0
+          print('SEO_PREVIEW_METADATA=PASS')
           assert 'ViveLaVita' in home and 'af=WBOCBOLI' in catalog and 'Diversual' not in catalog
           urls=[e.text for e in ET.parse(root/'sitemap.xml').getroot().iter() if e.tag.endswith('loc')]
           assert len(urls)==314 and len(set(urls))==314
@@ -207,7 +239,7 @@ jobs:
           test "$(readlink "$ROOT/current")" = "releases/$SHA/app"
           printf '%s\n' "$OLD" > "$ROOT/infra/previous-release.txt"
           trap - ERR
-          rm -f -- "$STAGE/release.tgz" "$STAGE/release.sha256" "$STAGE/home.html" "$STAGE/catalog.html" "$STAGE/sitemap.xml" "$STAGE/sitemap.txt" "$STAGE/robots.txt" "$STAGE/https.html" "$STAGE/preview.log"
+          rm -f -- "$STAGE/release.tgz" "$STAGE/release.sha256" "$STAGE/home.html" "$STAGE/catalog.html" "$STAGE/sitemap.xml" "$STAGE/sitemap.txt" "$STAGE/robots.txt" "$STAGE/https.html" "$STAGE/preview.log" "$STAGE/category.html" "$STAGE/product.html" "$STAGE/home.headers" "$STAGE/share.headers" "$STAGE/share.png"
           rmdir "$STAGE" || true
           echo "SEVELORA_ACTIVE_COMMIT=$SHA"
           echo "SEVELORA_ROLLBACK_RELEASE=$OLD"
