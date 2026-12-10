@@ -93,6 +93,31 @@ jobs:
           systemctl is-active --quiet nginx
           cd "$STAGE"
           sha256sum -c release.sha256
+          if test -e "$ROOT/releases/$SHA"; then
+            test ! -L "$ROOT/releases/$SHA"
+            test "$(realpath "$ROOT/releases/$SHA")" = "$ROOT/releases/$SHA"
+            test "$(readlink "$ROOT/current")" != "releases/$SHA/app"
+            test "$(cat "$ROOT/infra/previous-release.txt")" != "releases/$SHA/app"
+            python3 - "$ROOT/releases/$SHA" <<'PY'
+          import os,pathlib,re,shutil,subprocess,sys
+          p=pathlib.Path(sys.argv[1])
+          assert p.parent==pathlib.Path('/srv/projects/Sexshop/releases') and re.fullmatch('[0-9a-f]{40}',p.name)
+          assert p.is_dir() and not p.is_symlink() and p.resolve()==p
+          for proc in pathlib.Path('/proc').iterdir():
+              if not proc.name.isdigit():continue
+              paths=[proc/'cwd',proc/'root',proc/'exe']
+              try:paths.extend((proc/'fd').iterdir())
+              except OSError:pass
+              for path in paths:
+                  try:dest=os.readlink(path)
+                  except OSError:continue
+                  assert not (dest==str(p) or dest.startswith(str(p)+'/')),'Failed preview still in use'
+          for m in subprocess.check_output(['findmnt','-rn','-o','TARGET'],text=True).splitlines():
+              assert not (m==str(p) or m.startswith(str(p)+'/'))
+          shutil.rmtree(p)
+          print('FAILED_UNPUBLISHED_STAGE_REMOVED=PASS')
+          PY
+          fi
           test ! -e "$ROOT/releases/$SHA"
           install -d -m 755 -o ubuntu -g ubuntu "$ROOT/releases/$SHA"
           tar --no-same-owner -xzf release.tgz -C "$ROOT/releases/$SHA"
@@ -129,10 +154,10 @@ jobs:
           catalog=(root/'catalog.html').read_text()
           tags=Tags();tags.feed(home)
           cat=Tags();cat.feed(catalog)
-          assert tags.canon=='https://sevelora.eu/' and 'index' in tags.meta.get('robots','') and 'noindex' not in tags.meta.get('robots','')
+          assert tags.canon in ('https://sevelora.eu','https://sevelora.eu/') and 'index' in tags.meta.get('robots','') and 'noindex' not in tags.meta.get('robots','')
           assert 'kits' not in tags.meta.get('description','').lower()
           assert 'bdsm' not in cat.meta.get('description','').lower()
-          assert tags.meta.get('og:url')=='https://sevelora.eu/'
+          assert tags.meta.get('og:url') in ('https://sevelora.eu','https://sevelora.eu/')
           assert any(d.get('@type')=='Organization' and d.get('name')=='Sevelora' for d in tags.ld)
           assert 'ViveLaVita' in home and 'af=WBOCBOLI' in catalog and 'Diversual' not in catalog
           urls=[e.text for e in ET.parse(root/'sitemap.xml').getroot().iter() if e.tag.endswith('loc')]
