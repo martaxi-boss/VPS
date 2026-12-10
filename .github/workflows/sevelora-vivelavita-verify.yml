@@ -1,0 +1,42 @@
+name: Sevelora - verify public ViveLaVita
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/sevelora-vivelavita-verify.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify public routes, affiliate links and indexation
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import urllib.request, xml.etree.ElementTree as ET
+          base='https://sevelora.eu'
+          def get(path):
+              with urllib.request.urlopen(base+path,timeout=30) as r:
+                  return r.read().decode('utf-8'),r.status
+          catalog,status=get('/catalogo')
+          assert status==200 and 'af=WBOCBOLI' in catalog and 'Diversual' not in catalog
+          home,status=get('/')
+          assert status==200 and 'ViveLaVita' in home
+          sitemap,status=get('/sitemap.xml')
+          urls=[e.text for e in ET.fromstring(sitemap).iter() if e.tag.endswith('loc')]
+          ids=[u for u in urls if '/produto/' in u]
+          assert status==200 and len(ids)==300 and all(u.startswith(base+'/produto/') for u in ids)
+          product,status=get(ids[0][len(base):])
+          assert status==200 and 'af=WBOCBOLI' in product and 'rel="sponsored nofollow noopener"' in product
+          try: get('/produto/44625061400')
+          except urllib.error.HTTPError as e: assert e.code==404
+          else: raise AssertionError('Old supplier product still available')
+          robots,status=get('/robots.txt')
+          assert status==200 and '/sitemap.xml' in robots
+          text,status=get('/sitemap.txt')
+          assert status==200 and text.splitlines()==urls
+          print('PUBLIC_VIVELAVITA=PASS products='+str(len(ids)))
+          print('PUBLIC_SITEMAP_PARITY=PASS')
+          print('OLD_DIVERSUAL_ID=404')
+          PY
