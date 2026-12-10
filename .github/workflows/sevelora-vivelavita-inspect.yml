@@ -1,0 +1,35 @@
+name: Sevelora - inspect ViveLaVita cutover
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/sevelora-vivelavita-inspect.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Inspect scoped service and catalog before cutover
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          set -euo pipefail
+          ROOT=/srv/projects/Sexshop
+          echo "CURRENT=$(readlink "$ROOT/current")"
+          systemctl cat sexshop.service
+          systemctl cat sexshop-catalog-sync.timer
+          systemctl show sexshop.service -p Environment -p ExecStart -p WorkingDirectory
+          systemctl list-timers sexshop-catalog-sync.timer --no-pager
+          stat -c '%U:%G %a %n' "$ROOT" "$ROOT/data" "$ROOT/.private/vivelavita-feed-url" "$ROOT/data/vivelavita-catalog.json" "$ROOT/runtimes/node26/node"
+          test -s "$ROOT/.private/vivelavita-feed-url"
+          test -s "$ROOT/data/vivelavita-catalog.json"
+          "$ROOT/runtimes/node26/node" -e 'const c=require("/srv/projects/Sexshop/data/vivelavita-catalog.json");if(c.products.length!==300||c.merchantId!=="vivelavita")process.exit(1);console.log("STAGED_PRODUCTS="+c.products.length)'
+          REMOTE
