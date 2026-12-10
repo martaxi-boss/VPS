@@ -1,0 +1,150 @@
+name: Sevelora - remove Kits category with rollback
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/sevelora-vivelavita-recategorize.yml]
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-vivelavita-migration
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_SITE_URL: https://sevelora.eu
+      NEXT_PUBLIC_LAUNCH: 'true'
+      CATALOG_SOURCE: vivelavita
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: martaxi-boss/Sexshop
+          ref: 97f75e2dc91506536d860f48848186e5ac2f2fc4
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Validate exact source and build release
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 97f75e2dc91506536d860f48848186e5ac2f2fc4
+          node scripts/vivelavita-catalog-test.mjs
+          pnpm install --frozen-lockfile
+          pnpm --dir apps/ecommerce-shop-demo build
+          mkdir -p "$RUNNER_TEMP/pkg/app" "$RUNNER_TEMP/pkg/ops" "$RUNNER_TEMP/publish"
+          cp -a apps/ecommerce-shop-demo/.next/standalone/. "$RUNNER_TEMP/pkg/app/"
+          mkdir -p "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/.next"
+          cp -a apps/ecommerce-shop-demo/.next/static "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/.next/static"
+          if test -d apps/ecommerce-shop-demo/public; then cp -a apps/ecommerce-shop-demo/public "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/public"; fi
+          cp scripts/sync-vivelavita.mjs scripts/sync-diversual.mjs scripts/diversual-ptpt*.mjs scripts/vivelavita-selection.json "$RUNNER_TEMP/pkg/ops/"
+          tar -czf "$RUNNER_TEMP/publish/release.tgz" -C "$RUNNER_TEMP/pkg" .
+          (cd "$RUNNER_TEMP/publish" && sha256sum release.tgz > release.sha256)
+      - name: Transfer verified package into Sevelora directory
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
+          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/vivelavita-recategorize'
+          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/vivelavita-recategorize/
+      - name: Stage new feed, preview, switch and verify
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          ROOT=/srv/projects/Sexshop
+          STAGE="$ROOT/.incoming/vivelavita-recategorize"
+          SHA=97f75e2dc91506536d860f48848186e5ac2f2fc4
+          OLD=$(readlink "$ROOT/current")
+          test "$OLD" = 'releases/42d428985a5f6e1e5d81571aa7d73ec649e5c2eb/app'
+          test -s "$ROOT/.private/vivelavita-feed-url"
+          test -s "$ROOT/data/vivelavita-catalog.json"
+          systemctl is-active --quiet sexshop.service
+          systemctl is-active --quiet sexshop-vivelavita-sync.timer
+          systemctl is-active --quiet lowcost-europa.service
+          systemctl is-active --quiet nginx
+          cd "$STAGE"
+          sha256sum -c release.sha256
+          test ! -e "$ROOT/releases/$SHA"
+          install -d -m 755 -o ubuntu -g ubuntu "$ROOT/releases/$SHA"
+          tar --no-same-owner -xzf release.tgz -C "$ROOT/releases/$SHA"
+          chown -R ubuntu:ubuntu "$ROOT/releases/$SHA"
+          NODE="$ROOT/runtimes/node26/node"
+          sudo -u ubuntu env VIVELAVITA_URL_FILE="$ROOT/.private/vivelavita-feed-url" VIVELAVITA_CATALOG_PATH="$STAGE/next-catalog.json" "$NODE" "$ROOT/releases/$SHA/ops/sync-vivelavita.mjs"
+          "$NODE" -e 'const c=require("/srv/projects/Sexshop/.incoming/vivelavita-recategorize/next-catalog.json");const counts={};for(const p of c.products)counts[p.categories[0]]=(counts[p.categories[0]]||0)+1;if(c.products.length!==300||counts.casais!==26||counts.aneis!==22||counts["jogos-acessorios"]||c.merchantId!=="vivelavita")process.exit(1);console.log("STAGED_CATEGORIES="+JSON.stringify(counts))'
+          sudo -u ubuntu env PORT=3419 HOSTNAME=127.0.0.1 NODE_ENV=production NEXT_PUBLIC_LAUNCH=true CATALOG_SOURCE=vivelavita VIVELAVITA_CATALOG_PATH="$STAGE/next-catalog.json" "$NODE" "$ROOT/releases/$SHA/app/apps/ecommerce-shop-demo/server.js" > "$STAGE/preview.log" 2>&1 &
+          PREVIEW_PID=$!
+          finish_preview(){ kill "$PREVIEW_PID" 2>/dev/null || true; wait "$PREVIEW_PID" 2>/dev/null || true; }
+          trap finish_preview EXIT
+          ready=0
+          for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3419/categoria/casais -o "$STAGE/preview-casais.html"; then ready=1; break; fi; sleep 1; done
+          test "$ready" = 1
+          grep -q 'Brinquedos a Dois' "$STAGE/preview-casais.html"
+          if grep -q '/categoria/jogos-acessorios' "$STAGE/preview-casais.html"; then exit 1; fi
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3419/categoria/jogos-acessorios)" = 308
+          test "$(curl -sS -o /dev/null -w '%{redirect_url}' http://127.0.0.1:3419/categoria/jogos-acessorios)" = 'http://127.0.0.1:3419/categoria/casais'
+          curl -fsS http://127.0.0.1:3419/categoria/aneis -o "$STAGE/preview-aneis.html"
+          curl -fsS http://127.0.0.1:3419/sitemap.xml -o "$STAGE/preview-sitemap.xml"
+          if grep -q '/categoria/jogos-acessorios' "$STAGE/preview-sitemap.xml"; then exit 1; fi
+          test "$(grep -o '/produto/[0-9]*' "$STAGE/preview-sitemap.xml" | sort -u | wc -l)" = 300
+          curl -fsS http://127.0.0.1:3419/produto/9030548 -o "$STAGE/preview-ring.html"
+          grep -q 'href="/categoria/aneis"' "$STAGE/preview-ring.html"
+          curl -fsS http://127.0.0.1:3419/produto/9023910 -o "$STAGE/preview-couple.html"
+          grep -q 'href="/categoria/casais"' "$STAGE/preview-couple.html"
+          finish_preview
+          trap - EXIT
+          echo CATEGORY_PREVIEW=PASS
+          cp -a "$ROOT/data/vivelavita-catalog.json" "$STAGE/previous-catalog.json"
+          cp -a "$ROOT/scripts" "$STAGE/previous-scripts"
+          rollback(){
+            echo CATEGORY_DEPLOY=ROLLBACK
+            cp -a "$STAGE/previous-catalog.json" "$ROOT/data/vivelavita-catalog.json"
+            cp -a "$STAGE/previous-scripts/." "$ROOT/scripts/"
+            ln -s "$OLD" "$ROOT/current.rollback"
+            mv -Tf "$ROOT/current.rollback" "$ROOT/current"
+            systemctl restart sexshop.service
+            systemctl enable --now sexshop-vivelavita-sync.timer
+          }
+          trap rollback ERR
+          systemctl disable --now sexshop-vivelavita-sync.timer
+          for f in sync-vivelavita.mjs sync-diversual.mjs diversual-ptpt.mjs diversual-ptpt-01.mjs diversual-ptpt-02.mjs vivelavita-selection.json; do
+            install -m 644 -o ubuntu -g ubuntu "$ROOT/releases/$SHA/ops/$f" "$ROOT/scripts/$f"
+          done
+          mv -f "$STAGE/next-catalog.json" "$ROOT/data/vivelavita-catalog.json"
+          ln -s "releases/$SHA/app" "$ROOT/current.next"
+          mv -Tf "$ROOT/current.next" "$ROOT/current"
+          systemctl restart sexshop.service
+          ready=0
+          for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3418/categoria/casais -o "$STAGE/live-casais.html"; then ready=1; break; fi; sleep 1; done
+          test "$ready" = 1
+          if grep -q '/categoria/jogos-acessorios' "$STAGE/live-casais.html"; then exit 1; fi
+          curl -fsS --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/sitemap.xml -o "$STAGE/live-sitemap.xml"
+          if grep -q '/categoria/jogos-acessorios' "$STAGE/live-sitemap.xml"; then exit 1; fi
+          test "$(grep -o '/produto/[0-9]*' "$STAGE/live-sitemap.xml" | sort -u | wc -l)" = 300
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3418/categoria/jogos-acessorios)" = 308
+          systemctl enable --now sexshop-vivelavita-sync.timer
+          systemctl start sexshop-vivelavita-sync.service
+          systemctl is-active --quiet sexshop-vivelavita-sync.timer
+          systemctl is-active --quiet sexshop.service
+          systemctl is-active --quiet lowcost-europa.service
+          systemctl is-active --quiet nginx
+          test "$(readlink "$ROOT/current")" = "releases/$SHA/app"
+          printf '%s\n' "$OLD" > "$ROOT/infra/previous-release.txt"
+          echo "SEVELORA_ACTIVE_COMMIT=$SHA"
+          echo CATEGORY_DEPLOY=PASS
+          trap - ERR
+          REMOTE
