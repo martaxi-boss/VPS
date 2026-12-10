@@ -36,6 +36,22 @@ jobs:
           assert status==200 and '/sitemap.xml' in robots
           text,status=get('/sitemap.txt')
           assert status==200 and text.splitlines()==urls
+          assert '/categoria/jogos-acessorios' not in sitemap
+          assert '/categoria/jogos-acessorios' not in home and 'Kits & Acessórios' not in home
+          for path,count in [('/categoria/casais','26'),('/categoria/aneis','22')]:
+              page,status=get(path)
+              assert status==200 and '<strong>'+count+'</strong>' in page
+          moved={'9023910':'casais','9011926':'casais','9011864':'casais','9005445':'casais','9030548':'aneis','9009062':'casais','10992':'casais','9011385':'casais','9026122':'aneis'}
+          for item,category in moved.items():
+              page,status=get('/produto/'+item)
+              assert status==200 and 'href="/categoria/'+category+'"' in page
+          import http.client
+          conn=http.client.HTTPSConnection('sevelora.eu',timeout=30)
+          conn.request('GET','/categoria/jogos-acessorios')
+          response=conn.getresponse()
+          assert response.status==308 and response.getheader('Location','').endswith('/categoria/casais')
+          conn.close()
+          print('PUBLIC_RECATEGORIZATION=PASS moved=9 casais=26 aneis=22')
           print('PUBLIC_VIVELAVITA=PASS products='+str(len(ids)))
           print('PUBLIC_SITEMAP_PARITY=PASS')
           print('OLD_DIVERSUAL_ID=404')
