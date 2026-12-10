@@ -1,4 +1,4 @@
-name: Sevelora - auditoria SEO e Core Web Vitals final
+name: Sevelora - auditoria final apos higiene e publicacao
 on:
   push:
     branches: [main]
@@ -100,6 +100,18 @@ jobs:
                   return {'url':u,'http':code,'redirect':norm(final)!=norm(u),'canonical':len(a.canon)==1 and norm(a.canon[0])==norm(u),'noindex':'noindex' in (a.meta.get('robots','')+' '+hdr).lower(),'title':a.title.strip(),'description':a.meta.get('description','').strip(),'h1':a.h1,'ld':a.ld,'og_image':a.meta.get('og:image')==base+'/share-image','og_url':norm(a.meta.get('og:url',''))==norm(u),'hsts':hsts,'invalid_ld':a.invalid_ld,'breadcrumb':any(isinstance(d,dict) and d.get('@type')=='BreadcrumbList' for d in a.schemas),'product_schema':sum(isinstance(d,dict) and d.get('@type')=='Product' for d in a.schemas),'invalid_product':sum(isinstance(d,dict) and d.get('@type')=='Product' and (d.get('hasAdultConsideration')!='https://schema.org/SexualContentConsideration' or d.get('offers',{}).get('seller',{}).get('name')!='ViveLaVita' or d.get('offers',{}).get('priceCurrency')!='EUR') for d in a.schemas)}
               except Exception as e:
                   return {'url':u,'error':type(e).__name__}
+          independent='/categoria/vitalidade-sexual'
+          assert base+independent not in urls
+          assert all('href="'+independent+'"' in page for page in [home,catalog])
+          independent_result=check(base+independent)
+          assert independent_result.get('http')==200 and independent_result.get('canonical') and independent_result.get('noindex') and independent_result.get('product_schema')==0 and independent_result.get('invalid_ld')==0
+          independent_html,status=get(independent)
+          independent_page=Audit();independent_page.feed(independent_html)
+          assert status==200 and not any(isinstance(d,dict) and d.get('@type') in ('Product','Offer') for d in independent_page.schemas)
+          import hashlib
+          with urllib.request.urlopen(base+'/categorias/vitalidade-sexual.webp',timeout=30) as r:
+              assert r.status==200 and hashlib.sha256(r.read()).hexdigest()=='847cf991cd2057a7c63c3bd73c861d0b44dba9cbfbffb67c545879acea5d0f19'
+          print('INDEPENDENT_CATEGORY_PUBLIC=PASS noindex, no offers, excluded from sitemap, verified image')
           with ThreadPoolExecutor(max_workers=3) as pool:
               result=list(pool.map(check,urls))
           errors=[x for x in result if 'error' in x or x.get('http')!=200 or x.get('redirect') or not x.get('canonical') or x.get('noindex') or not x.get('title')]
