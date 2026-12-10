@@ -1,16 +1,19 @@
-name: Sevelora - verify public ViveLaVita
+name: Sevelora - auditoria publica integral
 on:
   push:
     branches: [main]
     paths: [.github/workflows/sevelora-vivelavita-verify.yml]
 permissions:
   contents: read
+concurrency:
+  group: sevelora-vivelavita-migration
+  cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
-      - name: Verify public routes, affiliate links and indexation
+      - name: Verify sitemap, all public routes, canonical, indexability and affiliate structure
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -55,4 +58,55 @@ jobs:
           print('PUBLIC_VIVELAVITA=PASS products='+str(len(ids)))
           print('PUBLIC_SITEMAP_PARITY=PASS')
           print('OLD_DIVERSUAL_ID=404')
+          from concurrent.futures import ThreadPoolExecutor
+          from collections import Counter
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit
+          import json, time
+          assert len(urls)==314 and len(set(urls))==314
+          assert len([u for u in urls if '/categoria/' in u])==9
+          assert all(urlsplit(u).scheme=='https' and urlsplit(u).netloc=='sevelora.eu' and not urlsplit(u).query for u in urls)
+          class Audit(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='meta':
+                      key=a.get('name') or a.get('property')
+                      if key:self.meta[key.lower()]=a.get('content','')
+                  elif tag=='link' and a.get('rel')=='canonical':self.canon.append(a.get('href',''))
+                  elif tag=='h1':self.h1+=1
+                  elif tag=='title':self.in_title=True
+                  elif tag=='script' and a.get('type')=='application/ld+json':self.ld+=1
+              def handle_endtag(self,tag):
+                  if tag=='title':self.in_title=False
+              def handle_data(self,data):
+                  if self.in_title:self.title+=data
+          def norm(u):
+              return u.rstrip('/') if u in (base,base+'/') else u
+          def check(u):
+              try:
+                  time.sleep(0.10)
+                  req=urllib.request.Request(u,headers={'User-Agent':'Sevelora-Owner-SEO-Audit/1.0'})
+                  with urllib.request.urlopen(req,timeout=25) as r:
+                      a=Audit();a.feed(r.read().decode('utf-8'));code=r.status;final=r.geturl()
+                      hdr=r.headers.get('X-Robots-Tag','')
+                  return {'url':u,'http':code,'redirect':norm(final)!=norm(u),'canonical':len(a.canon)==1 and norm(a.canon[0])==norm(u),'noindex':'noindex' in (a.meta.get('robots','')+' '+hdr).lower(),'title':a.title.strip(),'description':a.meta.get('description','').strip(),'h1':a.h1,'ld':a.ld,'og_image':bool(a.meta.get('og:image')),'og_url':bool(a.meta.get('og:url'))}
+              except Exception as e:
+                  return {'url':u,'error':type(e).__name__}
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              result=list(pool.map(check,urls))
+          errors=[x for x in result if 'error' in x or x.get('http')!=200 or x.get('redirect') or not x.get('canonical') or x.get('noindex') or not x.get('title')]
+          ok=[x for x in result if 'error' not in x]
+          titles=Counter(x['title'] for x in ok if x.get('title'))
+          descriptions=Counter(x['description'] for x in ok if x.get('description'))
+          print('FULL_PUBLIC_AUDIT='+json.dumps({'urls':len(result),'http_200':sum(x.get('http')==200 for x in result),'canonical_ok':sum(x.get('canonical') is True for x in result),'noindex':sum(x.get('noindex') is True for x in result),'redirects':sum(x.get('redirect') is True for x in result),'errors':len(errors),'missing_description':sum(not x.get('description') for x in ok),'duplicate_title_groups':sum(n>1 for n in titles.values()),'duplicate_description_groups':sum(n>1 for n in descriptions.values()),'one_h1':sum(x.get('h1')==1 for x in ok),'pages_with_jsonld':sum(x.get('ld',0)>0 for x in ok),'pages_with_og_image':sum(x.get('og_image') is True for x in ok),'pages_with_og_url':sum(x.get('og_url') is True for x in ok)},sort_keys=True))
+          for e in errors[:20]:print('AUDIT_ERROR='+json.dumps({k:v for k,v in e.items() if k not in ('title','description')},sort_keys=True))
+          homepage=Audit();homepage.feed(home)
+          catpage=Audit();catpage.feed(catalog)
+          assert not errors,'Sitemap has nonindexable or broken URLs'
+          assert 'kits' not in homepage.meta.get('description','').lower()
+          assert 'bdsm' not in catpage.meta.get('description','').lower()
+          assert homepage.meta.get('og:url')==base+'/' and homepage.ld>0
+          print('POST_HYGIENE_FULL_AUDIT=PASS')
           PY
