@@ -15,6 +15,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: martaxi-boss/Sexshop
+          ref: main
+          persist-credentials: false
+      - name: Verify active supplier source contains no retired supplier integration
+        run: |
+          set -euo pipefail
+          if git grep -I -l -i -E 'diversual|www\.awin1\.com|images2?\.productserve\.com' -- .; then
+            echo "RETIRED_SUPPLIER_REFERENCE=FAIL"
+            exit 1
+          fi
+          if git ls-files | grep -iE 'diversual|sexshop-catalog-sync|install-feed-secret'; then exit 1; fi
+          echo "RETIRED_SUPPLIER_SOURCE=PASS"
       - name: Verify sitemap, all public routes, canonical, indexability and affiliate structure
         run: |
           set -euo pipefail
