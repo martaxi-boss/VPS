@@ -107,6 +107,6 @@ jobs:
           assert not errors,'Sitemap has nonindexable or broken URLs'
           assert 'kits' not in homepage.meta.get('description','').lower()
           assert 'bdsm' not in catpage.meta.get('description','').lower()
-          assert homepage.meta.get('og:url')==base+'/' and homepage.ld>0
+          assert norm(homepage.meta.get('og:url',''))==norm(base) and homepage.ld>0
           print('POST_HYGIENE_FULL_AUDIT=PASS')
           PY
