@@ -104,7 +104,7 @@ jobs:
           if grep -q 'Diversual' "$STAGE/preview-catalog.html"; then exit 1; fi
           SAMPLE_ID=$("$NODE" -p 'require("/srv/projects/Sexshop/data/vivelavita-catalog.json").products[0].id')
           curl -fsS "http://127.0.0.1:3419/produto/$SAMPLE_ID" -o "$STAGE/preview-product.html"
-          grep -q 'ViveLaVita' "$STAGE/preview-product.html"
+          grep -q 'VIVELAVITA' "$STAGE/preview-product.html"
           grep -q 'rel="sponsored nofollow noopener"' "$STAGE/preview-product.html"
           grep -q 'af=WBOCBOLI' "$STAGE/preview-product.html"
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3419/produto/44625061400)" = 404
