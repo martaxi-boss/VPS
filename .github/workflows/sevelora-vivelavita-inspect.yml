@@ -1,4 +1,4 @@
-name: Sevelora - inspect ViveLaVita cutover
+name: Sevelora - inventario de higiene isolado
 on:
   push:
     branches: [main]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - name: Inspect scoped service and catalog before cutover
+      - name: Inventory current release and obsolete artifacts without changes
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
@@ -23,13 +23,32 @@ jobs:
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
           set -euo pipefail
           ROOT=/srv/projects/Sexshop
+          test -d "$ROOT" && test "$(realpath "$ROOT")" = "$ROOT"
           echo "CURRENT=$(readlink "$ROOT/current")"
-          systemctl cat sexshop.service
-          systemctl cat sexshop-catalog-sync.timer
-          systemctl show sexshop.service -p Environment -p ExecStart -p WorkingDirectory
-          systemctl list-timers sexshop-catalog-sync.timer --no-pager
-          stat -c '%U:%G %a %n' "$ROOT" "$ROOT/data" "$ROOT/.private/vivelavita-feed-url" "$ROOT/data/vivelavita-catalog.json" "$ROOT/runtimes/node26/node"
+          if test -f "$ROOT/infra/previous-release.txt"; then
+            prev=$(cat "$ROOT/infra/previous-release.txt")
+            [[ "$prev" =~ ^releases/[0-9a-f]{40}/app$ ]]
+            echo "PREVIOUS=$prev"
+          fi
+          for unit in sexshop.service sexshop-vivelavita-sync.timer sexshop-vivelavita-sync.service sexshop-catalog-sync.timer lowcost-europa.service nginx; do
+            echo "UNIT=$unit ACTIVE=$(systemctl is-active "$unit" || true) ENABLED=$(systemctl is-enabled "$unit" 2>/dev/null || true)"
+          done
+          df -h "$ROOT"
+          echo ROOT_INVENTORY
+          find "$ROOT" -mindepth 1 -maxdepth 1 ! -name '.private' ! -name 'data' -printf '%y %f\n' | sort
+          for folder in releases .incoming; do
+            if test -d "$ROOT/$folder"; then
+              echo "INVENTORY=$folder"
+              find "$ROOT/$folder" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort
+              find "$ROOT/$folder" -mindepth 1 -maxdepth 1 -type d -exec du -sh {} + | sort -h
+            fi
+          done
+          echo ACTIVE_PACKAGE
+          du -sh "$ROOT/current/" "$ROOT/scripts" "$ROOT/data"
           test -s "$ROOT/.private/vivelavita-feed-url"
           test -s "$ROOT/data/vivelavita-catalog.json"
-          "$ROOT/runtimes/node26/node" -e 'const c=require("/srv/projects/Sexshop/data/vivelavita-catalog.json");if(c.products.length!==300||c.merchantId!=="vivelavita")process.exit(1);console.log("STAGED_PRODUCTS="+c.products.length)'
+          "$ROOT/runtimes/node26/node" -e 'const c=require("/srv/projects/Sexshop/data/vivelavita-catalog.json");const cats={};for(const p of c.products){if(p.categories.length!==1)process.exit(1);cats[p.categories[0]]=(cats[p.categories[0]]||0)+1}if(c.products.length!==300||c.merchantId!=="vivelavita"||Object.keys(cats).length!==9||new Set(c.products.map(p=>p.id)).size!==300)process.exit(1);console.log("CATALOG_CHECK=PASS products="+c.products.length+" categories="+Object.keys(cats).length)'
+          echo "HTTPS_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/)"
+          echo "GIT_WORKTREE=$([ -d "$ROOT/.git" ] && echo yes || echo no)"
+          echo "VPS_SEVELORA_INVENTORY=PASS"
           REMOTE
