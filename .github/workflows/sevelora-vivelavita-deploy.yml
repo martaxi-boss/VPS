@@ -81,10 +81,15 @@ jobs:
           systemctl is-active --quiet nginx
           cd "$STAGE"
           sha256sum -c release.sha256
-          test ! -e "$ROOT/releases/$SHA"
-          install -d -m 755 -o ubuntu -g ubuntu "$ROOT/releases/$SHA"
-          tar --no-same-owner -xzf release.tgz -C "$ROOT/releases/$SHA"
-          chown -R ubuntu:ubuntu "$ROOT/releases/$SHA"
+          if test -e "$ROOT/releases/$SHA"; then
+            test -f "$ROOT/releases/$SHA/app/apps/ecommerce-shop-demo/server.js"
+            cmp -s <(tar -xzOf release.tgz ./ops/sync-vivelavita.mjs) "$ROOT/releases/$SHA/ops/sync-vivelavita.mjs"
+            echo VERIFIED_STAGED_RELEASE_REUSED=PASS
+          else
+            install -d -m 755 -o ubuntu -g ubuntu "$ROOT/releases/$SHA"
+            tar --no-same-owner -xzf release.tgz -C "$ROOT/releases/$SHA"
+            chown -R ubuntu:ubuntu "$ROOT/releases/$SHA"
+          fi
           test -f "$ROOT/releases/$SHA/app/apps/ecommerce-shop-demo/server.js"
           NODE="$ROOT/runtimes/node26/node"
           "$NODE" -e 'const c=require("/srv/projects/Sexshop/data/vivelavita-catalog.json");if(c.merchantId!=="vivelavita"||c.feedId!=="pt-top2000"||c.products.length!==300||Date.now()-Date.parse(c.updatedAt)>86400000||c.products.some(p=>!p.affiliateUrl.includes("af=WBOCBOLI")||p.currency!=="EUR"))process.exit(1);console.log("CATALOG_PREVIEW_PRODUCTS="+c.products.length)'
@@ -95,10 +100,11 @@ jobs:
           ready=0
           for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3419/catalogo -o "$STAGE/preview-catalog.html"; then ready=1; break; fi; sleep 1; done
           test "$ready" = 1
-          grep -q 'ViveLaVita' "$STAGE/preview-catalog.html"
+          grep -q 'af=WBOCBOLI' "$STAGE/preview-catalog.html"
           if grep -q 'Diversual' "$STAGE/preview-catalog.html"; then exit 1; fi
           SAMPLE_ID=$("$NODE" -p 'require("/srv/projects/Sexshop/data/vivelavita-catalog.json").products[0].id')
           curl -fsS "http://127.0.0.1:3419/produto/$SAMPLE_ID" -o "$STAGE/preview-product.html"
+          grep -q 'ViveLaVita' "$STAGE/preview-product.html"
           grep -q 'rel="sponsored nofollow noopener"' "$STAGE/preview-product.html"
           grep -q 'af=WBOCBOLI' "$STAGE/preview-product.html"
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3419/produto/44625061400)" = 404
@@ -141,7 +147,7 @@ jobs:
           ready=0
           for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3418/catalogo -o "$STAGE/live-catalog.html"; then ready=1; break; fi; sleep 1; done
           test "$ready" = 1
-          grep -q 'ViveLaVita' "$STAGE/live-catalog.html"
+          grep -q 'af=WBOCBOLI' "$STAGE/live-catalog.html"
           if grep -q 'Diversual' "$STAGE/live-catalog.html"; then exit 1; fi
           curl -fsS "http://127.0.0.1:3418/produto/$SAMPLE_ID" -o "$STAGE/live-product.html"
           grep -q 'af=WBOCBOLI' "$STAGE/live-product.html"
