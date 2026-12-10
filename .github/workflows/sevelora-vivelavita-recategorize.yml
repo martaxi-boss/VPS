@@ -1,4 +1,4 @@
-name: Sevelora - fechar SEO tecnico e alinhar main
+name: Sevelora - otimizar Core Web Vitals e alinhar main
 on:
   push:
     branches: [main]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: martaxi-boss/Sexshop
-          ref: 6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5
+          ref: eadd89c02402ee3d0dad345166381af1cdaccef9
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -36,17 +36,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx '6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5'
+          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx 'eadd89c02402ee3d0dad345166381af1cdaccef9'
           for attempt in $(seq 1 36); do
-            status="$(gh api repos/martaxi-boss/Sexshop/actions/runs/48650003499 --jq .status)"
+            status="$(gh api repos/martaxi-boss/Sexshop/actions/runs/48650936750 --jq .status)"
             if test "$status" = completed; then break; fi
             sleep 5
           done
-          gh api repos/martaxi-boss/Sexshop/actions/runs/48650003499 | jq -e --arg sha '6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5' '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
+          gh api repos/martaxi-boss/Sexshop/actions/runs/48650936750 | jq -e --arg sha 'eadd89c02402ee3d0dad345166381af1cdaccef9' '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
       - name: Validate exact source and build release
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5
+          test "$(git rev-parse HEAD)" = eadd89c02402ee3d0dad345166381af1cdaccef9
           node scripts/catalog-test.mjs
           node scripts/vivelavita-catalog-test.mjs
           node scripts/affiliate-navigation-smoke.mjs
@@ -71,8 +71,8 @@ jobs:
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
-          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/main-alignment-6ab4cc654732'
-          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/main-alignment-6ab4cc654732/
+          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/main-alignment-eadd89c02402'
+          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/main-alignment-eadd89c02402/
       - name: Preview exact main, switch atomically and verify
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -81,11 +81,11 @@ jobs:
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
           set -Eeuo pipefail
           ROOT=/srv/projects/Sexshop
-          SHA=6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5
-          STAGE="$ROOT/.incoming/main-alignment-6ab4cc654732"
+          SHA=eadd89c02402ee3d0dad345166381af1cdaccef9
+          STAGE="$ROOT/.incoming/main-alignment-eadd89c02402"
           OLD=$(readlink "$ROOT/current")
           test "$(realpath "$ROOT")" = "$ROOT"
-          test "$OLD" = 'releases/b8e80910710edfbcacb34f2d5eddb38fcbb6ae89/app'
+          test "$OLD" = 'releases/6ab4cc6547322cff3d4bb091ce58ec3aabd7e8c5/app'
           test -d "$ROOT/releases/97f75e2dc91506536d860f48848186e5ac2f2fc4/app"
           test -d "$ROOT/$OLD"
           test -d "$ROOT/releases/42d428985a5f6e1e5d81571aa7d73ec649e5c2eb/app"
@@ -145,7 +145,7 @@ jobs:
             curl -fsS -D "$STAGE/home.headers" "$base/" -o /dev/null
             curl -fsS -D "$STAGE/share.headers" "$base/share-image" -o "$STAGE/share.png"
             test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/categoria/jogos-acessorios")" = 308
-            python3 - "$STAGE" <<'PY'
+            python3 - "$STAGE" "$port" <<'PY'
           import sys, pathlib, xml.etree.ElementTree as ET, json
           from html.parser import HTMLParser
           class Tags(HTMLParser):
@@ -191,6 +191,34 @@ jobs:
                   assert d['offers']['seller']['name']=='ViveLaVita'
                   assert d['offers']['price']>=0
           print('SEO_PREVIEW_METADATA=PASS')
+          import urllib.request, re
+          class Images(HTMLParser):
+              def __init__(self):super().__init__();self.optimized=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='img' and '/_next/image?' in a.get('src',''):
+                      self.optimized.append(a)
+          images=Images();images.feed(catalog)
+          assert len(images.optimized)>=2,'Responsive supplier images missing'
+          first=images.optimized[0]
+          assert first.get('fetchpriority','').lower()=='high' and first.get('loading')=='eager'
+          assert images.optimized[1].get('loading')=='eager'
+          assert all(x.get('loading')=='lazy' for x in images.optimized[2:])
+          for image in images.optimized[:2]:
+              candidates=[]
+              for candidate in image.get('srcset','').split(','):
+                  bits=candidate.strip().rsplit(' ',1)
+                  if len(bits)==2 and re.fullmatch(r'\d+w',bits[1]):candidates.append((int(bits[1][:-1]),bits[0]))
+              assert candidates
+              width,src=min(candidates,key=lambda x:abs(x[0]-384))
+              assert src.startswith('/_next/image?')
+              req=urllib.request.Request('http://127.0.0.1:'+sys.argv[2]+src,headers={'Accept':'image/webp,image/*'})
+              with urllib.request.urlopen(req,timeout=45) as r:
+                  data=r.read()
+                  assert r.status==200 and r.headers.get('Content-Type','').startswith('image/') and len(data)>100
+                  assert r.headers.get('Content-Type','').startswith('image/webp'),'Expected native WebP optimization'
+                  print('RESPONSIVE_IMAGE=PASS width='+str(width)+' bytes='+str(len(data)))
+          print('CATALOG_IMAGE_PRIORITY=PASS')
           assert 'ViveLaVita' in home and 'af=WBOCBOLI' in catalog and 'Diversual' not in catalog
           urls=[e.text for e in ET.parse(root/'sitemap.xml').getroot().iter() if e.tag.endswith('loc')]
           assert len(urls)==314 and len(set(urls))==314
