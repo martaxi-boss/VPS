@@ -65,7 +65,7 @@ jobs:
               endpoint, status=match.groups()
               identity='googlebot-ua' if 'googlebot' in line.lower() else 'other-ua'
               counts[(endpoint,status,identity)]+=1
-              samples.append({'time':line[:20], 'path':endpoint,'status':status,'ua_group':identity})
+              samples.append({'path':endpoint,'status':status,'ua_group':identity})
           print('SITEMAP_HTTP_STATUS_COUNTS='+json.dumps([{'path':p,'status':s,'ua_group':u,'requests':n} for (p,s,u),n in sorted(counts.items())],sort_keys=True))
           print('SITEMAP_RECENT_REQUESTS='+json.dumps(list(samples),sort_keys=True))
           print('UA_IS_NOT_VERIFIED_GOOGLEBOT=TRUE')
