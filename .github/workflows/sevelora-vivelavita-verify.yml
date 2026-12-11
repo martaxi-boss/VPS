@@ -1,5 +1,8 @@
 name: Sevelora - auditoria final apos higiene e publicacao
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-final-cleanup.yml', '.github/workflows/sevelora-vivelavita-verify.yml']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]

@@ -49,19 +49,19 @@ jobs:
           assert all(re.fullmatch(r'[0-9a-f]{40}',name) for name in releases)
           print('RELEASE_NAMES='+json.dumps(releases))
           print('RELEASE_COUNT='+str(len(releases)))
+          assert set(releases)=={current.split('/')[1],previous.split('/')[1]}
           for folder in ('.incoming','retired-archive-20261211'):
               directory=root/folder
               print('DIRECTORY_NAMES_'+folder+'='+json.dumps(sorted(x.name for x in directory.iterdir())) if directory.is_dir() else 'DIRECTORY_MISSING_'+folder)
-          archive=root/'retired-archive-20261211'
-          if archive.is_dir():
-              print('ARCHIVE_FILES='+json.dumps(sorted(str(x.relative_to(archive)) for x in archive.rglob('*') if x.is_file())))
-              print('ARCHIVE_SYMLINKS='+str(sum(x.is_symlink() for x in archive.rglob('*'))))
+          assert {x.name for x in (root/'.incoming').iterdir()}=={'metrics'}
+          assert not (root/'retired-archive-20261211').exists()
           legacy=[]
           for scope in ('scripts','infra','data'):
               for item in (root/scope).iterdir():
                   if re.search(r'diversual|sexshop-catalog-sync|install-feed-secret',item.name,re.I) or (scope=='data' and item.name in {'catalog.json','catalog.json.tmp'}):
                       legacy.append(str(item.relative_to(root)))
           print('RETIRED_PUBLIC_OR_OPERATIONAL_PATHS='+json.dumps(sorted(legacy)))
+          assert not legacy
           # Only check existence, not contents, of historical private artifacts.
           private_count=sum((root/'.private'/name).exists() for name in ('diversual-feed-url','feed-transfer.pem'))
           print('RETIRED_PRIVATE_ARTIFACT_COUNT='+str(private_count))
@@ -70,7 +70,9 @@ jobs:
               service[unit]=subprocess.run(['systemctl','is-active',unit],capture_output=True,text=True).stdout.strip()
           print('SERVICE_STATES='+json.dumps(service,sort_keys=True))
           for unit in ('sexshop-catalog-sync.timer','sexshop-catalog-sync.service'):
-              print('LEGACY_UNIT_'+unit+'='+json.dumps({'enabled':subprocess.run(['systemctl','is-enabled',unit],capture_output=True,text=True).stdout.strip(),'fragment':subprocess.run(['systemctl','show',unit,'-p','FragmentPath','--value'],capture_output=True,text=True).stdout.strip()},sort_keys=True))
+              fragment=subprocess.run(['systemctl','show',unit,'-p','FragmentPath','--value'],capture_output=True,text=True).stdout.strip()
+              print('LEGACY_UNIT_'+unit+'='+json.dumps({'fragment':fragment},sort_keys=True))
+              assert not fragment
           assert service['sexshop.service']=='active' and service['sexshop-vivelavita-sync.timer']=='active'
           assert service['sexshop-catalog-sync.timer']!='active' and service['sexshop-catalog-sync.service']!='active'
           print('ACTIVE_SUPPLIER_ISOLATION=PASS')
