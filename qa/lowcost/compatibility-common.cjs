@@ -15,7 +15,7 @@ function snapshot(){
     families:all('.product-card').length,offers:all('[data-offer-card]').length,
     search:!!q('input[name="q"]'),menu:!!q('.nav-menu summary'),related:all('nav.related-families-nav a').length,
     links:all('a[href^="/go/"]').map(a=>({href:a.getAttribute('href'),rel:a.rel,target:a.target})),
-    images:all('img[data-product-image]').slice(0,location.pathname.startsWith('/products/')?Infinity:3).map(i=>({offer:i.closest('[data-offer-card]')?.getAttribute('data-offer-id')||null,host:new URL(i.src,location.href).hostname,https:i.src.startsWith('https:'),complete:i.complete,width:i.naturalWidth,height:i.naturalHeight,
+    images:all('img[data-product-image]').slice(0,(location.pathname.startsWith('/products/')||['/','/pt/','/es/'].includes(location.pathname))?Infinity:3).map(i=>({offer:i.closest('[data-offer-card]')?.getAttribute('data-offer-id')||null,host:new URL(i.src,location.href).hostname,https:i.src.startsWith('https:'),complete:i.complete,width:i.naturalWidth,height:i.naturalHeight,hidden:i.hidden,loading:i.loading,
       fallback:!!i.parentElement.querySelector('[data-image-fallback]:not([hidden])')}))};
 }
 async function inventory(){
@@ -81,8 +81,8 @@ async function runSuite(driver,{mobile=false,label}){
     for(const a of s.links)links.add(a.href);
     const photos=s.images;
     for(const img of photos){
-      if(!img.complete||!img.width){
-        const issue={path,offer:img.offer,host:img.host,kind:img.complete?'supplier image failed':'supplier image timeout after scroll',fallback:img.fallback};
+      if(!img.complete||!img.width||!img.height||img.hidden||img.fallback){
+        const issue={path,offer:img.offer,host:img.host,kind:img.complete?'supplier image failed or hidden':'supplier image incomplete after full wait',fallback:img.fallback,complete:img.complete,width:img.width,height:img.height,loading:img.loading,hidden:img.hidden};
         warnings.push(issue);
         errors.push({path,message:JSON.stringify(issue)});
         console.error('LOWCOST_PHOTO_FAIL='+JSON.stringify(issue));

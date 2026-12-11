@@ -1,12 +1,5 @@
 name: Low Cost Europa - compatibilidade multiplataforma real
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'qa/lowcost/compatibility-common.cjs'
-      - 'qa/lowcost/playwright.cjs'
-      - 'qa/lowcost/webdriver.cjs'
-      - 'qa/lowcost/android.sh'
   workflow_run:
     workflows: ['Low Cost Europa - publicar correcao de fotografias']
     types: [completed]

@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 TARGET="$1"
 [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
-BASELINE=98d7b7413bfe2abade47811bdfe63bb09efc80f0
+BASELINE=924ecbc87c280449e5415f671fd8a043ad156d44
 ROOT=/srv/projects/lowcost-europa
 ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
 ASSET=storefront/product-images.js
@@ -23,7 +23,7 @@ test "$(g rev-parse origin/main)" = "$TARGET"
 g merge-base --is-ancestor "$BASELINE" "$TARGET"
 while IFS= read -r path; do
   case "$path" in
-    apps/storefront/static/storefront/product-images.js|apps/storefront/templates/storefront/base.html|tests/js/product-images.test.cjs|apps/storefront/tests/test_image_safety.py|PROJECT_STATE.md|.github/workflows/closed-pr-branch-hygiene.yml) ;;
+    apps/storefront/static/storefront/product-images.js|apps/storefront/templates/storefront/base.html|apps/storefront/templates/storefront/components/product_family_card.html|docs/operations/lowcost-photo-completion-20261211.md|tests/js/product-images.test.cjs|apps/storefront/tests/test_image_safety.py|PROJECT_STATE.md|.github/workflows/closed-pr-branch-hygiene.yml) ;;
     *) echo "UNEXPECTED_DEPLOY_PATH=$path"; exit 13 ;;
   esac
 done < <(g diff --name-only "$BASELINE" "$TARGET")
@@ -80,12 +80,12 @@ systemctl reload lowcost-europa.service
 verify_ready
 for n in $(seq 1 20); do
   html="$(curl -fsS --max-time 20 https://www.lowcost-europa.eu/)"
-  if grep -Fq 'product-images.js?v=visible-retry-20261211' <<< "$html"; then break; fi
+  if grep -Fq 'product-images.js?v=complete-load-20261211' <<< "$html"; then break; fi
   sleep 2
 done
-grep -Fq 'product-images.js?v=visible-retry-20261211' <<< "$html"
+grep -Fq 'product-images.js?v=complete-load-20261211' <<< "$html"
 want="$(sha256sum "$SOURCE" | awk '{print $1}')"
-got="$(curl -fsS --max-time 25 -H 'Cache-Control: no-cache' 'https://www.lowcost-europa.eu/static/storefront/product-images.js?v=visible-retry-20261211' | sha256sum | awk '{print $1}')"
+got="$(curl -fsS --max-time 25 -H 'Cache-Control: no-cache' 'https://www.lowcost-europa.eu/static/storefront/product-images.js?v=complete-load-20261211' | sha256sum | awk '{print $1}')"
 test "$want" = "$got"
 test "$(sha256sum "$ENVFILE" | awk '{print $1}')" = "$ENV_SHA"
 test "$(g rev-parse HEAD)" = "$TARGET"

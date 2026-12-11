@@ -39,14 +39,15 @@ const pw=require(process.env.PLAYWRIGHT_MODULE);
       screenshot:name=>page.screenshot({path:join('qa-evidence',name+'.png'),timeout:30000}),
       photoSample:async(path)=>{
         const imgs=page.locator('img[data-product-image]');
-        const count=path.startsWith('/products/')?await imgs.count():Math.min(3,await imgs.count());
+        const checkAll=path.startsWith('/products/')||['/','/pt/','/es/'].includes(path);
+        const count=checkAll?await imgs.count():Math.min(3,await imgs.count());
         for(let i=0;i<count;i++){
           const img=imgs.nth(i);
-          await img.evaluate(el=>{if(!el.hidden)el.scrollIntoView({block:'center',behavior:'instant'});});
+          await img.evaluate(el=>{document.documentElement.style.scrollBehavior='auto';el.parentElement.scrollIntoView({block:'center',behavior:'instant'});});
           await page.waitForFunction(index=>{
             const el=document.querySelectorAll('img[data-product-image]')[index];
-            return el&&(el.naturalWidth>0||el.hidden);
-          },i,{timeout:15000}).catch(()=>{});
+            return el&&el.complete&&el.naturalWidth>0&&el.naturalHeight>0&&!el.hidden;
+          },i,{timeout:25000}).catch(()=>{});
         }
         await page.evaluate(()=>{document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,0);});
       },

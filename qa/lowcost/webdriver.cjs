@@ -37,11 +37,11 @@ async function req(method,path,body){
       screenshot:async name=>fs.writeFile('qa-evidence/'+name+'.png',Buffer.from(await command('GET','/screenshot'),'base64')),
       photoSample:async(path)=>{
         const count=await js("return document.querySelectorAll('img[data-product-image]').length;");
-        const limit=path.startsWith('/products/')?count:Math.min(count,3);
+        const limit=(path.startsWith('/products/')||['/','/pt/','/es/'].includes(path))?count:Math.min(count,3);
         for(let i=0;i<limit;i++){
-          await js("var el=document.querySelectorAll('img[data-product-image]')[arguments[0]];if(el&&!el.hidden)el.scrollIntoView({block:'center',behavior:'instant'});",[i]);
-          for(let n=0;n<30;n++){
-            if(await js("var el=document.querySelectorAll('img[data-product-image]')[arguments[0]];return !!(el&&(el.naturalWidth>0||el.hidden));",[i]))break;
+          await js("var el=document.querySelectorAll('img[data-product-image]')[arguments[0]];if(el){document.documentElement.style.scrollBehavior='auto';el.parentElement.scrollIntoView({block:'center',behavior:'instant'});}",[i]);
+          for(let n=0;n<50;n++){
+            if(await js("var el=document.querySelectorAll('img[data-product-image]')[arguments[0]];return !!(el&&el.complete&&el.naturalWidth>0&&el.naturalHeight>0&&!el.hidden);",[i]))break;
             await delay(500);
           }
         }
