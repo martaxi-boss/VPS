@@ -1,8 +1,8 @@
 name: Low Cost Europa - higiene e alinhamento GitHub VPS
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/lowcost-hygiene-alignment.yml','qa/lowcost/hygiene-alignment.sh']
+  workflow_run:
+    workflows: ['Low Cost Europa - publicar correcao de fotografias', 'Low Cost Europa - evolucao SEO semanal']
+    types: [completed]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -22,11 +23,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/martaxi-boss/lowcost-europa/branches/main | jq -e '.protected and .commit.sha=="fd065ba5f24ace5ce87a0e604619cda2c2f46d81"'
-          gh api repos/martaxi-boss/lowcost-europa/branches | jq -e 'length==1 and .[0].name=="main" and .[0].protected'
-          for run in 48685820564 48685820495 48685820452; do
-            gh api "repos/martaxi-boss/lowcost-europa/actions/runs/$run" | jq -e '.head_sha=="fd065ba5f24ace5ce87a0e604619cda2c2f46d81" and .conclusion=="success"'
+          expected="$(gh api repos/martaxi-boss/lowcost-europa/branches/main --jq 'select(.protected) | .commit.sha')"
+          [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
+          # Branch hygiene can complete shortly after source CI; bounded readback only.
+          for attempt in $(seq 1 15); do
+            if gh api repos/martaxi-boss/lowcost-europa/branches | jq -e 'length==1 and .[0].name=="main" and .[0].protected' >/dev/null; then break; fi
+            sleep 2
           done
+          gh api repos/martaxi-boss/lowcost-europa/branches | jq -e 'length==1 and .[0].name=="main" and .[0].protected'
+          runs="$(gh api "repos/martaxi-boss/lowcost-europa/actions/runs?head_sha=$expected&event=push&per_page=50")"
+          for name in 'CI' 'Final audit evidence' 'Source storefront browser QA'; do
+            jq -e --arg name "$name" --arg sha "$expected" '[.workflow_runs[]|select(.head_sha==$sha and .name==$name and .conclusion=="success")]|length>0' <<< "$runs" >/dev/null
+          done
+          echo "EXPECTED_MAIN=$expected" >> "$GITHUB_ENV"
           echo LOWCOST_EXACT_SOURCE_CI=PASS
       - name: Isolated VPS hygiene and read-only catalog verification
         env:
@@ -38,4 +47,4 @@ jobs:
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           sudo apt-get update -qq
           sudo apt-get install -y -qq sshpass >/dev/null
-          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15 ubuntu@146.59.145.3 'sudo -n bash -s' < qa/lowcost/hygiene-alignment.sh
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15 ubuntu@146.59.145.3 "sudo -n bash -s -- $EXPECTED_MAIN" < qa/lowcost/hygiene-alignment.sh

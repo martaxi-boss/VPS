@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT=/srv/projects/lowcost-europa
-EXPECTED=fd065ba5f24ace5ce87a0e604619cda2c2f46d81
+EXPECTED="$1"
+[[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]]
 ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
 test "$(realpath "$ROOT")" = "$ROOT"
 test -d "$ROOT/.git" && test ! -L "$ROOT/.git" && test -s "$ENVFILE" && test ! -L "$ENVFILE"
 test -d "$ROOT/private/ops" && test "$(realpath "$ROOT/private/ops")" = "$ROOT/private/ops"
 exec 9>"$ROOT/private/ops/ptes-deploy.lock"
-flock -n 9
+flock -w 60 9
 g(){ git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
 BEFORE=$(g rev-parse HEAD)
 test -z "$(g status --porcelain=v1 --untracked-files=all)"

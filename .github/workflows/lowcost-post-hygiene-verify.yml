@@ -1,7 +1,7 @@
 name: Low Cost Europa - verificacao final e diagnostico de disponibilidade
 on:
   workflow_run:
-    workflows: ['Low Cost Europa - publicar correcao de fotografias']
+    workflows: ['Low Cost Europa - publicar correcao de fotografias', 'Low Cost Europa - evolucao SEO semanal']
     types: [completed]
   workflow_dispatch:
 permissions:

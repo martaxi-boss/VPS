@@ -43,6 +43,9 @@ jobs:
           LOG=/var/log/nginx/lowcost-europa.access.log
           REPORT="$ROOT/.local-metrics/search-referrers.json"
           test -s "$LOG" && test -d "$ROOT/.git"
+          test "$(realpath "$ROOT/private/ops")" = "$ROOT/private/ops"
+          exec 9>"$ROOT/private/ops/ptes-deploy.lock"
+          flock -w 120 9
           git -c safe.directory="$ROOT" -C "$ROOT" merge-base --is-ancestor 12cc13933e7d4a14d27debd51148dc2bb173ef3e HEAD
           test -z "$(git -c safe.directory="$ROOT" -C "$ROOT" status --porcelain=v1 --untracked-files=no)"
           systemctl is-active --quiet lowcost-europa.service
@@ -51,7 +54,8 @@ jobs:
           test "$APPUSER" = le001_1789265592
           test -d "$ROOT/.local-metrics" && test ! -L "$ROOT/.local-metrics"
           cd "$ROOT"
-          python3 -m apps.catalog.services.search_referral_metrics --log-dir /var/log/nginx --output "$REPORT"
+          python3 -m apps.catalog.services.search_referral_metrics --log-dir /var/log/nginx --output "$REPORT" >/dev/null
+          echo LOWCOST_REFERRER_SUMMARY=PASS
           chown "$APPUSER:$APPUSER" "$REPORT"
           chmod 600 "$REPORT"
           runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PYVERIFY'
