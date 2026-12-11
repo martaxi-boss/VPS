@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/sevelora-release-retire.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: sevelora-vivelavita-migration
   cancel-in-progress: false
@@ -49,18 +50,38 @@ jobs:
               previous=(root/'infra/previous-release.txt').read_text().strip()
               assert current==f'releases/{active}/app'
               assert previous==f'releases/{rollback}/app'
-              assert {p.name for p in (root/'releases').iterdir()}=={active,rollback,retired}
+              releases=root/'releases'
+              assert releases.resolve()==releases and not releases.is_symlink()
+              release_names={p.name for p in releases.iterdir()}
+              print('RELEASE_NAMES='+repr(sorted(release_names)),flush=True)
+              assert release_names in ({active,rollback,retired},{active,rollback}), 'unexpected releases'
               assert (root/'releases'/active/'app').is_dir() and (root/'releases'/rollback/'app').is_dir()
               incoming=root/'.incoming'
               assert incoming.is_dir() and not incoming.is_symlink()
-              assert {p.name for p in incoming.iterdir()}=={'metrics'}
+              assert incoming.resolve()==incoming
+              stage=incoming/'perf-799acac7e170'
+              stage_names={p.name for p in incoming.iterdir()}
+              print('STAGING_NAMES='+repr(sorted(stage_names)),flush=True)
+              assert stage_names in ({'metrics','perf-799acac7e170'},{'metrics'}), 'unexpected staging paths; no deletion'
+              if stage.exists():
+                  assert stage.is_dir() and not stage.is_symlink() and stage.resolve()==stage
+                  allowed={'release.tgz','release.sha256','home.html','catalog.html','sitemap.xml',
+                      'sitemap.txt','sitemap-search.headers','sitemap-search.xml','robots.txt',
+                      'independent.html','independent-image.headers','independent.webp','category.html',
+                      'product.html','home.headers','share.headers','share.png','preview.log',
+                      'https.html','independent-https.html','independent-https.webp'}
+                  entries=list(stage.iterdir())
+                  names={p.name for p in entries}
+                  print('VERIFIED_DEPLOY_STAGING_FILES='+repr(sorted(names)),flush=True)
+                  assert names<=allowed and {'release.tgz','release.sha256'}<=names, 'unexpected staging contents; no deletion'
+                  assert all(p.is_file() and not p.is_symlink() and p.resolve()==p for p in entries)
               assert not (root/'retired-archive-20261211').exists()
               for unit in ('sexshop.service','sexshop-vivelavita-sync.timer','nginx','lowcost-europa.service'):
                   assert subprocess.run(['systemctl','is-active','--quiet',unit]).returncode==0
               for unit in ('sexshop-catalog-sync.timer','sexshop-catalog-sync.service'):
                   assert subprocess.run(['systemctl','is-active','--quiet',unit]).returncode!=0
                   assert not (pathlib.Path('/etc/systemd/system')/unit).exists()
-              targets=[root/'releases'/retired]
+              targets=([releases/retired] if retired in release_names else []) + ([stage] if stage.exists() else [])
               assert all(x.is_dir() and not x.is_symlink() and x.resolve()==x for x in targets)
               refs=[]
               for proc in pathlib.Path('/proc').iterdir():
@@ -71,7 +92,7 @@ jobs:
                   for item in entries:
                       try:refs.append(os.readlink(item))
                       except OSError:pass
-              for folder in (root,root/'infra',root/'scripts'):
+              for folder in (root,root/'infra',root/'scripts',root/'releases',incoming):
                   for item in folder.iterdir():
                       if item.is_symlink():refs.append(str(item.resolve()))
               for unit in ('sexshop.service','sexshop-vivelavita-sync.service','sexshop-vivelavita-sync.timer'):
@@ -103,10 +124,48 @@ jobs:
               except Exception:
                   for path,dest in reversed(moved):
                       if dest.exists() and not path.exists():os.rename(dest,path)
+                  for folder in sorted((p for p in quarantine.rglob('*') if p.is_dir()),key=lambda p:len(p.parts),reverse=True):
+                      if not any(folder.iterdir()):folder.rmdir()
+                  if not any(quarantine.iterdir()):quarantine.rmdir()
                   raise
               shutil.rmtree(quarantine)
               print('FINAL_RELEASE_HYGIENE=PASS releases=2 staging=metrics_only')
               print('ACTIVE_RELEASE='+current)
               print('ROLLBACK_RELEASE='+previous)
               print('PRIVATE_CATALOG_AND_OTHER_PROJECTS=UNCHANGED')
+          PY
+      - name: Confirm independent public website health
+        run: |
+          set -euo pipefail
+          for path in / /robots.txt /sitemap.xml /sitemap-search.xml /sitemap.txt /catalogo; do
+            curl -fsS --max-time 30 --retry 2 "https://sevelora.eu$path" -o /dev/null
+          done
+          echo PUBLIC_HEALTH_AFTER_HYGIENE=PASS
+  seo-findings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read existing public SEO evidence without a new crawl
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 48742680668 --repo "$GITHUB_REPOSITORY" --name sevelora-public-core-seo --dir "$RUNNER_TEMP/seo-evidence"
+          python3 - "$RUNNER_TEMP/seo-evidence" <<'PY'
+          import collections,json,pathlib,sys,os
+          directory=pathlib.Path(sys.argv[1])
+          report=json.loads((directory/'sevelora.json').read_text())
+          assert report['site']=='sevelora'
+          assert report['pages_scanned']==313 and report['partial_scan'] is False
+          count=collections.Counter((row['level'],row['problem']) for row in report['findings'])
+          severity=collections.Counter(row['level'] for row in report['findings'])
+          print('SEO_SEVERITY='+json.dumps(severity,sort_keys=True))
+          for (level,problem),n in sorted(count.items()):
+              print('SEO_FINDING='+json.dumps({'level':level,'problem':problem,'count':n},ensure_ascii=False))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
+              summary.write('## Auditoria Core SEO: 313 paginas, classificacao dos apontamentos\n\n')
+              summary.write('| Gravidade | Apontamento | Quantidade |\n|---|---|---:|\n')
+              for (level,problem),n in sorted(count.items()):
+                  summary.write(f'| {level} | {problem} | {n} |\n')
+              summary.write('\nSem extrapolar indexacao efetiva, ranking, vendas ou comissoes.\n')
           PY
