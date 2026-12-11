@@ -1,0 +1,100 @@
+name: VivoAPK - scoped legacy hygiene certification
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vivoapk-retire-legacy-refs-20261211.yml'
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+concurrency:
+  group: vivoapk-legacy-ref-hygiene
+  cancel-in-progress: false
+jobs:
+  certify-and-prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Inventory historical files and prune only provably preserved inactive PINK branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = martaxi-boss/VPS
+          test "$GITHUB_REF" = refs/heads/main
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import json, os, re, subprocess, urllib.parse
+          from pathlib import Path
+          repo=os.environ["GITHUB_REPOSITORY"]
+          def git(*a):
+              return subprocess.check_output(["git",*a],text=True).strip()
+          def api(path):
+              return json.loads(subprocess.check_output(["gh","api","repos/"+repo+"/"+path],text=True))
+          tracked=git("ls-files").splitlines()
+          old_files=[p for p in tracked if re.fullmatch(r"\.github/workflows/pink-[^/]+\.ya?ml",p) or re.fullmatch(r"ops/pink_[^/]+",p)]
+          candidates=set(old_files)
+          live=[p for p in tracked if p.startswith((".github/workflows/","ops/","qa/")) and p not in candidates and p!=".github/workflows/vivoapk-retire-legacy-refs-20261211.yml" and Path(p).is_file() and not Path(p).is_symlink()]
+          referenced={}
+          for p in live:
+              try: data=Path(p).read_text()
+              except (UnicodeError,OSError): continue
+              for old in old_files:
+                  if old in data or Path(old).name in data:
+                      referenced.setdefault(old,[]).append(p)
+          result={"historical_files":old_files,"live_references":referenced,"deleted_refs":[],"retained_refs":[]}
+          branches=[]
+          for page in range(1,8):
+              b=api(f"branches?per_page=100&page={page}")
+              branches+=b
+              if len(b)<100: break
+          else: raise RuntimeError("branch pagination incomplete")
+          open_prs=api("pulls?state=open&per_page=100")
+          if len(open_prs)>=100: raise RuntimeError("open PR inventory incomplete")
+          used={p[k]["ref"] for p in open_prs for k in ("head","base")}
+          workflow_text="\n".join(Path(p).read_text(errors="replace") for p in live if p.startswith(".github/workflows/"))
+          for b in branches:
+              n=b["name"]
+              if not re.fullmatch(r"(?:builder/(?:codex-)?pink-[A-Za-z0-9._/-]+|fix/pink-[A-Za-z0-9._/-]+|hygiene/retire-oneoff-pink-[A-Za-z0-9._/-]+|(?:builder|fix|audit|hygiene|vivoapk)/vivoapk[-/][A-Za-z0-9._/-]+)",n): continue
+              sha=b["commit"]["sha"]
+              def retain(reason):
+                  result["retained_refs"].append({"name":n,"reason":reason})
+              if b.get("protected") or n in used or n in workflow_text:
+                  retain("protected_or_referenced"); continue
+              if not re.fullmatch("[a-f0-9]{40}",sha):
+                  retain("invalid_sha"); continue
+              ancestor=subprocess.run(["git","merge-base","--is-ancestor",sha,"HEAD"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+              if not ancestor:
+                  q=urllib.parse.urlencode({"state":"closed","head":"martaxi-boss:"+n,"base":"main","per_page":100})
+                  prs=api("pulls?"+q)
+                  ancestor=any(p.get("merged_at") and p["head"]["sha"]==sha and (p["head"].get("repo") or {}).get("full_name")==repo and (p["base"].get("repo") or {}).get("full_name")==repo for p in prs)
+              if not ancestor:
+                  retain("unmerged_or_unproved_history"); continue
+              q=urllib.parse.urlencode({"branch":n,"per_page":100})
+              runs=api("actions/runs?"+q)
+              if runs["total_count"]>len(runs["workflow_runs"]) or any(r["status"]!="completed" for r in runs["workflow_runs"]):
+                  retain("incomplete_or_active_runs"); continue
+              current=api("branches/"+urllib.parse.quote(n,safe="/"))
+              if current.get("protected") or current["commit"]["sha"]!=sha:
+                  retain("changed_since_inventory"); continue
+              if api("branches/main")["commit"]["sha"]!=os.environ["GITHUB_SHA"]:
+                  raise RuntimeError("main changed during hygiene; rerun from current main")
+              p=subprocess.run(["git","push","--force-with-lease=refs/heads/"+n+":"+sha,"origin",":refs/heads/"+n],capture_output=True,text=True)
+              if p.returncode:
+                  retain("deletion_rejected"); continue
+              result["deleted_refs"].append({"name":n,"sha":sha})
+          result["eligible_historical_files"]=[p for p in old_files if p not in referenced]
+          print("VIVOAPK_LEGACY_HYGIENE="+json.dumps(result,separators=(",",":")))
+          Path(os.environ["RUNNER_TEMP"],"vivoapk-legacy-hygiene.json").write_text(json.dumps(result,indent=2))
+          PY
+      - name: Preserve exact hygiene inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: vivoapk-scoped-legacy-hygiene
+          path: ${{ runner.temp }}/vivoapk-legacy-hygiene.json
+          retention-days: 7
+          if-no-files-found: error
