@@ -16,8 +16,10 @@ async function req(method,path,body){
   const caps=mobile?{platformName:'iOS',browserName:'Safari','appium:automationName':'XCUITest',
     'appium:udid':process.env.IOS_UUID,'appium:deviceName':process.env.IOS_NAME,
     'appium:platformVersion':process.env.IOS_VERSION,
-    'appium:isHeadless':true,'appium:useNewWDA':true,'appium:showXcodeLog':true,
+    'appium:isHeadless':false,'appium:showXcodeLog':true,
     'appium:wdaStartupRetries':1,'appium:newCommandTimeout':180,'appium:wdaLaunchTimeout':180000,
+    'appium:webviewConnectTimeout':60000,'appium:webviewConnectRetries':60,
+    'appium:enableAsyncExecuteFromHttps':true,
     'appium:safariInitialUrl':'https://sevelora.eu/'}:{browserName:'safari',acceptInsecureCerts:false};
   const started=await req('POST','/session',{capabilities:{alwaysMatch:caps}});
   const id=started.value?.sessionId||started.sessionId;
