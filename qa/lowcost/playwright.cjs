@@ -37,11 +37,16 @@ const pw=require(process.env.PLAYWRIGHT_MODULE);
       },
       snapshot:()=>page.evaluate(snapshot),
       screenshot:name=>page.screenshot({path:join('qa-evidence',name+'.png'),timeout:30000}),
-      photoSample:async()=>{
-        const img=page.locator('img[data-product-image]').first();
-        if(await img.count()){
-          await img.scrollIntoViewIfNeeded({timeout:10000});
-          await page.waitForFunction(()=>document.querySelector('img[data-product-image]')?.complete,null,{timeout:10000}).catch(()=>{});
+      photoSample:async(path)=>{
+        const imgs=page.locator('img[data-product-image]');
+        const count=path.startsWith('/products/')?await imgs.count():Math.min(3,await imgs.count());
+        for(let i=0;i<count;i++){
+          const img=imgs.nth(i);
+          await img.evaluate(el=>{if(!el.hidden)el.scrollIntoView({block:'center',behavior:'instant'});});
+          await page.waitForFunction(index=>{
+            const el=document.querySelectorAll('img[data-product-image]')[index];
+            return el&&(el.complete||el.hidden);
+          },i,{timeout:15000}).catch(()=>{});
         }
         await page.evaluate(()=>{document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,0);});
       },

@@ -15,7 +15,7 @@ function snapshot(){
     families:all('.product-card').length,offers:all('[data-offer-card]').length,
     search:!!q('input[name="q"]'),menu:!!q('.nav-menu summary'),related:all('nav.related-families-nav a').length,
     links:all('a[href^="/go/"]').map(a=>({href:a.getAttribute('href'),rel:a.rel,target:a.target})),
-    images:all('img[data-product-image]').slice(0,3).map(i=>({https:i.src.startsWith('https:'),complete:i.complete,width:i.naturalWidth,height:i.naturalHeight,
+    images:all('img[data-product-image]').slice(0,location.pathname.startsWith('/products/')?Infinity:3).map(i=>({offer:i.closest('[data-offer-card]')?.getAttribute('data-offer-id')||null,host:new URL(i.src,location.href).hostname,https:i.src.startsWith('https:'),complete:i.complete,width:i.naturalWidth,height:i.naturalHeight,
       fallback:!!i.parentElement.querySelector('[data-image-fallback]:not([hidden])')}))};
 }
 async function inventory(){
@@ -74,13 +74,21 @@ async function runSuite(driver,{mobile=false,label}){
       if(s.heading&&s.body&&s.logo>0&&s.css)break;
       await delay(400);
     }
-    await driver.photoSample();
+    await driver.photoSample(path);
     s=await driver.snapshot();
     await driver.screenshot(path.replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'')||'home');
     verifyPage(s,path,mobile);ua=s.ua;
     for(const a of s.links)links.add(a.href);
     const photos=s.images;
-    for(const img of photos)if(!img.width)warnings.push({path,kind:img.complete?'supplier image fallback':'supplier image pending'});
+    for(const img of photos){
+      if(!img.complete||!img.width){
+        const issue={path,offer:img.offer,host:img.host,kind:img.complete?'supplier image failed':'supplier image timeout after scroll',fallback:img.fallback};
+        warnings.push(issue);
+        errors.push({path,message:JSON.stringify(issue)});
+        console.error('LOWCOST_PHOTO_FAIL='+JSON.stringify(issue));
+      }
+    }
+    if(path.startsWith('/products/'))assert.equal(photos.length,s.offers,'Every product must have a checked photo');
     const item={path,http:status,heading:s.heading,viewport:s.viewport,scrollWidth:s.scrollWidth,offers:s.offers,links:s.links.length,photos,ms:Date.now()-start};
     results.push(item);console.log('LOWCOST_PAGE_PASS='+JSON.stringify(item));
   }
@@ -113,9 +121,9 @@ async function runSuite(driver,{mobile=false,label}){
     }
     console.log('LOWCOST_AFFILIATE_HEAD=PASS '+checked+' redirects; no GET clicks');
   }catch(e){errors.push({path:'purchase HEAD',message:e.message});}
-  const report={platform:label,ua,sitemapPages:paths.length,passed:results.length,failed:errors.length,headRedirects:checked,merchantRequests:0,results,warnings,errors};
+  const report={platform:label,ua,sitemapPages:paths.length,passed:results.length,failed:errors.length,headRedirects:checked,merchantRequests:0,canonicalProductPhotos:results.filter(x=>x.path.startsWith('/products/')).reduce((n,x)=>n+x.photos.length,0),results,warnings,errors};
   await fs.writeFile('qa-evidence/result.json',JSON.stringify(report,null,2));
-  console.log('LOWCOST_COMPATIBILITY_RESULT='+JSON.stringify({platform:label,passed:results.length,failed:errors.length,warnings:warnings.length,headRedirects:checked}));
+  console.log('LOWCOST_COMPATIBILITY_RESULT='+JSON.stringify({platform:label,passed:results.length,failed:errors.length,warnings:warnings.length,canonicalProductPhotos:report.canonicalProductPhotos,headRedirects:checked}));
   assert.deepEqual(errors,[],'Public compatibility failures');
   console.log('LOWCOST_COMPATIBILITY_PASS='+label);
 }
