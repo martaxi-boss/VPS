@@ -1,5 +1,8 @@
 name: Low Cost Europa - compatibilidade multiplataforma real
 on:
+  push:
+    branches: [main]
+    paths: ['qa/lowcost/webdriver.cjs']
   workflow_run:
     workflows: ['Low Cost Europa - publicar correcao de fotografias']
     types: [completed]
@@ -12,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   desktop:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     strategy:
       fail-fast: false
       matrix:
@@ -67,7 +70,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   macos-safari:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -128,7 +131,8 @@ jobs:
           d=json.load(open('qa-evidence/devices.json'))['devices']
           rows=[v for v in d.get(runtime_id,[]) if v.get('isAvailable') and 'iPhone' in v.get('name','')]
           if not rows: raise RuntimeError('No iPhone runtime matching SDK '+sdk)
-          v=next((v for v in rows if 'Pro' not in v['name']),rows[0])
+          # The earlier successful native Safari run used iPhone SE (3rd generation).
+          v=next((v for v in rows if v['name']=='iPhone SE (3rd generation)'),next((v for v in rows if v['name']=='iPhone 16'),rows[0]))
           print('IOS_MODEL='+v['name']+' RUNTIME='+runtime_id)
           with open(os.environ['GITHUB_ENV'],'a') as f:f.write('IOS_UUID='+v['udid']+'\nIOS_NAME='+v['name']+'\nIOS_VERSION='+sdk+'\n')
           PY
@@ -139,6 +143,7 @@ jobs:
           xcrun simctl boot "$IOS_UUID" || true
           xcrun simctl bootstatus "$IOS_UUID" -b
           xcrun simctl list devices booted
+          open -a "${DEVELOPER_DIR:-$(xcode-select -p)}/Applications/Simulator.app" --args -CurrentDeviceUDID "$IOS_UUID"
           xcrun simctl status_bar "$IOS_UUID" override --time 09:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState charged --batteryLevel 100 || true
       - name: Install pinned Appium and Apple XCUITest driver
         run: |
@@ -153,6 +158,9 @@ jobs:
         run: |
           set -euo pipefail
           export APPIUM_HOME="$RUNNER_TEMP/appium-home"
+          # Warm up the real Safari app on the isolated simulator before attaching Web Inspector.
+          xcrun simctl openurl "$IOS_UUID" "https://www.lowcost-europa.eu/"
+          sleep 5
           "$RUNNER_TEMP/appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 --log-level info > qa-evidence/appium.log 2>&1 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
@@ -174,7 +182,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   android-chrome:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
