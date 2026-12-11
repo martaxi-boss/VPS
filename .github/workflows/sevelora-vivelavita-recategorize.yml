@@ -20,7 +20,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: martaxi-boss/Sexshop
-          ref: c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1
+          ref: 3de2bf96cd6f94bc05e9196a9973737e235ae815
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -35,7 +36,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx 'c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1'
+          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx '3de2bf96cd6f94bc05e9196a9973737e235ae815'
+          test "$(git diff --name-only c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1 3de2bf96cd6f94bc05e9196a9973737e235ae815)" = 'BOOTSTRAP.md'
           for pair in '48733185443 c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1' '48733185682 c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1'; do
             read -r run sha <<< "$pair"
             for attempt in $(seq 1 120); do
@@ -48,7 +50,7 @@ jobs:
       - name: Validate exact source and build release
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1
+          test "$(git rev-parse HEAD)" = 3de2bf96cd6f94bc05e9196a9973737e235ae815
           mkdir -p "$RUNNER_TEMP/publish"
           build_package(){
             local src="$1" sha="$2" label="$3"
@@ -71,7 +73,7 @@ jobs:
               tar -czf "$RUNNER_TEMP/publish/$label.tgz" -C "$pkg" .
             )
           }
-          build_package "$GITHUB_WORKSPACE" 'c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1' release
+          build_package "$GITHUB_WORKSPACE" '3de2bf96cd6f94bc05e9196a9973737e235ae815' release
           (cd "$RUNNER_TEMP/publish" && sha256sum release.tgz > release.sha256)
       - name: Transfer verified package into Sevelora directory
         env:
@@ -84,8 +86,8 @@ jobs:
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
-          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/robots-c0eae01dcfde'
-          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/robots-c0eae01dcfde/
+          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/align-3de2bf96cd6f'
+          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/align-3de2bf96cd6f/
       - name: Preview exact main, switch atomically and verify
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -94,13 +96,13 @@ jobs:
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
           set -Eeuo pipefail
           ROOT=/srv/projects/Sexshop
-          SHA=c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1
-          STAGE="$ROOT/.incoming/robots-c0eae01dcfde"
-          CLEAN_ROLLBACK=8e66ce22f66af1b40dafc0e945e17dad50dc3557
+          SHA=3de2bf96cd6f94bc05e9196a9973737e235ae815
+          STAGE="$ROOT/.incoming/align-3de2bf96cd6f"
+          CLEAN_ROLLBACK=c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1
           OLD=$(readlink "$ROOT/current")
           test "$(realpath "$ROOT")" = "$ROOT"
-          test "$OLD" = 'releases/8e66ce22f66af1b40dafc0e945e17dad50dc3557/app'
-          test "$(cat "$ROOT/infra/previous-release.txt")" = 'releases/8ab45ecb679170e5968e1bd3bd5bf60ef945e28b/app'
+          test "$OLD" = 'releases/c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1/app'
+          test "$(cat "$ROOT/infra/previous-release.txt")" = 'releases/8e66ce22f66af1b40dafc0e945e17dad50dc3557/app'
           test -d "$ROOT/$OLD"
           test -s "$ROOT/.private/vivelavita-feed-url"
           test -s "$ROOT/data/vivelavita-catalog.json"
@@ -234,17 +236,14 @@ jobs:
           assert all(u.startswith('https://sevelora.eu') for u in urls)
           assert '/categoria/jogos-acessorios' not in ' '.join(urls)
           assert (root/'sitemap.txt').read_text().splitlines()==urls
-          if sys.argv[4]=='c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1':
+          if sys.argv[4]=='3de2bf96cd6f94bc05e9196a9973737e235ae815':
               alternate=[e.text for e in ET.parse(root/'sitemap-search.xml').getroot().iter() if e.tag.endswith('loc')]
               assert alternate==urls, 'Alternate XML differs from original sitemap'
               assert 'content-type: application/xml' in (root/'sitemap-search.headers').read_text().lower()
               print('ALTERNATE_XML_PREVIEW=PASS urls='+str(len(alternate)))
           robots=(root/'robots.txt').read_text()
-          if sys.argv[4]=='c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1':
-              assert 'Sitemap: https://sevelora.eu/sitemap-search.xml' in robots
-              assert 'Sitemap: https://sevelora.eu/sitemap.xml' not in robots
-          else:
-              assert 'Sitemap: https://sevelora.eu/sitemap.xml' in robots
+          assert 'Sitemap: https://sevelora.eu/sitemap-search.xml' in robots
+          assert 'Sitemap: https://sevelora.eu/sitemap.xml' not in robots
           assert 'Sitemap: https://sevelora.eu/sitemap.txt' in robots
           print('METADATA_SITEMAP_VALIDATION=PASS urls='+str(len(urls)))
           import hashlib
