@@ -1,5 +1,8 @@
 name: Sevelora - saude do catalogo ViveLaVita
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-vivelavita-inspect.yml']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -38,10 +41,13 @@ jobs:
           previous=$(cat "$ROOT/infra/previous-release.txt")
           [[ "$current" =~ ^releases/[0-9a-f]{40}/app$ ]]
           [[ "$previous" =~ ^releases/[0-9a-f]{40}/app$ ]]
-          test "$current" = 'releases/799acac7e170f6293d3cd1296d72fd074c3f99b3/app'
-          test "$previous" = 'releases/7e6966e0c43a6962af9759acfd0d2138da37e0ec/app'
+          expected=$(timeout 30s runuser -u ubuntu -- env GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code https://github.com/martaxi-boss/Sexshop.git refs/heads/main | cut -f1)
+          [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
+          test "$current" = "releases/$expected/app"
           test "$current" != "$previous"
           test -d "$ROOT/$current" && test -d "$ROOT/$previous"
+          echo "GITHUB_MAIN=$expected"
+          echo "GITHUB_VPS_ALIGNMENT=PASS"
           echo "CURRENT=$current"
           echo "CLEAN_ROLLBACK=$previous"
           for f in parse-csv.mjs sync-vivelavita.mjs vivelavita-selection.json check-vivelavita-health.mjs; do
@@ -57,7 +63,7 @@ jobs:
           counts=collections.Counter()
           samples=collections.deque(maxlen=12)
           for line in collections.deque(path.open(errors='replace'), maxlen=100000):
-              match=re.search(r'"(?:GET|HEAD) (/sitemap\.(?:xml|txt))(?:\?[^ ]*)? HTTP/[^"]+" (\d{3}) ',line)
+              match=re.search(r'"(?:GET|HEAD) (/sitemap(?:-search)?\.xml|/sitemap\.txt)(?:\?[^ ]*)? HTTP/[^"]+" (\d{3}) ',line)
               if not match: continue
               endpoint, status=match.groups()
               identity='googlebot-ua' if 'googlebot' in line.lower() else 'other-ua'

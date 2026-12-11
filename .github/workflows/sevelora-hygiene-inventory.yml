@@ -42,7 +42,15 @@ jobs:
           previous=(root/'infra/previous-release.txt').read_text().strip()
           assert re.fullmatch(r'releases/[0-9a-f]{40}/app',current)
           assert re.fullmatch(r'releases/[0-9a-f]{40}/app',previous)
+          assert current != previous
           assert (root/current).is_dir() and (root/previous).is_dir()
+          expected=subprocess.check_output(
+              ['runuser','-u','ubuntu','--','env','GIT_TERMINAL_PROMPT=0',
+               'git','ls-remote','--exit-code','https://github.com/martaxi-boss/Sexshop.git','refs/heads/main'],
+              text=True,timeout=30).split()[0]
+          assert re.fullmatch(r'[0-9a-f]{40}',expected)
+          assert current==f'releases/{expected}/app'
+          print('GITHUB_VPS_ALIGNMENT=PASS')
           print('ACTIVE_RELEASE='+current)
           print('ROLLBACK_RELEASE='+previous)
           releases=sorted(x.name for x in (root/'releases').iterdir() if x.is_dir())
