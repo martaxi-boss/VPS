@@ -38,8 +38,8 @@ jobs:
           previous=$(cat "$ROOT/infra/previous-release.txt")
           [[ "$current" =~ ^releases/[0-9a-f]{40}/app$ ]]
           [[ "$previous" =~ ^releases/[0-9a-f]{40}/app$ ]]
-          test "$current" = 'releases/3de2bf96cd6f94bc05e9196a9973737e235ae815/app'
-          test "$previous" = 'releases/c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1/app'
+          test "$current" = 'releases/7e6966e0c43a6962af9759acfd0d2138da37e0ec/app'
+          test "$previous" = 'releases/3de2bf96cd6f94bc05e9196a9973737e235ae815/app'
           test "$current" != "$previous"
           test -d "$ROOT/$current" && test -d "$ROOT/$previous"
           echo "CURRENT=$current"
