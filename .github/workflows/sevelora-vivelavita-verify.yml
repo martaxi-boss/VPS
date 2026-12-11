@@ -1,5 +1,8 @@
 name: Sevelora - auditoria final apos higiene e publicacao
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/sevelora-vivelavita-verify.yml]
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -11,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -55,6 +58,9 @@ jobs:
           assert status==200 and '/sitemap.xml' in robots
           text,status=get('/sitemap.txt')
           assert status==200 and text.splitlines()==urls
+          alternate,status=get('/sitemap-search.xml')
+          assert status==200 and [e.text for e in ET.fromstring(alternate).iter() if e.tag.endswith('loc')]==urls
+          print('ALTERNATE_XML_PUBLIC=PASS urls='+str(len(urls)))
           assert '/categoria/jogos-acessorios' not in sitemap
           assert '/categoria/jogos-acessorios' not in home and 'Kits & Acessórios' not in home
           for path in ['/categoria/casais','/categoria/aneis']:
@@ -214,7 +220,7 @@ jobs:
           print('POST_HYGIENE_FULL_AUDIT=PASS')
           PY
   core-vitals-lab:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
