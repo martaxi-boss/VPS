@@ -22,8 +22,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/martaxi-boss/lowcost-europa/branches/main | jq -e '.protected and .commit.sha=="4636762020b397a9c1dee7281586dc089b5fcdd9"'
-          gh api repos/martaxi-boss/lowcost-europa/actions/runs/48054775367 | jq -e '.head_sha=="4636762020b397a9c1dee7281586dc089b5fcdd9" and .conclusion=="success"'
+          gh api repos/martaxi-boss/lowcost-europa/branches/main | jq -e '.protected and .commit.sha=="fd065ba5f24ace5ce87a0e604619cda2c2f46d81"'
+          gh api repos/martaxi-boss/lowcost-europa/branches | jq -e 'length==1 and .[0].name=="main" and .[0].protected'
+          for run in 48685820564 48685820495 48685820452; do
+            gh api "repos/martaxi-boss/lowcost-europa/actions/runs/$run" | jq -e '.head_sha=="fd065ba5f24ace5ce87a0e604619cda2c2f46d81" and .conclusion=="success"'
+          done
+          echo LOWCOST_EXACT_SOURCE_CI=PASS
       - name: Isolated VPS hygiene and read-only catalog verification
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}

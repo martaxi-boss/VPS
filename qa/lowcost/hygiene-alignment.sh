@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT=/srv/projects/lowcost-europa
-EXPECTED=4636762020b397a9c1dee7281586dc089b5fcdd9
+EXPECTED=fd065ba5f24ace5ce87a0e604619cda2c2f46d81
 ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
 test "$(realpath "$ROOT")" = "$ROOT"
 test -d "$ROOT/.git" && test ! -L "$ROOT/.git" && test -s "$ENVFILE" && test ! -L "$ENVFILE"
@@ -10,7 +10,7 @@ exec 9>"$ROOT/private/ops/ptes-deploy.lock"
 flock -n 9
 g(){ git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
 BEFORE=$(g rev-parse HEAD)
-test -z "$(g status --porcelain=v1 --untracked-files=no)"
+test -z "$(g status --porcelain=v1 --untracked-files=all)"
 g fetch --quiet --prune --no-tags origin
 test "$(g rev-parse origin/main)" = "$EXPECTED"
 echo "LOWCOST_MAIN=$EXPECTED"
@@ -20,25 +20,24 @@ test "$APPUSER" = le001_1789265592
 APP_PID="$(systemctl show lowcost-europa.service -p MainPID --value)"
 ENV_SHA="$(sha256sum "$ENVFILE" | awk '{print $1}')"
 for u in lowcost-europa.service nginx postgresql; do systemctl is-active --quiet "$u"; done
-if test "$BEFORE" != "$EXPECTED"; then
-  g merge-base --is-ancestor "$BEFORE" "$EXPECTED"
-  echo 'SOURCE_ALIGNMENT_REQUIRED=YES'
-  # Only an exact, prevalidated documentation-only fast-forward is allowed
-  # here. Runtime changes require separate deployment/rollback validation.
-  if g diff --name-only "$BEFORE" "$EXPECTED" | grep -vE '^(docs/|[A-Z_]+\.md$|\.github/workflows/)'; then
-    echo 'RUNTIME_ALIGNMENT_REQUIRED=YES'
-    exit 12
-  fi
-  test -z "$(g status --porcelain=v1 --untracked-files=all)"
-  g merge --ff-only "$EXPECTED"
-fi
+# Hygiene never deploys, resets, or rewrites production source.
+test "$BEFORE" = "$EXPECTED"
 test "$(g rev-parse HEAD)" = "$EXPECTED"
+test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
+test "$(g for-each-ref --format='%(refname:short)' refs/remotes/origin/ | grep -v '^origin/HEAD$')" = origin/main
+test "$(g worktree list --porcelain | grep -c '^worktree ')" = 1
+g fsck --connectivity-only --no-dangling >/dev/null 2>&1
+echo LOWCOST_GIT_INTEGRITY=PASS
 echo SOURCE_ALIGNMENT=PASS
 cd "$ROOT"
 set -a
 . "$ENVFILE"
 set +a
 export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE=1
+nginx -t >/dev/null 2>&1
+runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" -m pip check
+cmp -s "$ROOT/apps/storefront/static/storefront/product-images.js" "$ROOT/staticfiles/storefront/product-images.js"
+echo LOWCOST_INSTALLED_PHOTO_ASSET_MATCH=PASS
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py check
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py makemigrations --check --dry-run
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py migrate --check
@@ -123,13 +122,27 @@ for p in sorted((root/'deploy/systemd').iterdir()):
     frag=pathlib.Path(d['FragmentPath']) if d.get('FragmentPath') else None
     d['versioned_match']=bool(frag and frag.is_file() and p.read_bytes()==frag.read_bytes())
     d['unit']=p.name;emit('LOWCOST_UNIT',d)
-    if d.get('LoadState')=='loaded' and not d['versioned_match']:mismatch.append(p.name)
+    if d.get('LoadState')!='loaded' or not d['versioned_match'] or d.get('NeedDaemonReload')=='yes':mismatch.append(p.name)
 emit('LOWCOST_UNIT_DRIFT',mismatch)
+assert not mismatch,'Installed systemd unit drift'
 for timer in ('lowcost-europa-weekly-discovery.timer','lowcost-europa-catalog-maintenance.timer'):
     assert subprocess.run(['systemctl','is-active','--quiet',timer]).returncode!=0,'Legacy automated publication timer active'
+    assert subprocess.run(['systemctl','is-enabled','--quiet',timer]).returncode!=0,'Legacy automated publication timer enabled'
 for timer in ('lowcost-europa-affiliate-report.timer','lowcost-europa-backup.timer','lowcost-europa-cavitation-availability.timer','lowcost-europa-indexnow.timer','lowcost-europa-offsite-backup.timer','lowcost-europa-offsite-backup-health.timer'):
     assert subprocess.run(['systemctl','is-active','--quiet',timer]).returncode==0,'Required timer inactive: '+timer
 emit('LOWCOST_WORKTREE',{'tracked_clean':not git('status','--porcelain=v1','--untracked-files=no'),'untracked_count':len(git('ls-files','--others','--exclude-standard').splitlines()),'local_branches':git('for-each-ref','--format=%(refname:short)','refs/heads/').splitlines(),'remote_branches':git('for-each-ref','--format=%(refname:short)','refs/remotes/origin/').splitlines()})
+# Inventory ignored worktree residues without printing paths of private data.
+# Runtime, backups, logs, legal and recovery assets are not cleanup targets.
+allowed={'data','private','backups','staticfiles','.venv','venv','.geoip','.legal','.indexnow','.local-metrics','www','bin','.pm2','archive'}
+ignored=git('ls-files','--others','--ignored','--exclude-standard','--directory').splitlines()
+counts={'runtime_or_preserved':0,'generated_cache':0,'other_preserved':0}
+for name in ignored:
+    top=name.split('/',1)[0]
+    if top in allowed or top.startswith('.env'):counts['runtime_or_preserved']+=1
+    elif '__pycache__' in name or name.endswith(('.pyc','.pyo')) or top in {'.ruff_cache','.pytest_cache','node_modules','.cache'}:counts['generated_cache']+=1
+    else:counts['other_preserved']+=1
+emit('LOWCOST_IGNORED_RESIDUE_COUNTS',counts)
+emit('LOWCOST_DISK_USAGE',{'free_gib':round(os.statvfs(root).f_bavail*os.statvfs(root).f_frsize/1073741824,2)})
 print('LOWCOST_HOST_HYGIENE=PASS',flush=True)
 PYHOST
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PYCATALOG'
@@ -137,6 +150,8 @@ import django, hashlib, json
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from urllib import request, error
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
 django.setup()
 from django.db import connection, transaction
 from django.db.models import Count
@@ -200,6 +215,7 @@ with maintenance_run_lock():
             'placement_count':len(all_placements),'public_cards':len(rows),'public_distinct_offers':len({r['offer__id'] for r in rows}),
             'public_distinct_product_ids':len({r['offer__external_product_id'] for r in rows})}
         out('LOWCOST_AUDIT_CATALOG_SNAPSHOT',snapshot)
+        assert snapshot['public_cards']==snapshot['public_distinct_offers']==snapshot['public_distinct_product_ids'],'Cross-category duplicates'
         for slug in sorted(MANUAL_ONLY_FAMILY_SLUGS):
             expected=[r for r in rows if r['product_family__slug']==slug]
             for locale in ('pt','es'):
@@ -218,13 +234,38 @@ with maintenance_run_lock():
                 payload=response.read(2000000)
                 assert payload,path
                 out('LOWCOST_AUDIT_PUBLIC_ENDPOINT',{'path':path,'status':response.status,'bytes':len(payload)})
+        def fetch_public(url):
+            opener=request.build_opener(NoRedirect)
+            with opener.open(url,timeout=25) as response:
+                assert response.status==200 and response.geturl()==url
+                return response.read(2000000).decode('utf-8'),response.headers
+        xml,_=fetch_public(BASE+'/sitemap.xml')
+        txt,_=fetch_public(BASE+'/sitemap.txt')
+        urls=[n.text.strip() for n in ElementTree.fromstring(xml).iter() if n.tag.rsplit('}',1)[-1]=='loc' and n.text]
+        assert len(urls)==23 and len(set(urls))==23 and urls==txt.strip().splitlines(),'Sitemap mismatch'
+        class Seo(HTMLParser):
+            def __init__(self):super().__init__();self.canonical=[];self.robots=[];self.h1=0;self.titles=0;self.desc=0
+            def handle_starttag(self,tag,attrs):
+                a=dict(attrs)
+                if tag=='link' and a.get('rel')=='canonical':self.canonical.append(a.get('href'))
+                if tag=='meta' and a.get('name','').lower()=='robots':self.robots.append(a.get('content','').lower())
+                if tag=='meta' and a.get('name','').lower()=='description' and a.get('content','').strip():self.desc+=1
+                if tag=='h1':self.h1+=1
+                if tag=='title':self.titles+=1
+        for url in urls:
+            assert urlsplit(url).scheme=='https' and urlsplit(url).netloc=='www.lowcost-europa.eu' and not urlsplit(url).query
+            body,headers=fetch_public(url)
+            parser=Seo();parser.feed(body)
+            assert parser.canonical==[url] and parser.h1==1 and parser.titles==1 and parser.desc==1,'SEO metadata mismatch: '+urlsplit(url).path
+            assert not any('noindex' in x for x in parser.robots) and 'noindex' not in headers.get('X-Robots-Tag','').lower(),'Indexing block'
+        out('LOWCOST_SITEMAP_FULL_AUDIT',{'urls':len(urls),'http_200':len(urls),'canonical_ok':len(urls),'noindex':0,'one_h1':len(urls)})
         assert canonical(list(OfferFamilyPlacement.objects.order_by('pk').values()))==snapshot['placements_sha256']
         assert canonical(list(Offer.objects.order_by('pk').values()))==snapshot['offers_sha256']
         print('LOWCOST_AUDIT_CATALOG_READ_ONLY_AND_PRESERVED=PASS',flush=True)
 PYCATALOG
 test "$(g rev-parse HEAD)" = "$EXPECTED"
 test "$(g rev-parse origin/main)" = "$EXPECTED"
-test -z "$(g status --porcelain=v1 --untracked-files=no)"
+test -z "$(g status --porcelain=v1 --untracked-files=all)"
 test "$(sha256sum "$ENVFILE" | awk '{print $1}')" = "$ENV_SHA"
 test "$(systemctl show lowcost-europa.service -p MainPID --value)" = "$APP_PID"
 for u in lowcost-europa.service nginx postgresql; do systemctl is-active --quiet "$u"; done
