@@ -15,7 +15,9 @@ async function req(method,path,body){
   await fs.mkdir('qa-evidence',{recursive:true});
   const caps=mobile?{platformName:'iOS',browserName:'Safari','appium:automationName':'XCUITest',
     'appium:udid':process.env.IOS_UUID,'appium:deviceName':process.env.IOS_NAME,
-    'appium:newCommandTimeout':180,'appium:wdaLaunchTimeout':180000,'appium:webkitResponseTimeout':60000,
+    'appium:platformVersion':process.env.IOS_VERSION,
+    'appium:isHeadless':true,'appium:useNewWDA':true,'appium:showXcodeLog':true,
+    'appium:wdaStartupRetries':1,'appium:newCommandTimeout':180,'appium:wdaLaunchTimeout':180000,
     'appium:safariInitialUrl':'https://sevelora.eu/'}:{browserName:'safari',acceptInsecureCerts:false};
   const started=await req('POST','/session',{capabilities:{alwaysMatch:caps}});
   const id=started.value?.sessionId||started.sessionId;
