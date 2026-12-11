@@ -1,8 +1,5 @@
 name: Sevelora - auditoria final apos higiene e publicacao
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/sevelora-vivelavita-verify.yml]
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -55,7 +52,9 @@ jobs:
           except urllib.error.HTTPError as e: assert e.code==404
           else: raise AssertionError('Unknown product unexpectedly available')
           robots,status=get('/robots.txt')
-          assert status==200 and '/sitemap.xml' in robots
+          assert status==200 and 'Sitemap: https://sevelora.eu/sitemap-search.xml' in robots
+          assert 'Sitemap: https://sevelora.eu/sitemap.xml' not in robots
+          assert 'Sitemap: https://sevelora.eu/sitemap.txt' in robots
           text,status=get('/sitemap.txt')
           assert status==200 and text.splitlines()==urls
           alternate,status=get('/sitemap-search.xml')

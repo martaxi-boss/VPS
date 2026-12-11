@@ -1,8 +1,5 @@
 name: Sevelora - saude do catalogo ViveLaVita
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/sevelora-vivelavita-inspect.yml]
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -41,8 +38,8 @@ jobs:
           previous=$(cat "$ROOT/infra/previous-release.txt")
           [[ "$current" =~ ^releases/[0-9a-f]{40}/app$ ]]
           [[ "$previous" =~ ^releases/[0-9a-f]{40}/app$ ]]
-          test "$current" = 'releases/8e66ce22f66af1b40dafc0e945e17dad50dc3557/app'
-          test "$previous" = 'releases/8ab45ecb679170e5968e1bd3bd5bf60ef945e28b/app'
+          test "$current" = 'releases/c0eae01dcfde11495b6bfe8957f8eab6aeb66ab1/app'
+          test "$previous" = 'releases/8e66ce22f66af1b40dafc0e945e17dad50dc3557/app'
           test "$current" != "$previous"
           test -d "$ROOT/$current" && test -d "$ROOT/$previous"
           echo "CURRENT=$current"
