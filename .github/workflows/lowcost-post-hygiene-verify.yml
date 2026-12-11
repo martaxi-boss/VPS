@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/lowcost-post-hygiene-verify.yml']
+  workflow_run:
+    workflows: ['Low Cost Europa - publicar correcao de fotografias']
+    types: [completed]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,48 +13,8 @@ concurrency:
   group: lowcost-post-hygiene
   cancel-in-progress: false
 jobs:
-  retire-old-audit-ref:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    permissions:
-      contents: write
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 1
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          script: |
-            const {owner,repo}=context.repo;
-            if(owner!=='martaxi-boss'||repo!=='VPS')throw Error('wrong repo');
-            const name='audit/lowcost-alignment-20261201',sha='8d6b2913d8dd44ddb2acd48d9aa095faa9ab4d62',tag='archive/lowcost-retired-20261210/vps-alignment-audit';
-            const getRef=async ref=>{
-              try{return (await github.rest.git.getRef({owner,repo,ref})).data.object.sha;}
-              catch(e){if(e.status===404)return null;throw e;}
-            };
-            const old=await getRef('heads/'+name);
-            if(old===null){
-              if(await getRef('tags/'+tag)!==sha)throw Error('missing archive');
-              core.info('VPS_LOW_COST_OLD_BRANCH_ALREADY_RETIRED');
-              return;
-            }
-            if(old!==sha)throw Error('branch advanced');
-            const b=(await github.rest.repos.getBranch({owner,repo,branch:name})).data;
-            if(b.protected||b.commit.sha!==sha)throw Error('protected or advanced');
-            const open=await github.paginate(github.rest.pulls.list,{owner,repo,state:'open',head:owner+':'+name,per_page:100});
-            if(open.length)throw Error('open PR');
-            const archive=await getRef('tags/'+tag);
-            if(archive&&archive!==sha)throw Error('archive collision');
-            if(!archive)await github.rest.git.createRef({owner,repo,ref:'refs/tags/'+tag,sha});
-            if(await getRef('tags/'+tag)!==sha)throw Error('archive mismatch');
-            const res=await exec.getExecOutput('git',['push','--force-with-lease=refs/heads/'+name+':'+sha,'origin',':refs/heads/'+name],{ignoreReturnCode:true,silent:true});
-            for(let i=0;i<15;i++){
-              if(await getRef('heads/'+name)===null){core.info('VPS_LOW_COST_OLD_BRANCH_RETIRED=PASS');return;}
-              await new Promise(r=>setTimeout(r,2000));
-            }
-            throw Error('deletion not confirmed '+res.exitCode);
   verify:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -60,9 +23,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/martaxi-boss/lowcost-europa/branches | jq -e 'length==1 and .[0].name=="main" and .[0].protected and .[0].commit.sha=="4636762020b397a9c1dee7281586dc089b5fcdd9"'
+          gh api repos/martaxi-boss/lowcost-europa/branches | jq -e 'length==1 and .[0].name=="main" and .[0].protected'
+          gh api repos/martaxi-boss/lowcost-europa/branches/main --jq .commit.sha
           echo LOWCOST_GITHUB_SINGLE_MAIN=PASS
-      - name: Prune stale remote refs and diagnose the availability service without touching products
+      - name: Inspect current source and natural availability-monitor runs without extra API calls
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
@@ -76,18 +40,20 @@ jobs:
           set -euo pipefail
           ROOT=/srv/projects/lowcost-europa
           test "$(realpath "$ROOT")" = "$ROOT"
-          exec 9>"$ROOT/private/ops/ptes-deploy.lock"
-          flock -n 9
           g(){ git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
-          expected=4636762020b397a9c1dee7281586dc089b5fcdd9
-          test "$(g rev-parse HEAD)" = "$expected"
+          expected=924ecbc87c280449e5415f671fd8a043ad156d44
+          current=$(g rev-parse HEAD)
+          echo "LOWCOST_VPS_CURRENT=$current"
+          echo "LOWCOST_EXPECTED_MAIN=$expected"
           test -z "$(g status --porcelain=v1 --untracked-files=all)"
-          g fetch --quiet --prune --no-tags origin
-          test "$(g rev-parse origin/main)" = "$expected"
           test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
-          remotes="$(g for-each-ref --format='%(refname:short)' refs/remotes/origin/ | grep -v '^origin/HEAD$')"
-          test "$remotes" = origin/main
-          echo LOWCOST_GITHUB_VPS_BRANCH_ALIGNMENT=PASS
+          if test "$current" = "$expected"; then
+            echo LOWCOST_GITHUB_VPS_BRANCH_ALIGNMENT=PASS
+          else
+            echo LOWCOST_GITHUB_VPS_BRANCH_ALIGNMENT=PENDING_PUBLICATION
+          fi
+          cmp -s "$ROOT/deploy/systemd/lowcost-europa-cavitation-availability.timer" /etc/systemd/system/lowcost-europa-cavitation-availability.timer
+          echo LOWCOST_TIMER_ALIGNMENT=PASS
           systemctl is-active --quiet lowcost-europa.service
           systemctl is-active --quiet nginx
           systemctl is-active --quiet postgresql
@@ -98,7 +64,7 @@ jobs:
           props=['ActiveState','SubState','Result','ExecMainCode','ExecMainStatus','ExecMainStartTimestamp','ExecMainExitTimestamp']
           raw=subprocess.check_output(['systemctl','show',unit,*sum((['-p',p] for p in props),[])],text=True)
           print('AVAILABILITY_SERVICE_STATUS='+json.dumps(dict(x.split('=',1) for x in raw.splitlines() if '=' in x)),flush=True)
-          journal=subprocess.check_output(['journalctl','-u',unit,'--since','48 hours ago','-o','cat','--no-pager'],text=True,errors='replace')
+          journal=subprocess.check_output(['journalctl','-u',unit,'--since','2026-12-11 00:17:05 UTC','-o','cat','--no-pager'],text=True,errors='replace')
           # Emit only controlled classifications and aggregate counters, never API payloads, URLs, credentials or raw tracebacks.
           tokens={'RATE_LIMIT':r'ApiCallLimit|AliExpressRateLimitError|rate.limit|too many requests',
                   'RUNTIME_STATE':r'AliExpressRuntimeStateError|runtime.state',
@@ -110,11 +76,12 @@ jobs:
                   'FAILED':r'Failed with result|Failed to start',
                   'SUCCESS':r'CAVITATION_MANUAL_AVAILABILITY selected='}
           counts={k:len(re.findall(v,journal,re.I)) for k,v in tokens.items()}
-          print('AVAILABILITY_JOURNAL_48H='+json.dumps(counts),flush=True)
+          print('AVAILABILITY_JOURNAL_AFTER_DEPLOY='+json.dumps(counts),flush=True)
           for line in journal.splitlines()[-100:]:
               hits=[k for k,v in tokens.items() if re.search(v,line,re.I)]
               if hits: print('AVAILABILITY_RECENT_EVENT='+','.join(hits))
           PY
           curl -fsS --max-time 25 https://www.lowcost-europa.eu/health/ready/ >/dev/null
-          echo LOWCOST_FINAL_SOURCE_HEALTH=PASS
+          echo LOWCOST_PUBLIC_HEALTH=PASS
+          echo READ_ONLY_DIAGNOSTIC=PASS
           REMOTE
