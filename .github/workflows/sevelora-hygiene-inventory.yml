@@ -71,8 +71,9 @@ jobs:
           print('RETIRED_PUBLIC_OR_OPERATIONAL_PATHS='+json.dumps(sorted(legacy)))
           assert not legacy
           # Only check existence, not contents, of historical private artifacts.
-          private_count=sum((root/'.private'/name).exists() for name in ('diversual-feed-url','feed-transfer.pem'))
+          private_count=sum((root/'.private'/name).exists() or (root/'.private'/name).is_symlink() for name in ('diversual-feed-url','feed-transfer.pem'))
           print('RETIRED_PRIVATE_ARTIFACT_COUNT='+str(private_count))
+          assert private_count==0, 'Retired private supplier artifact detected'
           service={}
           for unit in ('sexshop.service','sexshop-vivelavita-sync.timer','sexshop-catalog-sync.timer','sexshop-catalog-sync.service'):
               service[unit]=subprocess.run(['systemctl','is-active',unit],capture_output=True,text=True).stdout.strip()
