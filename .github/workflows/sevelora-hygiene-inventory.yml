@@ -1,5 +1,8 @@
 name: Sevelora - inventario final somente leitura
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-hygiene-inventory.yml']
   workflow_run:
     workflows: ['Sevelora - publicar versao validada']
     types: [completed]
@@ -42,7 +45,13 @@ jobs:
           assert (root/current).is_dir() and (root/previous).is_dir()
           print('ACTIVE_RELEASE='+current)
           print('ROLLBACK_RELEASE='+previous)
-          print('RELEASE_COUNT='+str(sum(x.is_dir() for x in (root/'releases').iterdir())))
+          releases=sorted(x.name for x in (root/'releases').iterdir() if x.is_dir())
+          assert all(re.fullmatch(r'[0-9a-f]{40}',name) for name in releases)
+          print('RELEASE_NAMES='+json.dumps(releases))
+          print('RELEASE_COUNT='+str(len(releases)))
+          for folder in ('.incoming','retired-archive-20261211'):
+              directory=root/folder
+              print('DIRECTORY_NAMES_'+folder+'='+json.dumps(sorted(x.name for x in directory.iterdir())) if directory.is_dir() else 'DIRECTORY_MISSING_'+folder)
           legacy=[]
           for scope in ('scripts','infra','data'):
               for item in (root/scope).iterdir():
