@@ -13,7 +13,8 @@ permissions:
   contents: read
 concurrency:
   group: lowcost-compatibility-${{ github.event_name }}
-  cancel-in-progress: false
+  # A newer compatibility revision supersedes an obsolete in-flight audit.
+  cancel-in-progress: true
 jobs:
   desktop:
     strategy:
