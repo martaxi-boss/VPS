@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: martaxi-boss/Sexshop
-          ref: 8ab45ecb679170e5968e1bd3bd5bf60ef945e28b
+          ref: 8e66ce22f66af1b40dafc0e945e17dad50dc3557
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -35,8 +35,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx '8ab45ecb679170e5968e1bd3bd5bf60ef945e28b'
-          for pair in '48681540400 8ab45ecb679170e5968e1bd3bd5bf60ef945e28b' '48681540321 8ab45ecb679170e5968e1bd3bd5bf60ef945e28b' '48681368915 3714dd7e3cbeaccdf1dc21f85e6face2f8f856cb' '48681368891 3714dd7e3cbeaccdf1dc21f85e6face2f8f856cb'; do
+          gh api repos/martaxi-boss/Sexshop/branches/main --jq .commit.sha | grep -Fx '8e66ce22f66af1b40dafc0e945e17dad50dc3557'
+          for pair in '48692184993 8e66ce22f66af1b40dafc0e945e17dad50dc3557' '48692185008 8e66ce22f66af1b40dafc0e945e17dad50dc3557'; do
             read -r run sha <<< "$pair"
             for attempt in $(seq 1 120); do
               status="$(gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" --jq .status)"
@@ -48,7 +48,7 @@ jobs:
       - name: Validate exact source and build release
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 8ab45ecb679170e5968e1bd3bd5bf60ef945e28b
+          test "$(git rev-parse HEAD)" = 8e66ce22f66af1b40dafc0e945e17dad50dc3557
           mkdir -p "$RUNNER_TEMP/publish"
           build_package(){
             local src="$1" sha="$2" label="$3"
@@ -71,11 +71,8 @@ jobs:
               tar -czf "$RUNNER_TEMP/publish/$label.tgz" -C "$pkg" .
             )
           }
-          build_package "$GITHUB_WORKSPACE" '8ab45ecb679170e5968e1bd3bd5bf60ef945e28b' release
-          git fetch --no-tags --depth=1 origin '3714dd7e3cbeaccdf1dc21f85e6face2f8f856cb'
-          git worktree add --detach "$RUNNER_TEMP/rollback-source" '3714dd7e3cbeaccdf1dc21f85e6face2f8f856cb'
-          build_package "$RUNNER_TEMP/rollback-source" '3714dd7e3cbeaccdf1dc21f85e6face2f8f856cb' rollback
-          (cd "$RUNNER_TEMP/publish" && sha256sum release.tgz rollback.tgz > release.sha256)
+          build_package "$GITHUB_WORKSPACE" '8e66ce22f66af1b40dafc0e945e17dad50dc3557' release
+          (cd "$RUNNER_TEMP/publish" && sha256sum release.tgz > release.sha256)
       - name: Transfer verified package into Sevelora directory
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -87,8 +84,8 @@ jobs:
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
-          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/main-alignment-8ab45ecb6791'
-          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/rollback.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/main-alignment-8ab45ecb6791/
+          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'install -d -m 700 /srv/projects/Sexshop/.incoming/sitemap-8e66ce22f66a'
+          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/release.tgz" "$RUNNER_TEMP/publish/release.sha256" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/sitemap-8e66ce22f66a/
       - name: Preview exact main, switch atomically and verify
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -97,13 +94,13 @@ jobs:
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
           set -Eeuo pipefail
           ROOT=/srv/projects/Sexshop
-          SHA=8ab45ecb679170e5968e1bd3bd5bf60ef945e28b
-          STAGE="$ROOT/.incoming/main-alignment-8ab45ecb6791"
-          CLEAN_ROLLBACK=3714dd7e3cbeaccdf1dc21f85e6face2f8f856cb
+          SHA=8e66ce22f66af1b40dafc0e945e17dad50dc3557
+          STAGE="$ROOT/.incoming/sitemap-8e66ce22f66a"
+          CLEAN_ROLLBACK=8ab45ecb679170e5968e1bd3bd5bf60ef945e28b
           OLD=$(readlink "$ROOT/current")
           test "$(realpath "$ROOT")" = "$ROOT"
-          test "$OLD" = 'releases/0f747de9720c8ba62706869a27b5e9ad48a39cf8/app'
-          test "$(cat "$ROOT/infra/previous-release.txt")" = 'releases/eadd89c02402ee3d0dad345166381af1cdaccef9/app'
+          test "$OLD" = 'releases/8ab45ecb679170e5968e1bd3bd5bf60ef945e28b/app'
+          test "$(cat "$ROOT/infra/previous-release.txt")" = 'releases/3714dd7e3cbeaccdf1dc21f85e6face2f8f856cb/app'
           test -d "$ROOT/$OLD"
           test -s "$ROOT/.private/vivelavita-feed-url"
           test -s "$ROOT/data/vivelavita-catalog.json"
@@ -121,7 +118,8 @@ jobs:
           OLD_OPS="$ROOT/${OLD%/app}/ops"
           cmp -s "$ROOT/scripts/sync-vivelavita.mjs" "$OLD_OPS/sync-vivelavita.mjs"
           cmp -s "$ROOT/scripts/vivelavita-selection.json" "$OLD_OPS/vivelavita-selection.json"
-          for entry in "$SHA:release" "$CLEAN_ROLLBACK:rollback"; do
+          test -d "$ROOT/releases/$CLEAN_ROLLBACK/app"
+          for entry in "$SHA:release"; do
             sha="${entry%:*}"; label="${entry#*:}"
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
             test ! -e "$ROOT/releases/$sha" && test ! -L "$ROOT/releases/$sha"
@@ -138,11 +136,13 @@ jobs:
           [[ "$SAMPLE_ID" =~ ^[0-9]+(-[0-9]+)?$ ]]
           validate(){
             local port="$1"
+            local release="$2"
             local base="http://127.0.0.1:$port"
             curl -fsS "$base/" -o "$STAGE/home.html"
             curl -fsS "$base/catalogo" -o "$STAGE/catalog.html"
             curl -fsS "$base/sitemap.xml" -o "$STAGE/sitemap.xml"
             curl -fsS "$base/sitemap.txt" -o "$STAGE/sitemap.txt"
+            if test "$release" = "$SHA"; then curl -fsS -D "$STAGE/sitemap-search.headers" "$base/sitemap-search.xml" -o "$STAGE/sitemap-search.xml"; fi
             curl -fsS "$base/robots.txt" -o "$STAGE/robots.txt"
             curl -fsS "$base/categoria/vitalidade-sexual" -o "$STAGE/independent.html"
             curl -fsS -D "$STAGE/independent-image.headers" "$base/categorias/vitalidade-sexual.webp" -o "$STAGE/independent.webp"
@@ -234,6 +234,11 @@ jobs:
           assert all(u.startswith('https://sevelora.eu') for u in urls)
           assert '/categoria/jogos-acessorios' not in ' '.join(urls)
           assert (root/'sitemap.txt').read_text().splitlines()==urls
+          if (root/'sitemap-search.xml').exists():
+              alternate=[e.text for e in ET.parse(root/'sitemap-search.xml').getroot().iter() if e.tag.endswith('loc')]
+              assert alternate==urls, 'Alternate XML differs from original sitemap'
+              assert 'content-type: application/xml' in (root/'sitemap-search.headers').read_text().lower()
+              print('ALTERNATE_XML_PREVIEW=PASS urls='+str(len(alternate)))
           assert 'https://sevelora.eu/sitemap.xml' in (root/'robots.txt').read_text()
           print('METADATA_SITEMAP_VALIDATION=PASS urls='+str(len(urls)))
           import hashlib
@@ -262,7 +267,7 @@ jobs:
             ready=0
             for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3419/ -o /dev/null; then ready=1; break; fi; sleep 1; done
             test "$ready" = 1
-            validate 3419
+            validate 3419 "$release"
             finish_preview
             trap - EXIT
             echo "PREVIEW_RELEASE=PASS $release"
@@ -298,7 +303,7 @@ jobs:
           ready=0
           for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:3418/ -o /dev/null; then ready=1; break; fi; sleep 1; done
           test "$ready" = 1
-          validate 3418
+          validate 3418 "$SHA"
           curl -fsS --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/ -o "$STAGE/https.html"
           cmp -s "$STAGE/home.html" "$STAGE/https.html" || grep -q 'og:url' "$STAGE/https.html"
           curl -fsS --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/categoria/vitalidade-sexual -o "$STAGE/independent-https.html"

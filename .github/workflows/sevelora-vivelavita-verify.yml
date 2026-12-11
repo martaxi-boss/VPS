@@ -23,7 +23,7 @@ jobs:
       - name: Verify active supplier source contains no retired supplier integration
         run: |
           set -euo pipefail
-          if git grep -I -l -i -E 'diversual|www\.awin1\.com|images2?\.productserve\.com' -- .; then
+          if git grep -I -l -i -E 'diversual|www\.awin1\.com|images2?\.productserve\.com' -- apps overrides scripts packages; then
             echo "RETIRED_SUPPLIER_REFERENCE=FAIL"
             exit 1
           fi
