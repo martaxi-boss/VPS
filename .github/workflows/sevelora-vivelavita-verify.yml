@@ -1,7 +1,7 @@
 name: Sevelora - auditoria final apos higiene e publicacao
 on:
   workflow_run:
-    workflows: ["Sevelora - publicar e higienizar fornecedor unico"]
+    workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
   workflow_dispatch:
 permissions:

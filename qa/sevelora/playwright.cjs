@@ -44,6 +44,17 @@ const pw=require(process.env.PLAYWRIGHT_MODULE);
         await page.locator('.no-results').waitFor({state:'visible',timeout:15000});
         await input.fill('');
         await page.locator('.real-product-card').first().waitFor({state:'visible',timeout:15000});
+        assert.equal(await input.inputValue(),'');
+        await input.fill('qa-sem-resultados-999999999999');
+        await page.locator('.no-results').waitFor({state:'visible',timeout:15000});
+        await page.getByRole('button',{name:'Limpar pesquisa'}).click();
+        await page.locator('.real-product-card').first().waitFor({state:'visible',timeout:15000});
+        assert.equal(await input.inputValue(),'');
+        await page.goto('https://sevelora.eu/categoria/estimuladores',{waitUntil:'domcontentloaded'});
+        const filter=page.locator('.retail-subnav a[href*="tipo="]').first();
+        await Promise.all([page.waitForURL(u=>u.pathname==='/catalogo'&&u.searchParams.has('tipo'),{timeout:20000}),filter.click()]);
+        await page.locator('.real-product-card').first().waitFor({state:'visible',timeout:15000});
+        console.log('LIVE_CATEGORY_NAVIGATION=PASS');
       }
     };
     await runSuite(driver,{mobile:mobile||mode==='android',label});

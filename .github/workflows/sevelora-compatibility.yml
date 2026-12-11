@@ -1,12 +1,7 @@
 name: Sevelora - compatibilidade multiplataforma real
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/sevelora-compatibility.yml'
-      - 'qa/sevelora/**'
   workflow_run:
-    workflows: ["Sevelora - publicar e higienizar fornecedor unico"]
+    workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
   workflow_dispatch:
 permissions:
@@ -31,7 +26,7 @@ jobs:
           - {os: ubuntu-24.04, browser: chromium, label: android-chromium-emulation, device: "Pixel 7", mobile: "true"}
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:

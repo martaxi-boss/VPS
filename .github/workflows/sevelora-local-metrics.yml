@@ -1,9 +1,8 @@
 name: Sevelora - contador local de visitas
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/sevelora-local-metrics.yml
+  workflow_run:
+    workflows: ['Sevelora - publicar versao validada']
+    types: [completed]
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -14,6 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   contador:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/source/scripts" "$RUNNER_TEMP/source/tests"
           for file in scripts/sevelora_metrics.py scripts/install_sevelora_metrics.py tests/test_sevelora_metrics.py; do
-            curl -fsS --retry 2 --max-time 30 "https://raw.githubusercontent.com/martaxi-boss/Sexshop/0b232eeb18e26cfbbb81690339cd510d36f1e5bc/$file" -o "$RUNNER_TEMP/source/$file"
+            curl -fsS --retry 2 --max-time 30 "https://raw.githubusercontent.com/martaxi-boss/Sexshop/8ab45ecb679170e5968e1bd3bd5bf60ef945e28b/$file" -o "$RUNNER_TEMP/source/$file"
           done
           python3 -m unittest discover -s "$RUNNER_TEMP/source/tests" -p test_sevelora_metrics.py -v
       - name: Verify existing pinned SSH host
@@ -100,7 +100,7 @@ jobs:
               out.write('\n| Dia (Portugal) | Páginas | Google | Meta | Outros motores | Next.js separado |\n|---|---:|---:|---:|---:|---:|\n')
               for day in r['daily']:
                   out.write('| '+day['date']+' | '+' | '.join(str(day[k]) for k in ['page_requests','google','meta','other_search','client_route_requests'])+' |\n')
-              out.write('\nEstes números são pedidos HTTP, não pessoas únicas ou clientes confirmados. As referências podem faltar ou ser falsificadas. Não reconstituem o histórico anterior à instalação. Cliques para a Diversual e vendas confirmam-se na Awin.\n\n')
+              out.write('\nEstes números são pedidos HTTP, não pessoas únicas ou clientes confirmados. As referências podem faltar ou ser falsificadas. Não reconstituem o histórico anterior à instalação. Cliques comerciais e vendas confirmam-se nos relatórios oficiais da ViveLaVita.\n\n')
               out.write('Verificação real do registo dedicado, rotação, testes do contador e preservação dos serviços: **PASS**.\n')
           print('SEVELORA_COUNTER_REPORT=PASS')
           print(json.dumps({'recording_started':r['recording_started'],'checked_at':r['checked_at'],'totals':t},sort_keys=True))
