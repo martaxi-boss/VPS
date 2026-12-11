@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           for n in $(seq 1 120); do
             pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/310)"
-            test "$(jq -r '.head.sha' <<< "$pr")" = 39caa34b54ec7498e1dd44e0f516a61077652079
+            test "$(jq -r '.head.sha' <<< "$pr")" = 8644602379a8ceaa73fe446fdfd7d72b96f2efe6
             if jq -e '.merged==true' <<< "$pr" >/dev/null; then
               target="$(jq -r '.merge_commit_sha' <<< "$pr")"
               [[ "$target" =~ ^[0-9a-f]{40}$ ]]

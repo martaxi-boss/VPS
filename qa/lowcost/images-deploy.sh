@@ -23,7 +23,7 @@ test "$(g rev-parse origin/main)" = "$TARGET"
 g merge-base --is-ancestor "$BASELINE" "$TARGET"
 while IFS= read -r path; do
   case "$path" in
-    apps/storefront/static/storefront/product-images.js|apps/storefront/templates/storefront/base.html|tests/js/product-images.test.cjs|PROJECT_STATE.md|.github/workflows/closed-pr-branch-hygiene.yml) ;;
+    apps/storefront/static/storefront/product-images.js|apps/storefront/templates/storefront/base.html|tests/js/product-images.test.cjs|apps/storefront/tests/test_image_safety.py|PROJECT_STATE.md|.github/workflows/closed-pr-branch-hygiene.yml) ;;
     *) echo "UNEXPECTED_DEPLOY_PATH=$path"; exit 13 ;;
   esac
 done < <(g diff --name-only "$BASELINE" "$TARGET")
