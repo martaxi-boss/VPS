@@ -22,9 +22,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          gh api repos/martaxi-boss/lowcost-europa/pulls/308 | jq -e '.merged==true and .merge_commit_sha=="8af5ae795fa89f9a749a7352e7fc06e0b5282eb8"' >/dev/null
           for n in $(seq 1 120); do
-            pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/308)"
-            test "$(jq -r '.head.sha' <<< "$pr")" = 49ca925060e79379d545c6eda4e11d152920e29b
+            pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/309)"
+            test "$(jq -r '.head.sha' <<< "$pr")" = b0585a68d691b26ce3b1c603dae150f40a44c688
             if jq -e '.merged==true' <<< "$pr" >/dev/null; then
               target="$(jq -r '.merge_commit_sha' <<< "$pr")"
               [[ "$target" =~ ^[0-9a-f]{40}$ ]]

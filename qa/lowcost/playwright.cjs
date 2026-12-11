@@ -45,7 +45,7 @@ const pw=require(process.env.PLAYWRIGHT_MODULE);
           await img.evaluate(el=>{if(!el.hidden)el.scrollIntoView({block:'center',behavior:'instant'});});
           await page.waitForFunction(index=>{
             const el=document.querySelectorAll('img[data-product-image]')[index];
-            return el&&(el.complete||el.hidden);
+            return el&&(el.naturalWidth>0||el.hidden);
           },i,{timeout:15000}).catch(()=>{});
         }
         await page.evaluate(()=>{document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,0);});

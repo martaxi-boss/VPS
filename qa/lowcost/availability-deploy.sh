@@ -23,7 +23,7 @@ g merge-base --is-ancestor "$BASELINE" "$TARGET"
 # The approved PR is confined to the monitor and its tests/documentation.
 while IFS= read -r path; do
   case "$path" in
-    apps/catalog/services/cavitation_availability.py|apps/catalog/tests/test_cavitation_manual_only.py|apps/catalog/tests/test_catalog_maintenance_systemd.py|apps/catalog/tests/test_owner_analytics_dashboard.py|deploy/systemd/lowcost-europa-cavitation-availability.timer|deploy/systemd/README.md|PROJECT_STATE.md) ;;
+    apps/catalog/services/cavitation_availability.py|apps/catalog/tests/test_cavitation_manual_only.py|apps/catalog/tests/test_catalog_maintenance_systemd.py|apps/catalog/tests/test_owner_analytics_dashboard.py|apps/catalog/tests/test_owner_engine_comparison.py|deploy/systemd/lowcost-europa-cavitation-availability.timer|deploy/systemd/README.md|PROJECT_STATE.md) ;;
     *) echo "UNEXPECTED_DEPLOY_PATH=$path"; exit 13 ;;
   esac
 done < <(g diff --name-only "$BASELINE" "$TARGET")

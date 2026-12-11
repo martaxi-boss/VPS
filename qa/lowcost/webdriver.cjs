@@ -15,7 +15,9 @@ async function req(method,path,body){
   await fs.mkdir('qa-evidence',{recursive:true});
   const caps=mobile?{platformName:'iOS',browserName:'Safari','appium:automationName':'XCUITest',
     'appium:udid':process.env.IOS_UUID,'appium:deviceName':process.env.IOS_NAME,
-    'appium:newCommandTimeout':180,'appium:wdaLaunchTimeout':180000,'appium:webkitResponseTimeout':60000,
+    'appium:platformVersion':process.env.IOS_VERSION,
+    'appium:isHeadless':true,'appium:useNewWDA':true,'appium:showXcodeLog':true,
+    'appium:wdaStartupRetries':1,'appium:newCommandTimeout':180,'appium:wdaLaunchTimeout':180000,
     'appium:safariInitialUrl':'https://www.lowcost-europa.eu/'}:{browserName:'safari',acceptInsecureCerts:false};
   const started=await req('POST','/session',{capabilities:{alwaysMatch:caps}});
   const id=started.value?.sessionId||started.sessionId;
@@ -39,7 +41,7 @@ async function req(method,path,body){
         for(let i=0;i<limit;i++){
           await js("var el=document.querySelectorAll('img[data-product-image]')[arguments[0]];if(el&&!el.hidden)el.scrollIntoView({block:'center',behavior:'instant'});",[i]);
           for(let n=0;n<30;n++){
-            if(await js("var el=document.querySelectorAll('img[data-product-image]')[arguments[0]];return !!(el&&(el.complete||el.hidden));",[i]))break;
+            if(await js("var el=document.querySelectorAll('img[data-product-image]')[arguments[0]];return !!(el&&(el.naturalWidth>0||el.hidden));",[i]))break;
             await delay(500);
           }
         }
