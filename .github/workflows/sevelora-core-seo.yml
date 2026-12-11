@@ -1,0 +1,62 @@
+name: Sevelora - auditoria Core SEO universal
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sevelora-core-seo.yml'
+      - 'qa/sevelora/seo-site.json'
+  workflow_dispatch:
+  schedule:
+    - cron: '37 6 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-core-seo-public
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: martaxi-boss/Core-sites
+          ref: efe1472bf38f1f386bd5036c3c603472a07c1fb5
+          path: .seo-core
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Validate approved core and external site configuration
+        env:
+          CORE_SHA: efe1472bf38f1f386bd5036c3c603472a07c1fb5
+          PYTHONPATH: ${{ github.workspace }}/.seo-core
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          test "$(git -C .seo-core rev-parse HEAD)" = "$CORE_SHA"
+          python -m unittest discover -s .seo-core/tests -p 'test_*.py'
+          python -c "from growth_engine.profiles import load_config; sites=load_config('qa/sevelora/seo-site.json'); assert len(sites)==1 and sites[0]['id']=='sevelora'"
+      - name: Run read-only public SEO and growth checks
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.seo-core
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          status=0
+          mkdir -p reports
+          python .seo-core/seo_growth_core.py --config qa/sevelora/seo-site.json --out reports || status=1
+          python -m growth_engine.seo_readiness --config qa/sevelora/seo-site.json --audit-dir reports --out reports || status=1
+          python -m growth_engine.cli --config qa/sevelora/seo-site.json --audit-dir reports --out reports || status=1
+          python -m growth_engine.live_seo_qa --config qa/sevelora/seo-site.json --out reports || status=1
+          exit "$status"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: sevelora-public-core-seo
+          path: reports/
+          retention-days: 30
+          if-no-files-found: warn

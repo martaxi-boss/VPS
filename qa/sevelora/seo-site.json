@@ -1,0 +1,44 @@
+{
+  "sites": [
+    {
+      "id": "sevelora",
+      "home": "https://sevelora.eu",
+      "sitemap": "https://sevelora.eu/sitemap.xml",
+      "max_pages": 350,
+      "focus_path_contains": [
+        "/catalogo",
+        "/categoria/",
+        "/guias"
+      ],
+      "category_path_prefixes": [
+        "/categoria/"
+      ],
+      "preferred_path_prefixes": [
+        "/catalogo",
+        "/categoria/",
+        "/guias"
+      ],
+      "excluded_path_prefixes": [
+        "/api/",
+        "/categoria/vitalidade-sexual"
+      ],
+      "gsc_profile": "early_site",
+      "sitemap_readiness": {
+        "text_sitemap": "https://sevelora.eu/sitemap.txt",
+        "xml_aliases": [
+          "https://sevelora.eu/sitemap-search.xml"
+        ],
+        "advertised_xml": "https://sevelora.eu/sitemap-search.xml"
+      },
+      "live_qa": {
+        "robots_exclusions": [
+          "/api/"
+        ],
+        "googlebot_samples": [
+          "/",
+          "/catalogo"
+        ]
+      }
+    }
+  ]
+}
