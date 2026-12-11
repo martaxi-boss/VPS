@@ -1,0 +1,63 @@
+name: Sevelora - inventario final somente leitura
+on:
+  workflow_run:
+    workflows: ['Sevelora - publicar versao validada']
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify pinned VPS host
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Inventory Sevelora release and inactive legacy assets without reading secrets
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            ubuntu@146.59.145.3 'sudo -n python3 -' <<'PYTRAFFIC'
+          import json, pathlib, os, re, subprocess
+          root=pathlib.Path('/srv/projects/Sexshop')
+          assert root.resolve()==root
+          current=os.readlink(root/'current')
+          previous=(root/'infra/previous-release.txt').read_text().strip()
+          assert re.fullmatch(r'releases/[0-9a-f]{40}/app',current)
+          assert re.fullmatch(r'releases/[0-9a-f]{40}/app',previous)
+          assert (root/current).is_dir() and (root/previous).is_dir()
+          print('ACTIVE_RELEASE='+current)
+          print('ROLLBACK_RELEASE='+previous)
+          print('RELEASE_COUNT='+str(sum(x.is_dir() for x in (root/'releases').iterdir())))
+          legacy=[]
+          for scope in ('scripts','infra','data'):
+              for item in (root/scope).iterdir():
+                  if re.search(r'diversual|sexshop-catalog-sync|install-feed-secret',item.name,re.I) or (scope=='data' and item.name in {'catalog.json','catalog.json.tmp'}):
+                      legacy.append(str(item.relative_to(root)))
+          print('RETIRED_PUBLIC_OR_OPERATIONAL_PATHS='+json.dumps(sorted(legacy)))
+          # Only check existence, not contents, of historical private artifacts.
+          private_count=sum((root/'.private'/name).exists() for name in ('diversual-feed-url','feed-transfer.pem'))
+          print('RETIRED_PRIVATE_ARTIFACT_COUNT='+str(private_count))
+          service={}
+          for unit in ('sexshop.service','sexshop-vivelavita-sync.timer','sexshop-catalog-sync.timer','sexshop-catalog-sync.service'):
+              service[unit]=subprocess.run(['systemctl','is-active',unit],capture_output=True,text=True).stdout.strip()
+          print('SERVICE_STATES='+json.dumps(service,sort_keys=True))
+          assert service['sexshop.service']=='active' and service['sexshop-vivelavita-sync.timer']=='active'
+          assert service['sexshop-catalog-sync.timer']!='active' and service['sexshop-catalog-sync.service']!='active'
+          print('ACTIVE_SUPPLIER_ISOLATION=PASS')
+          print('INVENTORY_ONLY=PASS no files modified')
+          PYTRAFFIC
