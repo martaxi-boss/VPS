@@ -1,0 +1,112 @@
+name: Sevelora - retirar release excedente verificada
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-release-retire.yml']
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-vivelavita-migration
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Confirm the expected current GitHub application version
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote https://github.com/martaxi-boss/Sexshop.git refs/heads/main | cut -f1)" = '799acac7e170f6293d3cd1296d72fd074c3f99b3'
+      - name: Verify pinned VPS host
+        run: |
+          set -euo pipefail
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Retain only exact main and immediate rollback
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            ubuntu@146.59.145.3 'sudo -n python3 -' <<'PY'
+          import fcntl, os, pathlib, shutil, subprocess
+          root=pathlib.Path('/srv/projects/Sexshop')
+          assert root.resolve()==root
+          active='799acac7e170f6293d3cd1296d72fd074c3f99b3'
+          rollback='7e6966e0c43a6962af9759acfd0d2138da37e0ec'
+          retired='3de2bf96cd6f94bc05e9196a9973737e235ae815'
+          lock=root/'infra/.supplier-alignment.lock'
+          assert lock.is_file() and not lock.is_symlink()
+          with lock.open('a') as handle:
+              fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+              current=os.readlink(root/'current')
+              previous=(root/'infra/previous-release.txt').read_text().strip()
+              assert current==f'releases/{active}/app'
+              assert previous==f'releases/{rollback}/app'
+              assert {p.name for p in (root/'releases').iterdir()}=={active,rollback,retired}
+              assert (root/'releases'/active/'app').is_dir() and (root/'releases'/rollback/'app').is_dir()
+              incoming=root/'.incoming'
+              assert incoming.is_dir() and not incoming.is_symlink()
+              assert {p.name for p in incoming.iterdir()}=={'metrics'}
+              assert not (root/'retired-archive-20261211').exists()
+              for unit in ('sexshop.service','sexshop-vivelavita-sync.timer','nginx','lowcost-europa.service'):
+                  assert subprocess.run(['systemctl','is-active','--quiet',unit]).returncode==0
+              for unit in ('sexshop-catalog-sync.timer','sexshop-catalog-sync.service'):
+                  assert subprocess.run(['systemctl','is-active','--quiet',unit]).returncode!=0
+                  assert not (pathlib.Path('/etc/systemd/system')/unit).exists()
+              targets=[root/'releases'/retired]
+              assert all(x.is_dir() and not x.is_symlink() and x.resolve()==x for x in targets)
+              refs=[]
+              for proc in pathlib.Path('/proc').iterdir():
+                  if not proc.name.isdigit():continue
+                  entries=[proc/'cwd',proc/'root',proc/'exe']
+                  try:entries.extend((proc/'fd').iterdir())
+                  except OSError:pass
+                  for item in entries:
+                      try:refs.append(os.readlink(item))
+                      except OSError:pass
+              for folder in (root,root/'infra',root/'scripts'):
+                  for item in folder.iterdir():
+                      if item.is_symlink():refs.append(str(item.resolve()))
+              for unit in ('sexshop.service','sexshop-vivelavita-sync.service','sexshop-vivelavita-sync.timer'):
+                  refs.append(subprocess.check_output(['systemctl','show',unit,'-p','ExecStart','-p','WorkingDirectory','-p','FragmentPath','-p','DropInPaths'],text=True))
+              mounts=subprocess.check_output(['findmnt','-rn','-o','TARGET'],text=True).splitlines()
+              for path in targets:
+                  key=str(path)
+                  assert not any(key in ref for ref in refs),key
+                  assert not any(m==key or m.startswith(key+'/') for m in mounts),key
+              quarantine=root/'.cleanup-quarantine-3de2bf96cd6f'
+              assert not quarantine.exists() and not quarantine.is_symlink()
+              quarantine.mkdir(mode=0o700)
+              moved=[]
+              try:
+                  for path in targets:
+                      dest=quarantine/path.relative_to(root)
+                      dest.parent.mkdir(parents=True,exist_ok=True)
+                      os.rename(path,dest)
+                      moved.append((path,dest))
+                  assert os.readlink(root/'current')==current
+                  assert (root/'infra/previous-release.txt').read_text().strip()==previous
+                  assert {p.name for p in (root/'releases').iterdir()}=={active,rollback}
+                  assert {p.name for p in incoming.iterdir()}=={'metrics'}
+                  assert subprocess.run([str(root/'runtimes/node26/node'),str(root/'scripts/check-vivelavita-health.mjs')]).returncode==0
+                  for path in ('/','/robots.txt','/sitemap-search.xml','/sitemap.txt'):
+                      subprocess.check_call(['curl','-fsS','--max-time','30','--resolve','sevelora.eu:443:127.0.0.1','https://sevelora.eu'+path,'-o','/dev/null'])
+                  for unit in ('sexshop.service','sexshop-vivelavita-sync.timer','nginx','lowcost-europa.service'):
+                      assert subprocess.run(['systemctl','is-active','--quiet',unit]).returncode==0
+              except Exception:
+                  for path,dest in reversed(moved):
+                      if dest.exists() and not path.exists():os.rename(dest,path)
+                  raise
+              shutil.rmtree(quarantine)
+              print('FINAL_RELEASE_HYGIENE=PASS releases=2 staging=metrics_only')
+              print('ACTIVE_RELEASE='+current)
+              print('ROLLBACK_RELEASE='+previous)
+              print('PRIVATE_CATALOG_AND_OTHER_PROJECTS=UNCHANGED')
+          PY

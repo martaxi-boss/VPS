@@ -2,7 +2,7 @@ name: Sevelora - compatibilidade multiplataforma real
 on:
   push:
     branches: [main]
-    paths: ['qa/sevelora/webdriver.cjs']
+    paths: ['qa/sevelora/webdriver.cjs', '.github/workflows/sevelora-compatibility.yml']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -157,13 +157,35 @@ jobs:
         run: |
           set -euo pipefail
           export APPIUM_HOME="$RUNNER_TEMP/appium-home"
-          # Warm up the real Safari app on the isolated simulator before attaching Web Inspector.
-          xcrun simctl openurl "$IOS_UUID" "https://sevelora.eu/"
+          # The simulator can time out before Safari is ready. This is only
+          # a warm-up: the mandatory native WebDriver session and navigation
+          # below remain the actual acceptance gate.
+          warmup=0
+          for attempt in 1 2 3; do
+            if xcrun simctl openurl "$IOS_UUID" "https://sevelora.eu/"; then
+              warmup=1
+              break
+            fi
+            sleep 5
+          done
+          if test "$warmup" != 1; then
+            echo '::warning::Simulator warm-up timed out; actual native WebDriver checks still required'
+          fi
           sleep 5
           "$RUNNER_TEMP/appium/node_modules/.bin/appium" --address 127.0.0.1 --port 4723 --log-level info > qa-evidence/appium.log 2>&1 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4723/status && break; sleep 1; done
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4723/status; then ready=1; break; fi
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 1
+          done
+          if test "$ready" != 1; then
+            echo 'APPIUM_NOT_READY'
+            tail -n 50 qa-evidence/appium.log || true
+            exit 1
+          fi
           if ! node qa/sevelora/webdriver.cjs; then
             echo 'NATIVE_IOS_AUTOMATION_FAILED'
             grep -Ei 'error:|failed|xcodebuild|ECONNREFUSED|WebDriverAgent' qa-evidence/appium.log | tail -n 50 || true
