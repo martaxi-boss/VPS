@@ -1,5 +1,8 @@
 name: Sevelora - saude do catalogo ViveLaVita
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/sevelora-vivelavita-inspect.yml]
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -50,4 +53,21 @@ jobs:
           "$ROOT/runtimes/node26/node" "$ROOT/scripts/check-vivelavita-health.mjs"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/)" = 200
           echo SEVELORA_HEALTH=PASS
+          python3 - <<'PYLOG'
+          import collections, json, pathlib, re
+          path=pathlib.Path('/var/log/nginx/sevelora.access.log')
+          assert path.is_file(), 'Sevelora access log missing'
+          counts=collections.Counter()
+          samples=collections.deque(maxlen=12)
+          for line in collections.deque(path.open(errors='replace'), maxlen=100000):
+              match=re.search(r'"(?:GET|HEAD) (/sitemap\.(?:xml|txt))(?:\?[^ ]*)? HTTP/[^"]+" (\d{3}) ',line)
+              if not match: continue
+              endpoint, status=match.groups()
+              identity='googlebot-ua' if 'googlebot' in line.lower() else 'other-ua'
+              counts[(endpoint,status,identity)]+=1
+              samples.append({'time':line[:20], 'path':endpoint,'status':status,'ua_group':identity})
+          print('SITEMAP_HTTP_STATUS_COUNTS='+json.dumps([{'path':p,'status':s,'ua_group':u,'requests':n} for (p,s,u),n in sorted(counts.items())],sort_keys=True))
+          print('SITEMAP_RECENT_REQUESTS='+json.dumps(list(samples),sort_keys=True))
+          print('UA_IS_NOT_VERIFIED_GOOGLEBOT=TRUE')
+          PYLOG
           REMOTE
