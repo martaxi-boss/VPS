@@ -1,0 +1,58 @@
+name: Low Cost Europa - publicar correcao de fotografias
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-images-deploy.yml','qa/lowcost/images-deploy.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-images-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require exact protected main CI and source browser QA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for n in $(seq 1 120); do
+            pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/310)"
+            test "$(jq -r '.head.sha' <<< "$pr")" = 39caa34b54ec7498e1dd44e0f516a61077652079
+            if jq -e '.merged==true' <<< "$pr" >/dev/null; then
+              target="$(jq -r '.merge_commit_sha' <<< "$pr")"
+              [[ "$target" =~ ^[0-9a-f]{40}$ ]]
+              gh api repos/martaxi-boss/lowcost-europa/branches/main | jq -e --arg sha "$target" '.protected and .commit.sha==$sha' >/dev/null
+              runs="$(gh api "repos/martaxi-boss/lowcost-europa/actions/runs?head_sha=$target&event=push&per_page=50")"
+              if jq -e '[.workflow_runs[]|select(.name=="CI" and .conclusion=="success")]|length>0' <<< "$runs" >/dev/null &&
+                 jq -e '[.workflow_runs[]|select(.name=="Final audit evidence" and .conclusion=="success")]|length>0' <<< "$runs" >/dev/null &&
+                 jq -e '[.workflow_runs[]|select(.name=="Source storefront browser QA" and .conclusion=="success")]|length>0' <<< "$runs" >/dev/null; then
+                echo "TARGET=$target" >> "$GITHUB_ENV"
+                echo "EXACT_PROTECTED_MAIN_AND_BROWSER_CI=PASS $target"
+                exit 0
+              fi
+              if jq -e '[.workflow_runs[]|select((.name=="CI" or .name=="Final audit evidence" or .name=="Source storefront browser QA") and .conclusion=="failure")]|length>0' <<< "$runs" >/dev/null; then exit 8; fi
+            elif jq -e '.state=="closed"' <<< "$pr" >/dev/null; then
+              echo 'PR_CLOSED_WITHOUT_MERGE'; exit 9
+            fi
+            sleep 10
+          done
+          echo 'PROTECTED_MERGE_OR_CI_NOT_CONFIRMED'; exit 10
+      - name: Atomically publish approved image script and gracefully reload Django
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
+          test -n "$SSHPASS"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15 ubuntu@146.59.145.3 "sudo -n bash -s -- $TARGET" < qa/lowcost/images-deploy.sh

@@ -3,20 +3,23 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/lowcost-compatibility.yml'
       - 'qa/lowcost/compatibility-common.cjs'
       - 'qa/lowcost/playwright.cjs'
       - 'qa/lowcost/webdriver.cjs'
       - 'qa/lowcost/android.sh'
+  workflow_run:
+    workflows: ['Low Cost Europa - publicar correcao de fotografias']
+    types: [completed]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: lowcost-compatibility-${{ github.event_name }}
+  group: lowcost-compatibility-push
   # A newer compatibility revision supersedes an obsolete in-flight audit.
   cancel-in-progress: true
 jobs:
   desktop:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -71,6 +74,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   macos-safari:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -99,6 +103,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   ios-safari:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -176,6 +181,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   android-chrome:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
