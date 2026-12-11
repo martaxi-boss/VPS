@@ -38,6 +38,22 @@
           "/",
           "/catalogo"
         ]
+      },
+      "pagination": {
+        "paths": [
+          "/catalogo",
+          "/categoria/estimuladores",
+          "/categoria/anal",
+          "/categoria/masturbadores",
+          "/categoria/aneis",
+          "/categoria/casais",
+          "/categoria/bem-estar",
+          "/categoria/massagem",
+          "/categoria/feromonas",
+          "/categoria/lingerie"
+        ],
+        "query_parameter": "pagina",
+        "max_pages": 60
       }
     }
   ]

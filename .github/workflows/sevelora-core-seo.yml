@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: martaxi-boss/Core-sites
-          ref: efe1472bf38f1f386bd5036c3c603472a07c1fb5
+          ref: 8079d93c8def210d4a3e06183144667ae2888b82
           path: .seo-core
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -32,7 +32,7 @@ jobs:
           python-version: '3.12'
       - name: Validate approved core and external site configuration
         env:
-          CORE_SHA: efe1472bf38f1f386bd5036c3c603472a07c1fb5
+          CORE_SHA: 8079d93c8def210d4a3e06183144667ae2888b82
           PYTHONPATH: ${{ github.workspace }}/.seo-core
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
@@ -53,6 +53,42 @@ jobs:
           python -m growth_engine.cli --config qa/sevelora/seo-site.json --audit-dir reports --out reports || status=1
           python -m growth_engine.live_seo_qa --config qa/sevelora/seo-site.json --out reports || status=1
           exit "$status"
+      - name: Summarize public audit evidence without claiming index coverage
+        if: always()
+        run: |
+          python - <<'PY'
+          import collections,json,pathlib,os
+          path=pathlib.Path('reports/sevelora.json')
+          if not path.is_file():
+              raise SystemExit('Missing public crawl evidence')
+          report=json.loads(path.read_text())
+          findings=collections.Counter((row['level'],row['problem']) for row in report['findings'])
+          severity=collections.Counter(row['level'] for row in report['findings'])
+          links=report.get('link_audit',{})
+          evidence={'sitemap_urls':report['sitemap_urls'],'pages_scanned':report['pages_scanned'],
+              'partial_scan':report['partial_scan'],'severity':dict(severity),'link_audit':links,
+              'pages_with_missing_alt':sum(p.get('missing_image_alt',0)>0 for p in report['page_signals']),
+              'pages_with_explicit_empty_alt':sum(p.get('empty_image_alt',0)>0 for p in report['page_signals'])}
+          print('SEO_EVIDENCE='+json.dumps(evidence,sort_keys=True))
+          for (level,problem),n in sorted(findings.items()):
+              print('SEO_FINDING='+json.dumps({'level':level,'problem':problem,'count':n},ensure_ascii=False))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
+              summary.write('## Sevelora: auditoria SEO publica\n\n')
+              summary.write('| Indicador | Valor |\n|---|---:|\n')
+              for k,v in [('Paginas sitemap',report['sitemap_urls']),('Paginas auditadas',report['pages_scanned']),
+                  ('Paginas de paginacao auditadas',links.get('pages_scanned',0)),
+                  ('Erros criticos',severity['critical']),('Problemas importantes',severity['important']),
+                  ('Oportunidades',severity['opportunity']),('Paginas com ALT ausente',evidence['pages_with_missing_alt']),
+                  ('Paginas com ALT explicitamente vazio',evidence['pages_with_explicit_empty_alt'])]:
+                  summary.write(f'| {k} | {v} |\n')
+              summary.write('\nALT vazio exige contexto semantico; nao equivale a atributo ausente. Indexacao efetiva e ranking exigem Search Console.\n')
+              if findings:
+                  summary.write('\n| Gravidade | Apontamento | Quantidade |\n|---|---|---:|\n')
+                  for (level,problem),n in sorted(findings.items()):
+                      summary.write(f'| {level} | {problem} | {n} |\n')
+          if report['partial_scan'] or links.get('complete') is not True:
+              raise SystemExit('Incomplete public sitemap or pagination evidence')
+          PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
