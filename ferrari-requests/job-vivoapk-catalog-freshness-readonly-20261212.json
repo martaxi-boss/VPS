@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-catalog-freshness-readonly-20261212",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import datetime,hashlib,json,subprocess\\nfrom pathlib import Path\\nN=Path('/srv/projects/Vivoapk/connector-native/vivoapk')\\ndef run(a,t=15):return subprocess.run(a,capture_output=True,text=True,timeout=t,cwd='/tmp')\\ndef sql(q):\\n    p=run(['runuser','-u','vivoapk','--','env','PGOPTIONS=-c default_transaction_read_only=on -c search_path=vivoapk_native -c statement_timeout=12000','psql','-X','-w','-qAt','-v','ON_ERROR_STOP=1','-h','/var/run/postgresql','-U','vivoapk','-d','vivoapk','-c',q],18)\\n    if p.returncode!=0:return {'available':False}\\n    return json.loads(p.stdout)\\nwith N.open('rb') as f: identity=hashlib.file_digest(f,'sha256').hexdigest()\\nres={'scope':'Catalog freshness and aggregate counts only; no URLs, credentials, IDs, stream opens, writes or restarts','active_binary_matches':identity=='284fce68d5233d1a58c13f471a560cf1e30911ff076a4055acd0891243569697','service_active':run(['systemctl','is-active','vivoapk-bridge.service'],8).returncode==0}\\nres['interval']=sql(\\\"SELECT json_build_object('refresh_hours',live_tv_refresh_hours) FROM settings\\\")\\nres['catalogues']=sql(\\\"\\\"\\\"WITH sources AS (SELECT a.id,a.enabled,i.fetched_at,i.checked_at,i.next_try_at,i.failures,coalesce(i.error,'')<>'' AS has_error FROM addons a JOIN iptv_sources i ON i.addon_id=a.id JOIN users u ON a.owner_id=u.id WHERE u.provider_only AND NOT u.is_administrator AND NOT u.is_disabled AND (u.ends_at IS NULL OR u.ends_at>now())), entries AS (SELECT addon_id,count(*) FILTER(WHERE kind='live') AS live_entries,count(DISTINCT group_title) FILTER(WHERE kind='live') AS live_groups FROM vivoapk_iptv_entries WHERE addon_id IN(SELECT id FROM sources) GROUP BY addon_id), cats AS (SELECT addon_id,count(*) AS categories,count(*) FILTER(WHERE enabled) AS enabled_categories FROM iptv_categories WHERE NOT custom AND addon_id IN(SELECT id FROM sources) GROUP BY addon_id) SELECT coalesce(json_agg(json_build_object('enabled',s.enabled,'fetched_at',s.fetched_at,'checked_at',s.checked_at,'next_try_at',s.next_try_at,'failures',s.failures,'has_error',s.has_error,'live_entries',coalesce(e.live_entries,0),'live_groups',coalesce(e.live_groups,0),'categories',coalesce(c.categories,0),'enabled_categories',coalesce(c.enabled_categories,0)) ORDER BY s.fetched_at NULLS FIRST,e.live_entries),'[]'::json) FROM sources s LEFT JOIN entries e ON e.addon_id=s.id LEFT JOIN cats c ON c.addon_id=s.id\\\"\\\"\\\")\\nres['timestamp_utc']=datetime.datetime.now(datetime.timezone.utc).isoformat()\\nres['pass']=res['active_binary_matches'] and res['service_active'] and isinstance(res['catalogues'],list) and isinstance(res['interval'],dict) and 'refresh_hours' in res['interval']\\nprint(json.dumps(res,separators=(',',':')),flush=True)\\nraise SystemExit(0 if res['pass'] else 1)\\n\"],capture_output=True,text=True,timeout=160)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 180000,
+          "idle_timeout_ms": 170000,
+          "limits": {
+            "output_bytes": 12000
+          }
+        }
+      }
+    }
+  ]
+}
