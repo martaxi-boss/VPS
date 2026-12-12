@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - 'ferrari-requests/job-*.json'
+      - '.github/workflows/ferrari-skill-request.yml'
+      - '.github/scripts/validate_vivoapk_audit.py'
+      - '.github/tests/test_vivoapk_audit_result.py'
 
 permissions:
   contents: read
@@ -24,6 +27,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+
+      - name: Test VivoAPK audit receipt validation without VPS access
+        run: python3 -m unittest discover -s .github/tests -p test_vivoapk_audit_result.py -v
 
       - name: Detect one newly added request; historical deletions are audit-only
         id: new_request
@@ -129,6 +135,10 @@ jobs:
             exit "$engine_exit"
           fi
           echo 'FERRARI_SKILL_END_TO_END=PASS'
+
+      - name: Require actual VivoAPK audit assertion success
+        if: steps.new_request.outputs.execute == 'true'
+        run: python3 .github/scripts/validate_vivoapk_audit.py "$RUNNER_TEMP/ferrari-job.json" "$RUNNER_TEMP/ferrari-response.zip"
 
       - name: Preserve returned Ferrari files as GitHub Actions artifact
         if: always() && steps.new_request.outputs.execute == 'true'
