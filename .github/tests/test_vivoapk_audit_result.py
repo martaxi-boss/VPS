@@ -1,4 +1,3 @@
-import copy
 import io
 import json
 from pathlib import Path
@@ -14,7 +13,7 @@ TOOL = 'capture_process_scenario'
 
 class AuditResultTests(unittest.TestCase):
     def setUp(self):
-        self.job = {'id': 'vivoapk-fresh-readonly-audit-test', 'kind': 'rea-mcp',
+        self.job = {'id': 'vivoapk-postinstall-readonly-test', 'kind': 'rea-mcp',
                     'mcp_requests': [{'method': 'tools/call', 'params': {'name': TOOL}}]}
         self.report = {'id': self.job['id'], 'kind': 'rea-mcp', 'status': 'completed', 'operation': 'rea-mcp'}
         self.n = {'exit': {'code': 0, 'signal': 0, 'reason': 'exited'}, 'truncated': False,
@@ -124,6 +123,77 @@ class AuditResultTests(unittest.TestCase):
 
     def test_non_audit_vivoapk_unchanged(self):
         self.assertFalse(in_scope({'id': 'vivoapk-native-install', 'kind': 'rea-mcp'}))
+
+
+    def full_audit(self, checks=None, scope='VivoAPK fresh read-only integrity, hygiene and resources audit', canonical_id=True):
+        if canonical_id:
+            self.job['id'] = 'vivoapk-fresh-readonly-audit-test'
+            self.report['id'] = self.job['id']
+        # The contract is deliberately stated independently of the validator.
+        if checks is None:
+            checks = dict.fromkeys((
+                'active_binary_exact',
+                'canonical_root',
+                'catalogue_and_pg_role_readonly',
+                'local_public_https_identity',
+                'native_web_exact_strict_anchors',
+                'nginx_active',
+                'no_git_checkout',
+                'no_old_paths_units_aliases_staging',
+                'old_pink_services_inactive',
+                'postgresql_active',
+                'resource_inventory',
+                'rollback_0452f6d',
+                'rollback_937214b',
+                'rollback_a5510e5',
+                'rollback_ad8e7e5',
+                'rollback_b4e981e',
+                'rollback_ca49164',
+                'rollback_e0e3826',
+                'rollback_e3bbd2a',
+                'vivoapk_active',
+            ), True)
+        self.n['frames'] = [{'sequence': 0, 'data': json.dumps({'scope': scope, 'pass': True, 'checks': checks})}]
+        return checks
+
+    def test_complete_physical_contract_passes(self):
+        self.full_audit()
+        self.assertEqual(self.verify(), 1)
+
+    def test_each_of_twenty_missing_mandatory_checks_fails(self):
+        all_checks = self.full_audit()
+        self.assertEqual(len(all_checks), 20)
+        for missing in all_checks:
+            with self.subTest(missing=missing):
+                checks = dict(all_checks)
+                del checks[missing]
+                self.full_audit(checks)
+                with self.assertRaisesRegex(InvalidAudit, 'missing mandatory physical checks: ' + missing):
+                    self.verify()
+
+    def test_successful_unrelated_checks_cannot_replace_physical_web(self):
+        checks = self.full_audit()
+        del checks['native_web_exact_strict_anchors']
+        checks['public_https_only'] = True
+        self.full_audit(checks)
+        with self.assertRaisesRegex(InvalidAudit, 'native_web_exact_strict_anchors'):
+            self.verify()
+
+    def test_additional_successful_checks_allowed(self):
+        checks = self.full_audit()
+        checks['additional_diagnostic'] = True
+        self.full_audit(checks)
+        self.assertEqual(self.verify(), 1)
+
+    def test_full_audit_wrong_scope_fails(self):
+        self.full_audit(scope='unrelated limited audit')
+        with self.assertRaisesRegex(InvalidAudit, 'canonical audit scope mismatch'):
+            self.verify()
+
+    def test_full_audit_scope_enforced_even_with_historical_id(self):
+        self.full_audit({'binary': True}, canonical_id=False)
+        with self.assertRaisesRegex(InvalidAudit, 'missing mandatory physical checks'):
+            self.verify()
 
 if __name__ == '__main__':
     unittest.main()

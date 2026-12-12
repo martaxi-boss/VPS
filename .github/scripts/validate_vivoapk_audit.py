@@ -1,5 +1,4 @@
 """Verify the VivoAPK audit assertion, not just Ferrari transport success."""
-import io
 import json
 import sys
 import zipfile
@@ -7,6 +6,33 @@ from pathlib import Path
 
 MAX_MEMBER = 16 * 1024 * 1024
 TOOL = 'capture_process_scenario'
+
+# Contract of the canonical full read-only audit, derived from receipt 16636509394.
+# Other bounded historical VivoAPK audits retain their original contract.
+FULL_AUDIT_SCOPE = 'VivoAPK fresh read-only integrity, hygiene and resources audit'
+FULL_AUDIT_PREFIX = 'vivoapk-fresh-readonly-audit-'
+FULL_AUDIT_CHECKS = frozenset({
+    'active_binary_exact',
+    'canonical_root',
+    'catalogue_and_pg_role_readonly',
+    'local_public_https_identity',
+    'native_web_exact_strict_anchors',
+    'nginx_active',
+    'no_git_checkout',
+    'no_old_paths_units_aliases_staging',
+    'old_pink_services_inactive',
+    'postgresql_active',
+    'resource_inventory',
+    'rollback_0452f6d',
+    'rollback_937214b',
+    'rollback_a5510e5',
+    'rollback_ad8e7e5',
+    'rollback_b4e981e',
+    'rollback_ca49164',
+    'rollback_e0e3826',
+    'rollback_e3bbd2a',
+    'vivoapk_active',
+})
 
 class InvalidAudit(ValueError):
     pass
@@ -75,6 +101,10 @@ def inspect(job, archive):
         require(isinstance(audit, dict) and audit.get('pass') is True, 'audit verdict is not PASS')
         checks = audit.get('checks')
         require(isinstance(checks, dict) and bool(checks) and all(value is True for value in checks.values()), 'audit has missing or failed checks')
+        if job['id'].startswith(FULL_AUDIT_PREFIX) or audit.get('scope') == FULL_AUDIT_SCOPE:
+            require(audit.get('scope') == FULL_AUDIT_SCOPE, 'canonical audit scope mismatch')
+            missing = FULL_AUDIT_CHECKS.difference(checks)
+            require(not missing, 'missing mandatory physical checks: ' + ', '.join(sorted(missing)))
     return captures
 
 def validate(job_path, zip_path):
