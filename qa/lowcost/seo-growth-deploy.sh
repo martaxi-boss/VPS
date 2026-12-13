@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 022
 TARGET="$1"
 [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
-BASELINE=2989a5b6605061ed5f5395f88d523e53aa1089c1
+BASELINE=88c1eb57552c1822c83b77ee54298c4239a0f038
 ROOT=/srv/projects/lowcost-europa
 ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
 METRICS="$ROOT/.local-metrics"
@@ -23,11 +23,9 @@ test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
 g fetch --quiet --prune --no-tags origin
 test "$(g rev-parse origin/main)" = "$TARGET"
 g merge-base --is-ancestor "$BASELINE" "$TARGET"
-profile_only=1
 while IFS= read -r path; do
   case "$path" in
-    PROJECT_STATE.md|docs/operations/seo-market-profile.json|.github/workflows/ci.yml|.github/workflows/source-storefront-browser-qa.yml) ;;
-    apps/storefront/views.py|apps/storefront/seo_editorial.py|apps/storefront/tests/test_seo_editorial_pt.py) profile_only=0 ;;
+    apps/integrations/aliexpress/client.py|apps/integrations/tests/test_aliexpress_safety.py|docs/integrations/aliexpress.md|.github/workflows/source-storefront-browser-qa.yml) ;;
     *) echo "UNEXPECTED_DEPLOY_PATH=$path"; exit 13 ;;
   esac
 done < <(g diff --name-only "$BASELINE" "$TARGET")
@@ -36,35 +34,6 @@ test "$APPUSER" = le001_1789265592
 APP_PID="$(systemctl show lowcost-europa.service -p MainPID --value)"
 ENV_SHA="$(sha256sum "$ENVFILE" | awk '{print $1}')"
 for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer; do systemctl is-active --quiet "$u"; done
-# A verified profile/CI/documentation-only release cannot affect the live application.
-# No runtime reload, database mutation, or private-metric regeneration is necessary.
-if test "$profile_only" = 1; then
-  test "$APP_PID" -gt 0
-  g show "$TARGET:docs/operations/seo-market-profile.json" | python3 -c 'import json,sys; s=json.load(sys.stdin)["sites"]; assert len(s)==1 and s[0]["id"]=="lowcost-europa" and s[0]["gsc_country"]=="prt" and s[0]["editorial_path_prefixes"]==["/pt/"]'
-  curl -fsS --max-time 15 https://www.lowcost-europa.eu/health/ready/ >/dev/null
-  rollback_profile(){
-    code=$?
-    trap - ERR
-    if test "$BEFORE" != "$TARGET" && test "$(g rev-parse HEAD)" = "$TARGET" && test -z "$(g status --porcelain=v1 --untracked-files=all)"; then
-      g reset --keep "$BEFORE"
-    fi
-    echo "LOWCOST_SEO_PROFILE_ALIGNMENT_FAILED=$code"
-    exit "$code"
-  }
-  trap rollback_profile ERR
-  g merge --ff-only "$TARGET"
-  test "$(g rev-parse HEAD)" = "$TARGET"
-  test "$(g rev-parse origin/main)" = "$TARGET"
-  test -z "$(g status --porcelain=v1 --untracked-files=all)"
-  test "$(sha256sum "$ENVFILE" | awk '{print $1}')" = "$ENV_SHA"
-  test "$(systemctl show lowcost-europa.service -p MainPID --value)" = "$APP_PID"
-  curl -fsS --max-time 15 https://www.lowcost-europa.eu/health/ready/ >/dev/null
-  for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer; do systemctl is-active --quiet "$u"; done
-  trap - ERR
-  echo "LOWCOST_SEO_PROFILE_ALIGNMENT=PASS commit=$TARGET"
-  echo "LOWCOST_RUNTIME_UNCHANGED=PASS"
-  exit 0
-fi
 # Verify latest database recovery archive without printing its contents.
 python3 - <<'PYBACKUP'
 from pathlib import Path
@@ -91,9 +60,6 @@ verify_ready(){
   done
   return 1
 }
-# Private report staged alongside the existing report; do not modify it until validated.
-STAGED=$(mktemp "$METRICS/.seo-trend-XXXXXX")
-trap 'rm -f -- "$STAGED"' EXIT
 rollback(){
   result=$?
   trap - ERR
@@ -114,21 +80,44 @@ runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py check
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py makemigrations --check --dry-run
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py migrate --check
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" -m pip check
-python3 -m apps.catalog.services.search_referral_metrics --log-dir /var/log/nginx --output "$STAGED"
-chown "$APPUSER:$APPUSER" "$STAGED"
-chmod 600 "$STAGED"
-runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - "$STAGED" <<'PYREPORT'
+# Exercise only synthetic upstream responses and an isolated temporary runtime directory.
+runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PYCOOLDOWN'
+from email.message import Message
 from pathlib import Path
-import sys
-from apps.catalog.services.search_referral_metrics import read_private_report
-r=read_private_report(Path(sys.argv[1]))
-assert r is not None and r['trend'] is not None
-assert len(r['trend']['landings'])==7
-print('SEO_PRIVATE_TREND_VALIDATED=PASS')
-PYREPORT
+from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
+from apps.integrations.aliexpress.client import AliExpressClient
+from apps.integrations.aliexpress.config import AliExpressConfig
+from apps.integrations.aliexpress.exceptions import AliExpressRateLimitError
+
+clock={"now":1000.0}
+calls=[]
+def opener(*args,**kwargs):
+    calls.append(1)
+    headers=Message()
+    headers["Retry-After"]="120"
+    raise HTTPError("https://example.invalid",429,"synthetic",headers,None)
+with TemporaryDirectory() as tmp:
+    cfg=AliExpressConfig(app_key="synthetic",app_secret="synthetic",tracking_id="synthetic",
+                         min_interval_seconds=0,max_retry_after_seconds=5)
+    opts=dict(opener=opener,sleeper=lambda _:None,wall_clock=lambda:clock["now"],
+              lock_path=str(Path(tmp)/"lock"),cadence_path=str(Path(tmp)/"cadence"))
+    first=AliExpressClient(cfg,**opts)
+    second=AliExpressClient(cfg,**opts)
+    for client in (first,second):
+        try:
+            client._call("synthetic.method")
+        except AliExpressRateLimitError:
+            pass
+        else:
+            raise AssertionError("Expected explicit provider cooldown")
+    assert len(calls)==1 and second.last_call_metrics.attempts==0
+    assert Path(first._cooldown_path).read_text()=="1120.000000"
+print("LOWCOST_PROVIDER_COOLDOWN_SYNTHETIC=PASS")
+PYCOOLDOWN
 systemctl reload lowcost-europa.service
 verify_ready
-# Check public content and all original sitemap routes before swapping the report.
+# Check public content and all original sitemap routes after reloading the application.
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PYSEO'
 from html.parser import HTMLParser
 from urllib.request import urlopen
@@ -184,9 +173,5 @@ test -z "$(g status --porcelain=v1 --untracked-files=all)"
 test "$(sha256sum "$ENVFILE" | awk '{print $1}')" = "$ENV_SHA"
 test "$(systemctl show lowcost-europa.service -p MainPID --value)" = "$APP_PID"
 for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer; do systemctl is-active --quiet "$u"; done
-# Atomic update only after all deploy gates; older schema remains valid until this point.
-test ! -L "$REPORT"
-mv -f -- "$STAGED" "$REPORT"
 trap - ERR
-echo "LOWCOST_SEO_DEPLOY=PASS commit=$TARGET"
-echo "LOWCOST_PRIVATE_TREND_PUBLISHED=PASS"
+echo "LOWCOST_PROVIDER_COOLDOWN_DEPLOY=PASS commit=$TARGET"
