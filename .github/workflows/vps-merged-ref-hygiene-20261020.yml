@@ -9,6 +9,8 @@ on:
       - 'ops/tests/test_vps_merged_ref_hygiene_20261020.py'
       - 'ops/vps_legacy_path_inventory.py'
       - 'ops/tests/test_vps_legacy_path_inventory.py'
+      - 'ops/vps_verified_residual_repair.py'
+      - 'ops/tests/test_vps_verified_residual_repair.py'
   push:
     branches: [main]
     paths:
@@ -17,6 +19,8 @@ on:
       - 'ops/tests/test_vps_merged_ref_hygiene_20261020.py'
       - 'ops/vps_legacy_path_inventory.py'
       - 'ops/tests/test_vps_legacy_path_inventory.py'
+      - 'ops/vps_verified_residual_repair.py'
+      - 'ops/tests/test_vps_verified_residual_repair.py'
 permissions: {}
 concurrency:
   group: vps-one-time-merged-ref-hygiene-20261020
@@ -38,6 +42,7 @@ jobs:
         run: |
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_vps_merged_ref_hygiene_20261020.py -v
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_vps_legacy_path_inventory.py -v
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_vps_verified_residual_repair.py -v
       - name: Read-only legacy branch retirement plan
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -103,6 +108,31 @@ jobs:
               f.write("held_refs=" + json.dumps(held, separators=(",", ":")) + "\n")
               f.write("inventory_ok=yes\n")
           PY
+      - name: Apply exact guarded bot alignment and archive only verified inactive legacy paths
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Combine the already reviewed local Python modules in memory. The
+          # remote receives no file writes outside the explicitly guarded repair.
+          python3 - <<'PY' > "$RUNNER_TEMP/verified-residual-repair.py"
+          from pathlib import Path
+          inventory = Path("ops/vps_legacy_path_inventory.py").read_text()
+          repair = Path("ops/vps_verified_residual_repair.py").read_text()
+          print("import sys, types")
+          print("module = types.ModuleType('vps_legacy_path_inventory')")
+          print("sys.modules[module.__name__] = module")
+          print("exec(compile(" + repr(inventory) + ", '<inventory>', 'exec'), module.__dict__)")
+          print("exec(compile(" + repr(repair) + ", '<repair>', 'exec'))")
+          PY
+          sshpass -e ssh -T -o StrictHostKeyChecking=yes \
+            -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps-legacy-audit-known-hosts" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=20 \
+            ubuntu@146.59.145.3 'sudo -n python3 -' \
+            < "$RUNNER_TEMP/verified-residual-repair.py"
   retire-verified-legacy-refs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'martaxi-boss/VPS'
     needs: [read-only-certification, live-path-inventory]

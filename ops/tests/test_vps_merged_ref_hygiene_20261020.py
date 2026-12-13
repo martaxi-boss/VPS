@@ -65,6 +65,17 @@ class RetirementTests(unittest.TestCase):
                 self.assertEqual(self.decision(b=branch(name, OTHER), snapshot={name: sha}),
                                  "outside_snapshot_or_changed")
 
+    def test_retired_rea_exact_ref_only_and_live_reference_wins(self):
+        name = h.RETIRED_REA
+        sha = h.SNAPSHOT[name]
+        b = branch(name, sha)
+        self.assertEqual(self.decision(b=b, snapshot={name: sha}, timestamp=h.CUTOFF + 1),
+                         "archive_retired_rea")
+        self.assertEqual(self.decision(b=b, snapshot={name: sha}, referenced=[name]),
+                         "referenced")
+        self.assertEqual(self.decision(b=branch(name, OTHER), snapshot={name: sha}),
+                         "outside_snapshot_or_changed")
+
     def test_active_referenced_and_open_pr_are_preserved(self):
         self.assertEqual(self.decision(used=[NAME]), "active")
         self.assertEqual(self.decision(active=[NAME]), "active")
