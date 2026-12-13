@@ -7,11 +7,10 @@ Legacy directories are moved intact to the existing private infrastructure
 archive only when the audited consumer checks, filesystem and mount gates
 allow. The installed global PM2 package is not a cache or migration folder.
 """
-import ast
 import fcntl
-import hmac
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -23,7 +22,7 @@ import vps_legacy_path_inventory as inv
 
 BOT = Path("/srv/projects/iptvpn-bot")
 BOT_OLD = "6d26ea34a5843dae1e3d48e276ad05b54f614d1b"
-BOT_MAIN = "a5b4861af910e92763ab435cf8812cb856d4d700"
+BOT_MAIN = "bc6e4a6cd540818c96a906572a9d099d17321829"
 BOT_UNIT = "pm2-iptvpn-bot.service"
 ARCHIVE = Path("/srv/projects/VPS/archive")
 ARCHIVE_TARGET = ARCHIVE / "legacy-paths-20261213"
@@ -36,11 +35,11 @@ SOURCE_NAMES = {".gitignore", ".env.example", "main.py", "ecosystem.config.js",
                 "start_idiomas.json", "testar_agora.py", "testar_post.py",
                 "traducoes.json", "deploy/systemd/pm2-iptvpn-bot.service",
                 "docs/VPS_INSTALLATION.md", "scripts/home-cleanup.sh",
-                "scripts/pm2-start-all.sh"}
+                "scripts/pm2-start-all.sh", ".github/workflows/source-ci.yml"}
 EXPECTED_CHANGES = {".gitignore", "ecosystem.config.js", "start.sh", "stop.sh",
                     "scripts/home-cleanup.sh", "scripts/pm2-start-all.sh"}
-REPAIR_NAMES = {".gitignore", "main.py", "deploy/systemd/pm2-iptvpn-bot.service",
-                "docs/VPS_INSTALLATION.md"}
+REPAIR_NAMES = {".gitignore", "deploy/systemd/pm2-iptvpn-bot.service",
+                "docs/VPS_INSTALLATION.md", ".github/workflows/source-ci.yml"}
 
 
 class Blocked(RuntimeError):
@@ -75,67 +74,10 @@ def active(unit):
 
 def pid(unit):
     v = run(["systemctl", "show", unit, "-p", "MainPID", "--value"]).stdout.strip()
-    require(v.isdigit() and int(v) > 0, "missing_service_pid")
+    # PostgreSQL's umbrella unit is active/exited (MainPID=0); the actual
+    # cluster readiness is checked independently by pg_isready.
+    require(v.isdigit() and (int(v) > 0 or unit == "postgresql"), "missing_service_pid")
     return v
-
-
-def token_assignment(tree):
-    found = [n for n in tree.body if isinstance(n, ast.AnnAssign)
-             and isinstance(n.target, ast.Name) and n.target.id == "TOKEN_DO_BOT"]
-    require(len(found) == 1, "unexpected_token_assignment")
-    return found[0]
-
-
-def credential_equivalence(before, after):
-    """Return old secret and env key in memory only, after exact AST equivalence."""
-    old, new = ast.parse(before), ast.parse(after)
-    a, b = token_assignment(old), token_assignment(new)
-    require(isinstance(a.value, ast.Constant) and isinstance(a.value.value, str)
-            and bool(a.value.value), "unexpected_old_token_form")
-    v = b.value
-    require(isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute)
-            and v.func.attr == "strip" and not v.args and not v.keywords,
-            "unexpected_new_token_form")
-    c = v.func.value
-    require(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
-            and c.func.attr == "get" and isinstance(c.func.value, ast.Attribute)
-            and c.func.value.attr == "environ" and isinstance(c.func.value.value, ast.Name)
-            and c.func.value.value.id == "os" and len(c.args) == 2 and not c.keywords
-            and isinstance(c.args[0], ast.Constant) and isinstance(c.args[0].value, str)
-            and isinstance(c.args[1], ast.Constant) and c.args[1].value == "",
-            "unexpected_new_environment_binding")
-    secret, key = a.value.value, c.args[0].value
-    require(key.isidentifier(), "invalid_env_key")
-    a.value = ast.Constant(value=None)
-    b.value = ast.Constant(value=None)
-    imports = [n for n in new.body if isinstance(n, ast.Import)
-               and len(n.names) == 1 and n.names[0].name == "os" and n.names[0].asname is None]
-    require(len(imports) == 1, "unexpected_os_import")
-    new.body.remove(imports[0])
-    require(ast.dump(old, include_attributes=False) == ast.dump(new, include_attributes=False),
-            "unrelated_python_changes")
-    return secret.encode(), key.encode()
-
-
-def live_env_matches(secret, key):
-    """Only boolean result and candidate count; never print env values."""
-    candidates = []
-    for proc in Path("/proc").iterdir():
-        if not proc.name.isdecimal():
-            continue
-        try:
-            cwd = Path(os.readlink(proc / "cwd"))
-            if cwd != BOT and BOT not in cwd.parents:
-                continue
-            args = (proc / "cmdline").read_bytes().split(b"\0")
-            if not any(a == b"main.py" or a.endswith(b"/iptvpn-bot/main.py") for a in args):
-                continue
-            env = (proc / "environ").read_bytes().split(b"\0")
-            vals = [v[len(key)+1:] for v in env if v.startswith(key + b"=")]
-            candidates.append(len(vals) == 1 and hmac.compare_digest(vals[0].strip(), secret))
-        except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
-            continue
-    return len(candidates), bool(candidates) and all(candidates)
 
 
 def tracked_tree(sha):
@@ -191,6 +133,15 @@ def align_bot():
         raise Blocked("bot_root_unavailable")
     require(active(BOT_UNIT), "bot_service_inactive")
     service_pid = pid(BOT_UNIT)
+    # The private repo's new main was validated by its own source CI.
+    # Use only the VPS's existing configured origin authentication.
+    origin = git("config", "--get", "remote.origin.url").stdout.strip()
+    require(re.fullmatch(rb"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)martaxi-boss/iptvpn-bot(?:\.git)?/?", origin) is not None,
+            "unexpected_bot_origin")
+    if git_text("rev-parse", "refs/remotes/origin/main") != BOT_MAIN:
+        require(git("fetch", "--quiet", "--no-tags", "origin",
+                    "main:refs/remotes/origin/main", check=False).returncode == 0,
+                "existing_origin_fetch_failed")
     require(git_text("rev-parse", "refs/remotes/origin/main") == BOT_MAIN,
             "cached_main_changed")
     current = git_text("rev-parse", "HEAD")
@@ -211,16 +162,14 @@ def align_bot():
             "retired_scripts_still_present")
     mismatch = {n for n, item in target.items() if not identity(n, item)}
     require(mismatch == REPAIR_NAMES, "unexpected_main_tree_mismatches")
-    require(identity("main.py", old["main.py"]), "local_python_differs_from_old_commit")
+    # The private GitHub main now preserves the exact installed guard.
+    # No credential parsing, env reads or Python source changes are necessary.
+    require(identity("main.py", old["main.py"]) and identity("main.py", target["main.py"]),
+            "installed_python_not_byte_identical")
     require(ignore_patterns((BOT / ".gitignore").read_bytes()).issubset(
             ignore_patterns(blob(".gitignore", BOT_MAIN))), "local_ignore_rules_not_in_main")
-    require(not any(os.path.lexists(BOT / n) for n in REPAIR_NAMES - {".gitignore", "main.py"}),
+    require(not any(os.path.lexists(BOT / n) for n in REPAIR_NAMES - {".gitignore"}),
             "new_file_collision")
-    secret, key = credential_equivalence((BOT / "main.py").read_bytes(),
-                                         blob("main.py", BOT_MAIN))
-    count, matches = live_env_matches(secret, key)
-    require(matches, "live_private_configuration_not_equivalent")
-    del secret, key
     unit = Path("/etc/systemd/system/" + BOT_UNIT)
     require(unit.is_file() and unit.read_bytes() == blob("deploy/systemd/" + BOT_UNIT, BOT_MAIN),
             "installed_unit_differs_from_target")
@@ -229,8 +178,8 @@ def align_bot():
     if local_sha and local_sha != BOT_MAIN:
         require(git("merge-base", "--is-ancestor", local_sha, BOT_MAIN, check=False).returncode == 0,
                 "local_main_not_ancestor")
-    # Keep only an in-memory rollback of two known existing source files.
-    # The previous code also remains at its original private Git commit.
+    # Only metadata, ignore rules, and non-runtime templates are updated.
+    # The live Python and startup scripts must already match exactly.
     saved = {}
     created = []
     created_dirs = []
@@ -274,8 +223,8 @@ def align_bot():
                 "git_readback_failed")
         require(pid(BOT_UNIT) == service_pid and active(BOT_UNIT), "bot_runtime_changed_after")
         return {"status": "ALIGNED", "head": BOT_MAIN, "tracked_clean": True,
-                "same_service_pid": True, "private_env_equivalent": True,
-                "python_processes_verified": count, "changed_source_files": len(REPAIR_NAMES)}
+                "same_service_pid": True, "runtime_source_unchanged": True,
+                "changed_nonruntime_files": len(REPAIR_NAMES)}
     except Exception:
         if index_updated:
             git("symbolic-ref", "HEAD", old_ref)
@@ -329,6 +278,7 @@ def archive_legacy(report):
              "pm2-iptvpn-bot.service", "pm2-telegram-robot-leads.service")
     require(all(active(u) for u in units), "protected_service_inactive")
     before = {u: pid(u) for u in units}
+    require(run(["pg_isready", "-q"], check=False).returncode == 0, "postgres_not_ready")
     mounts = run(["findmnt", "-rn", "-o", "TARGET"]).stdout.decode().splitlines()
     for raw in OLD_DIRS:
         p = Path(raw)
@@ -357,7 +307,8 @@ def archive_legacy(report):
         try:
             require(not os.path.lexists(p) and dest.stat().st_ino == old.st_ino
                     and dest.stat().st_dev == old.st_dev, "archive_readback_failed")
-            require(all(active(u) and pid(u) == before[u] for u in units),
+            require(all(active(u) and pid(u) == before[u] for u in units)
+                    and run(["pg_isready", "-q"], check=False).returncode == 0,
                     "protected_service_changed")
             result[raw] = "ARCHIVED_INTACT"
         except Exception:

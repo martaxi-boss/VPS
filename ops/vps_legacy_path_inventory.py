@@ -260,7 +260,7 @@ def focused_inventory():
     """No payloads or credentials leave the host; compare known paths only."""
     base = Path("/srv/projects/iptvpn-bot")
     g = ["git", "--no-optional-locks", "-c", "safe.directory=" + str(base), "-C", str(base)]
-    expected = "a5b4861af910e92763ab435cf8812cb856d4d700"
+    expected = "bc6e4a6cd540818c96a906572a9d099d17321829"
     rc, origin = command(g + ["rev-parse", "--verify", "refs/remotes/origin/main"])
     bot = {"cached_main_matches_reviewed": not rc and origin.decode().strip() == expected}
     # Restrict output to known tracked source names and equality booleans.
@@ -270,7 +270,7 @@ def focused_inventory():
                  "start_idiomas.json", "testar_agora.py", "testar_post.py",
                  "traducoes.json", "deploy/systemd/pm2-iptvpn-bot.service",
                  "docs/VPS_INSTALLATION.md", "scripts/home-cleanup.sh",
-                 "scripts/pm2-start-all.sh"}
+                 "scripts/pm2-start-all.sh", ".github/workflows/source-ci.yml"}
     code, raw = command(g + ["diff", "--name-only", "-z", "HEAD", "--"])
     staged, _ = command(g + ["diff", "--cached", "--quiet"])
     bot["diff_readable"] = code == 0

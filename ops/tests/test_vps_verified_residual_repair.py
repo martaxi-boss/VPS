@@ -7,12 +7,10 @@ import vps_verified_residual_repair as r
 
 
 class RepairTests(unittest.TestCase):
-    def test_equivalent_private_config_only(self):
-        before = b'TOKEN_DO_BOT: str = "test-only"\nprint("same")\n'
-        after = b'import os\nTOKEN_DO_BOT: str = os.environ.get("TEST_TOKEN", "").strip()\nprint("same")\n'
-        self.assertEqual(r.credential_equivalence(before, after), (b"test-only", b"TEST_TOKEN"))
-        with self.assertRaises(r.Blocked):
-            r.credential_equivalence(before, after.replace(b'print("same")', b'print("changed")'))
+    def test_runtime_source_is_never_rewritten(self):
+        for name in ("main.py", "start.sh", "stop.sh", "ecosystem.config.js"):
+            self.assertNotIn(name, r.REPAIR_NAMES)
+        self.assertIn(".github/workflows/source-ci.yml", r.REPAIR_NAMES)
 
     def test_ignore_rules_must_be_preserved(self):
         self.assertTrue(r.ignore_patterns(b"# note\n/private/\n").issubset(
