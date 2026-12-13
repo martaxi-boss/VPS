@@ -5,6 +5,9 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-core-seo.yml', 'qa/sevelora/seo-site.json']
   schedule:
     - cron: '37 6 * * 1'
 permissions:
@@ -24,7 +27,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: martaxi-boss/Core-sites
-          ref: e1a3d17e087bd173fd437aa62d9a1270fb3dcc87
+          ref: d4c86fda565360ae6592b4b7f4fb5716b4700d4f
           path: .seo-core
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -32,7 +35,7 @@ jobs:
           python-version: '3.12'
       - name: Validate approved core and external site configuration
         env:
-          CORE_SHA: e1a3d17e087bd173fd437aa62d9a1270fb3dcc87
+          CORE_SHA: d4c86fda565360ae6592b4b7f4fb5716b4700d4f
           PYTHONPATH: ${{ github.workspace }}/.seo-core
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
