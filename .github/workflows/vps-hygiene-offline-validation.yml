@@ -1,13 +1,18 @@
 name: VPS Hygiene Safety Tests
 
 # Purely offline, unprivileged regression tests for cache inventory/deletion
-# boundaries. No VPS SSH secrets, production access, or cleanup commands.
+# boundaries and release syntax. No VPS SSH secrets or production access.
 on:
   pull_request:
     paths:
       - 'ops/vps_hygiene_050.py'
       - 'ops/test_vps_hygiene_050.py'
       - '.github/workflows/vps-hygiene-offline-validation.yml'
+      - '.github/workflows/lowcost-seo-growth-deploy.yml'
+      - 'qa/lowcost/seo-growth-deploy.sh'
+      - '.github/workflows/lowcost-hygiene-alignment.yml'
+      - '.github/workflows/lowcost-post-hygiene-verify.yml'
+      - '.github/workflows/lowcost-compatibility.yml'
 
 permissions:
   contents: read
@@ -25,3 +30,23 @@ jobs:
         run: python3 -m py_compile ops/vps_hygiene_050.py ops/test_vps_hygiene_050.py
       - name: Independent tested cache and symlink boundaries
         run: PYTHONDONTWRITEBYTECODE=1 python3 ops/test_vps_hygiene_050.py -v
+  lowcost-release-syntax:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release syntax offline without secrets
+        run: |
+          bash -n qa/lowcost/seo-growth-deploy.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          source = Path('qa/lowcost/seo-growth-deploy.sh').read_text()
+          blocks = re.findall(r"<<'(?P<name>PY[A-Z]+)'\n(?P<code>.*?)\n(?P=name)\n", source, re.S)
+          assert len(blocks) == 3, 'Expected exactly three embedded Python checks'
+          for name, code in blocks:
+              compile(code, name, 'exec')
+          print('LOWCOST_RELEASE_SYNTAX=PASS')
+          PY
