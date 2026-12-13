@@ -1,26 +1,21 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
+const {webdriverRequest}=require('./webdriver-http.cjs');
 const {snapshot,runSuite,delay}=require('./compatibility-common.cjs');
 const mobile=process.env.QA_IOS==='true';
 const endpoint=process.env.WEBDRIVER_URL||'http://127.0.0.1:4444';
-async function req(method,path,body){
-  const response=await fetch(endpoint+path,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(600000)});
-  const raw=await response.text();
-  let json;
-  try{json=JSON.parse(raw)}catch{throw Error('WebDriver invalid response: '+response.status);}
-  if(!response.ok||json.value?.error)throw Error('WebDriver '+path+' '+(json.value?.message||response.status));
-  return json;
-}
+const req=(method,path,body)=>webdriverRequest(endpoint,method,path,body);
+
 (async()=>{
   await fs.mkdir('qa-evidence',{recursive:true});
   const caps=mobile?{platformName:'iOS',browserName:'Safari','appium:automationName':'XCUITest',
     'appium:udid':process.env.IOS_UUID,'appium:deviceName':process.env.IOS_NAME,
     'appium:platformVersion':process.env.IOS_VERSION,
     'appium:isHeadless':false,'appium:showXcodeLog':true,
-    'appium:wdaStartupRetries':1,'appium:newCommandTimeout':180,'appium:wdaLaunchTimeout':180000,
+    'appium:wdaStartupRetries':1,'appium:newCommandTimeout':180,'appium:wdaLaunchTimeout':600000,
     'appium:webviewConnectTimeout':60000,'appium:webviewConnectRetries':60,
     'appium:enableAsyncExecuteFromHttps':true,
-    'appium:safariInitialUrl':'https://sevelora.eu/'}:{browserName:'safari',acceptInsecureCerts:false};
+    'appium:safariInitialUrl':'https://sevelora.eu/pt/inicio'}:{browserName:'safari',acceptInsecureCerts:false};
   const started=await req('POST','/session',{capabilities:{alwaysMatch:caps}});
   const id=started.value?.sessionId||started.sessionId;
   assert.ok(id,'No WebDriver session');

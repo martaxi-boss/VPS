@@ -6,6 +6,9 @@ on:
     branches: [main]
   schedule:
     - cron: '17 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-local-metrics.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +22,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Fetch reviewed project scripts at fixed commit
+        if: github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           set -euo pipefail
@@ -26,6 +30,9 @@ jobs:
           for file in scripts/sevelora_metrics.py scripts/install_sevelora_metrics.py tests/test_sevelora_metrics.py; do
             curl -fsS --retry 2 --max-time 30 "https://raw.githubusercontent.com/martaxi-boss/Sexshop/cf0dd346ad465cf20a4f9ed7fc9a9a18db12a4d5/$file" -o "$RUNNER_TEMP/source/$file"
           done
+          test "$(git hash-object "$RUNNER_TEMP/source/scripts/sevelora_metrics.py")" = 0570533ee0d6973889fba79c925121108a28b0ab
+          test "$(git hash-object "$RUNNER_TEMP/source/scripts/install_sevelora_metrics.py")" = a53ef2be29767d7a8a1d4261b1de5376c31eec88
+          test "$(git hash-object "$RUNNER_TEMP/source/tests/test_sevelora_metrics.py")" = cb7f6b77076a3988a47549e6e2f642f2ebf1674e
           python3 -m unittest discover -s "$RUNNER_TEMP/source/tests" -p test_sevelora_metrics.py -v
       - name: Verify existing pinned SSH host
         shell: bash
@@ -33,15 +40,23 @@ jobs:
           set -euo pipefail
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Ensure SSH client dependency on the disposable runner
+        run: |
+          set -euo pipefail
+          if ! command -v sshpass >/dev/null; then
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${opts[@]}" update -qq
+            sudo apt-get "${opts[@]}" install -y -qq sshpass >/dev/null
+          fi
       - name: Install isolated counter and verify a marked test request
+        if: github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
           set -euo pipefail
           test -n "$SSHPASS"
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq sshpass >/dev/null
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15)
           sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'test -L /srv/projects/Sexshop/current && mkdir -p /srv/projects/Sexshop/.incoming/metrics'
           sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/source/scripts/sevelora_metrics.py" "$RUNNER_TEMP/source/scripts/install_sevelora_metrics.py" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/metrics/
@@ -82,13 +97,31 @@ jobs:
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
             -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
             -o ConnectTimeout=20 ubuntu@146.59.145.3 \
-            'sudo -n python3 /srv/projects/Sexshop/infra/sevelora_metrics.py --log-dir /var/log/nginx --output /srv/projects/Sexshop/.local-metrics/traffic.json --started-file /srv/projects/Sexshop/.local-metrics/recording-started.txt' > "$RUNNER_TEMP/report.json"
+            'sudo -n bash -s' > "$RUNNER_TEMP/report.json" <<'REMOTE_REPORT'
+          set -euo pipefail
+          ROOT=/srv/projects/Sexshop
+          test -L "$ROOT/current"
+          [[ "$(readlink "$ROOT/current")" =~ ^releases/[0-9a-f]{40}/app$ ]]
+          for file in "$ROOT/infra/sevelora_metrics.py" "$ROOT/infra/install_sevelora_metrics.py" "$ROOT/.local-metrics/recording-started.txt" /var/log/nginx/sevelora.access.log; do
+            test -f "$file" && test ! -L "$file"
+          done
+          test "$(git hash-object "$ROOT/infra/sevelora_metrics.py")" = 0570533ee0d6973889fba79c925121108a28b0ab
+          test "$(git hash-object "$ROOT/infra/install_sevelora_metrics.py")" = a53ef2be29767d7a8a1d4261b1de5376c31eec88
+          systemctl is-active --quiet sexshop.service
+          systemctl is-active --quiet lowcost-europa.service
+          nginx -t >/dev/null 2>&1
+          nginx -T 2>/dev/null | python3 -c 'import sys,re; s=sys.stdin.read(); sections=re.split(r"(?m)^# configuration file [^\n]+:\n",s); matches=[x for x in sections if re.search(r"\bserver_name\s+sevelora\.eu\s*;",x)]; assert len(matches)==1 and "access_log /var/log/nginx/sevelora.access.log combined;" in matches[0]'
+          grep -qF '*.log' /etc/logrotate.d/nginx
+          python3 "$ROOT/infra/sevelora_metrics.py" --log-dir /var/log/nginx --output "$ROOT/.local-metrics/traffic.json" --started-file "$ROOT/.local-metrics/recording-started.txt"
+          REMOTE_REPORT
           python3 - "$RUNNER_TEMP/report.json" <<'REPORT'
           import json, os, sys
           from datetime import datetime
           from zoneinfo import ZoneInfo
           r=json.load(open(sys.argv[1]))
-          assert r['domain']=='sevelora.eu' and r['totals']['qa_requests']>=1
+          assert r['domain']=='sevelora.eu'
+          if os.environ.get('GITHUB_EVENT_NAME') in ('workflow_run','workflow_dispatch'):
+              assert r['totals']['qa_requests']>=1
           label=lambda x:datetime.fromisoformat(x).astimezone(ZoneInfo('Europe/Lisbon')).strftime('%d/%m/%Y %H:%M')
           assert r['schema']==3
           t=r['totals']
@@ -109,7 +142,7 @@ jobs:
                   for key in ('page_requests','google','other_search','meta'):
                       out.write('| '+key+' | '+str(t[key])+' | '+str(prev['totals'][key])+' |\n')
               out.write('\nEstes números são pedidos HTTP, não pessoas únicas ou clientes confirmados. As referências podem faltar ou ser falsificadas. Não reconstituem o histórico anterior à instalação. Cliques comerciais e vendas confirmam-se nos relatórios oficiais da ViveLaVita.\n\n')
-              out.write('Verificação real do registo dedicado, rotação, testes do contador e preservação dos serviços: **PASS**.\n')
+              out.write('Registo dedicado, hashes dos scripts, rotação e serviços: **PASS**.\n')
           print('SEVELORA_COUNTER_REPORT=PASS')
           print(json.dumps({'recording_started':r['recording_started'],'checked_at':r['checked_at'],'totals':t,'previous_window':prev},sort_keys=True))
           REPORT
