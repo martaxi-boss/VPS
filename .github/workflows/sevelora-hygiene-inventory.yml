@@ -1,17 +1,15 @@
 name: Sevelora - inventario final somente leitura
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/sevelora-hygiene-inventory.yml']
   workflow_run:
     workflows: ['Sevelora - publicar versao validada']
     types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   audit:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

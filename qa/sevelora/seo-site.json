@@ -11,12 +11,10 @@
         "/guias"
       ],
       "category_path_prefixes": [
-        "/categoria/"
+        "/pt/categoria/"
       ],
       "preferred_path_prefixes": [
-        "/catalogo",
-        "/categoria/",
-        "/guias"
+        "/pt/"
       ],
       "excluded_path_prefixes": [
         "/api/",
@@ -36,7 +34,9 @@
         ],
         "googlebot_samples": [
           "/",
-          "/catalogo"
+          "/catalogo",
+          "/pt/inicio",
+          "/es/inicio"
         ]
       },
       "pagination": {
@@ -54,7 +54,16 @@
         ],
         "query_parameter": "pagina",
         "max_pages": 60
-      }
+      },
+      "editorial_path_prefixes": [
+        "/pt/"
+      ],
+      "locale_prefixes": {
+        "/pt/": "pt-PT",
+        "/es/": "es-ES"
+      },
+      "gsc_country": "prt",
+      "gsc_property": "sc-domain:sevelora.eu"
     }
   ]
 }

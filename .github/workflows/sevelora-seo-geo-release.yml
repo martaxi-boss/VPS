@@ -1,0 +1,155 @@
+name: Sevelora - publicar versao validada
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-seo-geo-release.yml', 'qa/sevelora/**']
+  push:
+    branches: [main]
+    paths: ['qa/sevelora/release-approval.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: sevelora-vivelavita-migration
+  cancel-in-progress: false
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: martaxi-boss/Core-sites
+          ref: e1a3d17e087bd173fd437aa62d9a1270fb3dcc87
+          path: .seo-core
+          persist-credentials: false
+      - name: Validate release approval, Python syntax and Portugal-only core profile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+          PYTHONPATH: ${{ github.workspace }}/.seo-core
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import ast,json,pathlib
+          from growth_engine.profiles import load_config
+          a=json.loads(pathlib.Path('qa/sevelora/release-approval.json').read_text())
+          assert a['source_commit']=='7d5369b497337838be325650cf3d8f8e3206ef22'
+          ast.parse(pathlib.Path('qa/sevelora/deploy-seo-geo.py').read_text())
+          sites=load_config('qa/sevelora/seo-site.json')
+          assert sites[0]['editorial_path_prefixes']==['/pt/'] and sites[0]['gsc_country']=='prt'
+          print('SEVELORA_PORTUGAL_PROFILE=PASS')
+          PY
+          python3 -m unittest discover -s .seo-core/tests -p 'test_*.py'
+          gh api repos/martaxi-boss/Sexshop/branches/main | jq -e --arg sha '7d5369b497337838be325650cf3d8f8e3206ef22' '.protected and .commit.sha==$sha'
+          gh api repos/martaxi-boss/Sexshop/pulls/8 | jq -e --arg sha '7d5369b497337838be325650cf3d8f8e3206ef22' --arg head '555df7ad1a866f53411923a1b802518bdd7217b9' '.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.sha==$head'
+          for run in 49155237519 49155237504; do
+            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha '7d5369b497337838be325650cf3d8f8e3206ef22' '.head_sha==$sha and .head_branch=="main" and .event=="push" and .status=="completed" and .conclusion=="success"'
+          done
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_SITE_URL: https://sevelora.eu
+      NEXT_PUBLIC_LAUNCH: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: martaxi-boss/Sexshop
+          ref: 7d5369b497337838be325650cf3d8f8e3206ef22
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
+      - name: Build exact source and free local country database
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          a=json.load(open('qa/sevelora/release-approval.json'))
+          actual=subprocess.check_output(['git','-C','source','diff','--name-only',a['previous_active'],'HEAD'],text=True).splitlines()
+          assert sorted(actual)==a['paths']
+          assert subprocess.check_output(['git','-C','source','rev-parse','HEAD'],text=True).strip()==a['source_commit']
+          print('EXACT_REVIEWED_SOURCE_DELTA=PASS')
+          PY
+          cd source
+          node scripts/check-source-mirror.mjs
+          node scripts/vivelavita-catalog-test.mjs
+          node scripts/affiliate-navigation-smoke.mjs
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
+          pnpm install --frozen-lockfile
+          pnpm --dir apps/ecommerce-shop-demo build
+          mkdir -p "$RUNNER_TEMP/pkg/app" "$RUNNER_TEMP/pkg/ops" "$RUNNER_TEMP/publish"
+          cp -a apps/ecommerce-shop-demo/.next/standalone/. "$RUNNER_TEMP/pkg/app/"
+          mkdir -p "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/.next"
+          cp -a apps/ecommerce-shop-demo/.next/static "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/.next/static"
+          cp -a apps/ecommerce-shop-demo/public "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/public"
+          cp scripts/sync-vivelavita.mjs scripts/parse-csv.mjs scripts/vivelavita-selection.json scripts/check-vivelavita-health.mjs "$RUNNER_TEMP/pkg/ops/"
+          tar -czf "$RUNNER_TEMP/publish/release.tgz" -C "$RUNNER_TEMP/pkg" .
+          for month in $(date -u +%Y-%m) $(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m); do
+            if curl -fsSL --proto '=https' --max-filesize 67108864 --retry 2 --max-time 120 "https://download.db-ip.com/free/dbip-country-lite-$month.csv.gz" -o "$RUNNER_TEMP/countries.csv.gz" && python3 scripts/compile-country-geo.py "$RUNNER_TEMP/countries.csv.gz" "$RUNNER_TEMP/publish/countries.conf"; then
+              echo "DBIP_RELEASE=$month"
+              break
+            fi
+          done
+          test -s "$RUNNER_TEMP/publish/countries.conf"
+          cp ../qa/sevelora/release-approval.json "$RUNNER_TEMP/publish/manifest.json"
+          (cd "$RUNNER_TEMP/publish"; sha256sum release.tgz > release.sha256; sha256sum countries.conf > countries.sha256)
+      - name: Transfer exact release and run scoped deployment
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          test "$(gh api repos/martaxi-boss/VPS/branches/main --jq 'select(.protected) | .commit.sha')" = "$GITHUB_SHA"
+          test "$(gh api repos/martaxi-boss/Sexshop/branches/main --jq 'select(.protected) | .commit.sha')" = '7d5369b497337838be325650cf3d8f8e3206ef22'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15)
+          stage="/srv/projects/Sexshop/.incoming/seo-geo-$GITHUB_RUN_ID"
+          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 "umask 077; mkdir '$stage'"
+          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/"* ubuntu@146.59.145.3:"$stage/"
+          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 "sudo -n python3 - $GITHUB_RUN_ID" < qa/sevelora/deploy-seo-geo.py
+  retire-release-branch:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Retire exact integrated infrastructure branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch=seo/sevelora-portugal-geo-20261213
+          head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+          if test -z "$head"; then exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=martaxi-boss:$branch&per_page=100" | jq -e --arg head "$head" '[.[] | select(.merged_at!=null and .head.sha==$head and .base.ref=="main")] | length==1' >/dev/null
+          git fetch origin "refs/heads/$branch"
+          git merge-base --is-ancestor "$head" HEAD
+          git push --force-with-lease="refs/heads/$branch:$head" origin ":refs/heads/$branch"
+          echo SEVELORA_INFRA_RELEASE_REF_RETIRED=PASS

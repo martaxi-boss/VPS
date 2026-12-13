@@ -55,13 +55,13 @@ async function req(method,path,body){
         for(let i=0;i<20;i++){if(await js("return !!document.querySelector('.real-product-card')")){restored=true;break;}await delay(500);}
         assert.ok(restored,'Catalog did not recover after clear');
         assert.equal(await js("return document.querySelector('input[aria-label=\"Pesquisar produtos\"]').value"),'');
-        await command('POST','/url',{url:'https://sevelora.eu/categoria/estimuladores'});
+        await command('POST','/url',{url:'https://sevelora.eu/pt/categoria/estimuladores'});
         const filter=await command('POST','/element',{using:'css selector',value:'.retail-subnav a[href*="tipo="]'});
         const fid=filter['element-6066-11e4-a52e-4f735466cecf']||filter.ELEMENT;
         await command('POST','/element/'+fid+'/click',{});
         let navigated=false;
         for(let i=0;i<30;i++){
-          if(await js("return location.pathname==='/catalogo'&&new URLSearchParams(location.search).has('tipo')&&!!document.querySelector('.real-product-card')")){navigated=true;break;}
+          if(await js("return location.pathname==='/pt/catalogo'&&new URLSearchParams(location.search).has('tipo')&&!!document.querySelector('.real-product-card')")){navigated=true;break;}
           await delay(500);
         }
         assert.ok(navigated,'Native Safari category navigation failed');

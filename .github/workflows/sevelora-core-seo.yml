@@ -1,10 +1,9 @@
 name: Sevelora - auditoria Core SEO universal
 on:
-  push:
+  workflow_run:
+    workflows: ['Sevelora - publicar versao validada']
+    types: [completed]
     branches: [main]
-    paths:
-      - '.github/workflows/sevelora-core-seo.yml'
-      - 'qa/sevelora/seo-site.json'
   workflow_dispatch:
   schedule:
     - cron: '37 6 * * 1'
@@ -15,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: martaxi-boss/Core-sites
-          ref: 8079d93c8def210d4a3e06183144667ae2888b82
+          ref: e1a3d17e087bd173fd437aa62d9a1270fb3dcc87
           path: .seo-core
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -32,7 +32,7 @@ jobs:
           python-version: '3.12'
       - name: Validate approved core and external site configuration
         env:
-          CORE_SHA: 8079d93c8def210d4a3e06183144667ae2888b82
+          CORE_SHA: e1a3d17e087bd173fd437aa62d9a1270fb3dcc87
           PYTHONPATH: ${{ github.workspace }}/.seo-core
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
