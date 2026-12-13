@@ -67,5 +67,6 @@
     "scripts/sevelora_metrics.py",
     "tests/test_country_geo.py",
     "tests/test_sevelora_metrics.py"
-  ]
+  ],
+  "attempt": 2
 }

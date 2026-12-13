@@ -5,6 +5,7 @@ Run only from the reviewed protected infrastructure workflow.
 import contextlib
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -130,7 +131,10 @@ def fetch(port,path,country="PT",public=False):
 def document(port,path,country,language,canonical,noindex=False,public=False):
     headers,html=fetch(port,path,country,public)
     a=Meta();a.feed(html)
-    need(a.lang==language and headers.get("content-language")==language,"incorrect_language_"+language)
+    if a.lang!=language or headers.get("content-language")!=language:
+        safe=lambda v:v if v in ("pt-PT","es","fr","de","en") else "missing_or_other"
+        print("LANGUAGE_CHECK_DIAGNOSTIC="+json.dumps({"scope":"tls" if public else "backend","path":path if path=="/" else "localized_or_detail","expected":language,"html":safe(a.lang),"header":safe(headers.get("content-language"))},sort_keys=True),flush=True)
+        raise RuntimeError("incorrect_language_"+language)
     need("no-store" in headers.get("cache-control",""),"cache_not_private")
     need(len(a.canonical)==1 and norm(a.canonical[0])==norm(BASE+canonical),"incorrect_canonical")
     need(("noindex" in a.meta.get("robots","").lower())==noindex,"incorrect_indexability")
@@ -142,8 +146,16 @@ def validate(port,public=False):
     # The local TLS check must prove incoming country and forwarded IP headers
     # are not trusted. Loopback is unknown and therefore English.
     if public:
-        document(port,"/","PT","en","/",public=True)
-        document(port,"/","DE","en","/",public=True)
+        # Nginx reload is graceful: an old worker can briefly accept a request.
+        # Require the full new proxy behavior twice, never weaken expected EN.
+        for attempt in range(20):
+            try:
+                document(port,"/","PT","en","/",public=True)
+                document(port,"/","DE","en","/",public=True)
+                break
+            except Exception:
+                if attempt==19:raise
+                time.sleep(1)
     else:
         for country,language in (("PT","pt-PT"),("ES","es"),("FR","fr"),("DE","de"),
                                  ("GB","en"),("BR","en"),("ZZ","en")):
@@ -258,6 +270,12 @@ def deploy(stage):
         addresses=run("getent","ahostsv4","sevelora.eu").decode().splitlines()
         need({line.split()[0] for line in addresses}=={"146.59.145.3"},"unexpected_public_proxy_chain")
         match=upstream[0]
+        # Verify the generated country table cannot classify the local test peer.
+        local_peers=(ipaddress.ip_address("127.0.0.1"),ipaddress.ip_address("::1"))
+        for line in (stage/"countries.conf").read_text().splitlines():
+            if line.startswith("#") or not line:continue
+            network=ipaddress.ip_network(line.split()[0])
+            need(not any(peer.version==network.version and peer in network for peer in local_peers),"local_peer_in_country_table")
         changed="geo $realip_remote_addr $sevelora_country {\n    default ZZ;\n    include "+str(GEO/"countries.conf")+";\n}\n"+text[:match.end()]+"\n"+match[1]+"proxy_set_header X-Sevelora-Country $sevelora_country;"+text[match.end():]
         old_previous=previous.read_bytes();old_prev_stat=previous.stat()
         made_drop=False;made_drop_dir=False;made_geo=False;made_release=False;changed_nginx=False;switched=False
@@ -284,6 +302,16 @@ def deploy(stage):
             run("systemctl","daemon-reload")
             atomic_link(ROOT/"current","releases/"+target+"/app");switched=True
             run("systemctl","restart",UNIT);ready(3418);direct_listener(3418)
+            # Distinguish application environment errors from proxy reload errors.
+            pid=run("systemctl","show",UNIT,"-p","MainPID","--value").decode().strip()
+            need(pid.isdigit() and int(pid)>0,"application_pid_missing")
+            flag=b"SEVELORA_GEO_LANGUAGE_ENABLED=true"
+            manager_env=run("systemctl","show",UNIT,"-p","Environment","--value")
+            process_env=(Path("/proc")/pid/"environ").read_bytes()
+            print("SEVELORA_GEO_ENVIRONMENT="+json.dumps({"manager":flag in manager_env.split(),"process":flag in process_env.split(b"\0")},sort_keys=True),flush=True)
+            validate(3418)
+            print("SEVELORA_ACTIVE_BACKEND_GEO=PASS",flush=True)
+            need("proxy_set_header X-Sevelora-Country $sevelora_country;" in run("nginx","-T").decode(),"active_config_country_header_missing")
             run("systemctl","reload","nginx")
             validate(3418,public=True);active()
             need(lowcost_identity()==lowcost,"other_project_changed")
