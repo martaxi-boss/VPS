@@ -1,45 +1,35 @@
 #!/usr/bin/env python3
-"""Exact-snapshot maintenance, never a generic deploy or recursive deletion.
+"""Align the already-live bot's CI metadata; retire only recoverable Git refs.
 
-The existing installed bot must retain its live configuration and process.
-No secret, private content, raw Git diff, or environment value is reported.
-Legacy directories are moved intact to the existing private infrastructure
-archive only when the audited consumer checks, filesystem and mount gates
-allow. The installed global PM2 package is not a cache or migration folder.
+No application source, configuration, installed unit, credentials, historical
+archive, or running process is changed. All output is sanitized readback.
 """
 import fcntl
 import json
 import os
-import re
 from pathlib import Path
-import stat
+import re
 import subprocess
-import tempfile
-import ctypes
-import errno
-
-import vps_legacy_path_inventory as inv
 
 BOT = Path("/srv/projects/iptvpn-bot")
-BOT_OLD = "6d26ea34a5843dae1e3d48e276ad05b54f614d1b"
-BOT_MAIN = "bc6e4a6cd540818c96a906572a9d099d17321829"
+BOT_OLD = "bc6e4a6cd540818c96a906572a9d099d17321829"
+BOT_MAIN = "d19cfb532ec61071f3548be69612514bd3651c40"
 BOT_UNIT = "pm2-iptvpn-bot.service"
-ARCHIVE = Path("/srv/projects/VPS/archive")
-ARCHIVE_TARGET = ARCHIVE / "legacy-paths-20261213"
-OLD_DIRS = ("/root/migration-preserved", "/root/migration-20260923", "/home/ubuntu/.pm2")
-EXPECTED_DIR_COUNTS = {"/root/migration-preserved": 1, "/root/migration-20260923": 7,
-                       "/home/ubuntu/.pm2": 8}
-SOURCE_NAMES = {".gitignore", ".env.example", "main.py", "ecosystem.config.js",
-                "start.sh", "stop.sh", "requirements.txt", "fix_canal.py",
-                "fix_grupo.py", "galeria_paises.json", "republish_pub1_grupo.py",
-                "start_idiomas.json", "testar_agora.py", "testar_post.py",
-                "traducoes.json", "deploy/systemd/pm2-iptvpn-bot.service",
-                "docs/VPS_INSTALLATION.md", "scripts/home-cleanup.sh",
-                "scripts/pm2-start-all.sh", ".github/workflows/source-ci.yml"}
-EXPECTED_CHANGES = {".gitignore", "ecosystem.config.js", "start.sh", "stop.sh",
-                    "scripts/home-cleanup.sh", "scripts/pm2-start-all.sh"}
-REPAIR_NAMES = {".gitignore", "deploy/systemd/pm2-iptvpn-bot.service",
-                "docs/VPS_INSTALLATION.md", ".github/workflows/source-ci.yml"}
+ARCHIVE_PREFIX = "refs/tags/archive/iptvpn-20261213/"
+REPAIR_NAMES = {".github/workflows/source-ci.yml",
+                ".github/scripts/branch-hygiene.py",
+                ".github/scripts/test-branch-hygiene.py"}
+REVIEWED = {
+    "hygiene/remove-cross-project-pm2-launchers-20261104": "f27f06867a9ce729961b695a4aba59ed30439f93",
+    "ops/independent-pm2-home-20261104": "7494a4775a796fcb47a65fdc7c57729db488c7bd",
+    "ops/pm2-private-standalone-20261104": "1b6a0a8337a678510f695126ad48041dfd2b3339",
+    "ops/project-local-runtime-20261104": "585c8aa010985a9c7fa7dd855a51e78998e6cbf2",
+    "reconcile/vps-installed-20261105": "6d26ea34a5843dae1e3d48e276ad05b54f614d1b",
+    "security/iptvpn-bot-secret-vault-001": "6d26ea34a5843dae1e3d48e276ad05b54f614d1b",
+    "hygiene/align-production-token-guard-20261213": "78b76c97a01dc6c7c8bfd1f6d2c54e70a4273e56",
+    "hygiene/final-branch-cleanup-20261213": "df585f6eec5c9daab62bc0844b718a243f688fe3",
+    "hygiene/verified-ref-cleanup-20261213": "3174d24affbebd9940299ba69fd6453fc0117850",
+}
 
 
 class Blocked(RuntimeError):
@@ -52,293 +42,191 @@ def require(condition, reason):
 
 
 def run(args, check=True, **kwargs):
-    p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                       check=False, timeout=60, **kwargs)
-    if check and p.returncode:
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            timeout=90, env=env, **kwargs)
+    if check and result.returncode:
         raise Blocked("command_failed")
-    return p
+    return result
 
 
-def git(*args, check=True):
-    return run(["git", "-c", "safe.directory=" + str(BOT), "-C", str(BOT), *args],
-               check=check)
+def git(*args, check=True, **kwargs):
+    return run(["git", "-c", "safe.directory=" + str(BOT),
+                "-c", "core.hooksPath=/dev/null", "-C", str(BOT), *args],
+               check=check, **kwargs)
 
 
-def git_text(*args):
+def value(*args):
     return git(*args).stdout.decode("ascii").strip()
 
 
-def active(unit):
-    return run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0
+def active():
+    return run(["systemctl", "is-active", "--quiet", BOT_UNIT], check=False).returncode == 0
 
 
-def pid(unit):
-    v = run(["systemctl", "show", unit, "-p", "MainPID", "--value"]).stdout.strip()
-    # PostgreSQL's umbrella unit is active/exited (MainPID=0); the actual
-    # cluster readiness is checked independently by pg_isready.
-    require(v.isdigit() and (int(v) > 0 or unit == "postgresql"), "missing_service_pid")
-    return v
+def pid():
+    result = run(["systemctl", "show", BOT_UNIT, "-p", "MainPID", "--value"]).stdout.strip()
+    require(result.isdigit() and int(result) > 0, "missing_service_pid")
+    return result
 
 
-def tracked_tree(sha):
-    out = {}
-    for entry in git("ls-tree", "-r", "-z", sha).stdout.split(b"\0"):
+def tree(commit):
+    result = {}
+    for entry in git("ls-tree", "-r", "-z", commit).stdout.split(b"\0"):
         if not entry:
             continue
-        meta, raw = entry.split(b"\t", 1)
-        mode, typ, obj = meta.split(b" ")
-        name = os.fsdecode(raw)
-        require(name in SOURCE_NAMES and typ == b"blob" and mode in (b"100644", b"100755"),
-                "unexpected_tracked_path")
-        out[name] = (mode, obj)
-    return out
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, sha = meta.split(b" ")
+        name = os.fsdecode(name)
+        require(kind == b"blob" and mode in (b"100644", b"100755")
+                and not Path(name).is_absolute() and ".." not in Path(name).parts,
+                "unexpected_tree_entry")
+        result[name] = (mode, sha)
+    return result
 
 
-def blob(name, sha):
-    return git("show", sha + ":" + name).stdout
+def tree_delta(before, after):
+    return {name for name in before.keys() | after.keys()
+            if before.get(name) != after.get(name)}
 
 
 def identity(name, item):
     p = BOT / name
     if not p.is_file() or p.is_symlink() or p.resolve() != p:
         return False
-    mode, obj = item
-    got = git("hash-object", "--no-filters", "--", name).stdout.strip()
-    return got == obj and bool(p.stat().st_mode & 0o111) == (mode == b"100755")
+    mode, sha = item
+    return (git("hash-object", "--no-filters", "--", name).stdout.strip() == sha
+            and bool(p.stat().st_mode & 0o111) == (mode == b"100755"))
 
 
-def ignore_patterns(data):
-    return {line for line in data.splitlines() if line.strip() and not line.startswith(b"#")}
+def clean():
+    return (git("diff", "--quiet", check=False).returncode == 0
+            and git("diff", "--cached", "--quiet", check=False).returncode == 0)
 
 
-def write_exact(path, data, mode, owner):
-    require(path.parent.resolve() == path.parent and not path.is_symlink(),
-            "unsafe_target_path")
-    fd, tmp = tempfile.mkstemp(prefix=".verified-source-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as file:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
-            os.fchown(file.fileno(), *owner)
-            os.fchmod(file.fileno(), mode)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+def remote_refs():
+    refs = {}
+    for row in git("ls-remote", "--refs", "origin").stdout.decode("ascii").splitlines():
+        sha, ref = row.split("\t")
+        require(re.fullmatch(r"[a-f0-9]{40}", sha) is not None, "invalid_remote_tip")
+        refs[ref] = sha
+    require({k: v for k, v in refs.items() if k.startswith("refs/heads/")}
+            == {"refs/heads/main": BOT_MAIN}, "remote_not_single_reviewed_main")
+    return refs
+
+
+def safe_retire(name, sha, remote, integrated):
+    return (REVIEWED.get(name) == sha
+            and (integrated or remote.get(ARCHIVE_PREFIX + name) == sha))
+
+
+def retirement_plan(remote):
+    changes, held = [], []
+    raw = value("for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)",
+                "refs/heads/", "refs/remotes/origin/")
+    for row in raw.splitlines():
+        parts = row.split("\t")
+        ref, sha = parts[:2]
+        sym = parts[2] if len(parts) == 3 else ""
+        if ref in ("refs/heads/main", "refs/remotes/origin/main"):
+            require(sha == BOT_MAIN and not sym, "main_changed")
+            continue
+        if ref == "refs/remotes/origin/HEAD":
+            require(sym == "refs/remotes/origin/main", "unexpected_origin_head")
+            continue
+        prefix = "refs/heads/" if ref.startswith("refs/heads/") else "refs/remotes/origin/"
+        name = ref[len(prefix):]
+        require(not sym and re.fullmatch(r"[a-f0-9]{40}", sha)
+                and git("check-ref-format", ref, check=False).returncode == 0,
+                "invalid_local_ref")
+        integrated = git("merge-base", "--is-ancestor", sha, BOT_MAIN, check=False)
+        require(integrated.returncode in (0, 1), "ancestry_unavailable")
+        if safe_retire(name, sha, remote, integrated.returncode == 0):
+            changes.append((ref, sha))
+        else:
+            held.append(ref)
+    return changes, held
 
 
 def align_bot():
-    if not BOT.is_dir() or BOT.resolve() != BOT or (BOT / ".git").is_symlink():
-        raise Blocked("bot_root_unavailable")
-    require(active(BOT_UNIT), "bot_service_inactive")
-    service_pid = pid(BOT_UNIT)
-    # The private repo's new main was validated by its own source CI.
-    # Use only the VPS's existing configured origin authentication.
-    origin = git("config", "--get", "remote.origin.url").stdout.strip()
-    require(re.fullmatch(rb"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)martaxi-boss/iptvpn-bot(?:\.git)?/?", origin) is not None,
-            "unexpected_bot_origin")
-    if git_text("rev-parse", "refs/remotes/origin/main") != BOT_MAIN:
-        require(git("fetch", "--quiet", "--no-tags", "origin",
-                    "main:refs/remotes/origin/main", check=False).returncode == 0,
-                "existing_origin_fetch_failed")
-    require(git_text("rev-parse", "refs/remotes/origin/main") == BOT_MAIN,
-            "cached_main_changed")
-    current = git_text("rev-parse", "HEAD")
-    if current == BOT_MAIN and git_text("symbolic-ref", "-q", "HEAD") == "refs/heads/main":
-        require(not git("diff", "--quiet", check=False).returncode
-                and not git("diff", "--cached", "--quiet", check=False).returncode, "dirty_aligned_bot")
-        return {"status": "ALREADY_ALIGNED"}
-    require(current == BOT_OLD, "unexpected_bot_head")
-    old_ref = git_text("symbolic-ref", "-q", "HEAD")
-    require(old_ref == "refs/heads/security/iptvpn-bot-secret-vault-001", "unexpected_bot_branch")
-    require(git("diff", "--cached", "--quiet", check=False).returncode == 0, "staged_changes")
+    require(BOT.is_dir() and BOT.resolve() == BOT and (BOT / ".git").is_dir()
+            and not (BOT / ".git").is_symlink(), "bot_root_unavailable")
+    require(active(), "bot_service_inactive")
+    service_pid = pid()
+    require(value("symbolic-ref", "-q", "HEAD") == "refs/heads/main",
+            "unexpected_bot_branch")
     require(git("worktree", "list", "--porcelain").stdout.count(b"worktree ") == 1,
             "multiple_worktrees")
-    changed = {os.fsdecode(n) for n in git("diff", "--name-only", "-z", "HEAD", "--").stdout.split(b"\0") if n}
-    require(changed == EXPECTED_CHANGES, "unexpected_local_changes")
-    old, target = tracked_tree(BOT_OLD), tracked_tree(BOT_MAIN)
-    require(all(not os.path.lexists(BOT / n) for n in old.keys() - target.keys()),
-            "retired_scripts_still_present")
-    mismatch = {n for n, item in target.items() if not identity(n, item)}
-    require(mismatch == REPAIR_NAMES, "unexpected_main_tree_mismatches")
-    # The private GitHub main now preserves the exact installed guard.
-    # No credential parsing, env reads or Python source changes are necessary.
-    require(identity("main.py", old["main.py"]) and identity("main.py", target["main.py"]),
-            "installed_python_not_byte_identical")
-    require(ignore_patterns((BOT / ".gitignore").read_bytes()).issubset(
-            ignore_patterns(blob(".gitignore", BOT_MAIN))), "local_ignore_rules_not_in_main")
-    require(not any(os.path.lexists(BOT / n) for n in REPAIR_NAMES - {".gitignore"}),
-            "new_file_collision")
+    require(clean(), "dirty_tracked_files")
+    current = value("rev-parse", "HEAD")
+    require(current in (BOT_OLD, BOT_MAIN), "unexpected_bot_head")
+    origin = git("config", "--get", "remote.origin.url").stdout.strip()
+    require(re.fullmatch(rb"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)martaxi-boss/iptvpn-bot(?:\.git)?/?",
+                         origin) is not None, "unexpected_bot_origin")
+    remote = remote_refs()
+    git("fetch", "--quiet", "--no-tags", "origin", "main:refs/remotes/origin/main")
+    require(value("rev-parse", "refs/remotes/origin/main") == BOT_MAIN,
+            "cached_main_changed")
+    require(git("merge-base", "--is-ancestor", BOT_OLD, BOT_MAIN, check=False).returncode == 0,
+            "not_fast_forward")
+    before, after = tree(BOT_OLD), tree(BOT_MAIN)
+    require(tree_delta(before, after) == REPAIR_NAMES, "unexpected_source_delta")
+    require(all(identity(name, item) for name, item in (before if current == BOT_OLD else after).items()),
+            "working_tree_bytes_differ")
     unit = Path("/etc/systemd/system/" + BOT_UNIT)
-    require(unit.is_file() and unit.read_bytes() == blob("deploy/systemd/" + BOT_UNIT, BOT_MAIN),
-            "installed_unit_differs_from_target")
-    local = git("rev-parse", "--verify", "refs/heads/main", check=False)
-    local_sha = local.stdout.decode("ascii").strip() if local.returncode == 0 else None
-    if local_sha and local_sha != BOT_MAIN:
-        require(git("merge-base", "--is-ancestor", local_sha, BOT_MAIN, check=False).returncode == 0,
-                "local_main_not_ancestor")
-    # Only metadata, ignore rules, and non-runtime templates are updated.
-    # The live Python and startup scripts must already match exactly.
-    saved = {}
-    created = []
-    created_dirs = []
-    main_updated = False
-    index_updated = False
-    try:
-        for name in sorted(REPAIR_NAMES):
-            p = BOT / name
-            if p.exists():
-                s = p.stat()
-                saved[name] = (p.read_bytes(), stat.S_IMODE(s.st_mode), (s.st_uid, s.st_gid))
-                owner = (s.st_uid, s.st_gid)
-                mode = stat.S_IMODE(s.st_mode)
-            else:
-                root_stat = BOT.stat()
-                owner = (root_stat.st_uid, root_stat.st_gid)
-                mode = 0o755 if target[name][0] == b"100755" else 0o644
-                missing = []
-                parent = p.parent
-                while not parent.exists() and parent != BOT:
-                    missing.append(parent)
-                    parent = parent.parent
-                require(parent.resolve() == parent and parent.is_dir(), "unsafe_parent")
-                for d in reversed(missing):
-                    d.mkdir(mode=0o755)
-                    os.chown(d, *owner)
-                    created_dirs.append(d)
-                created.append(p)
-            write_exact(p, blob(name, BOT_MAIN), mode, owner)
-        require(all(identity(n, item) for n, item in target.items()), "target_tree_not_equal")
-        require(pid(BOT_UNIT) == service_pid and active(BOT_UNIT), "bot_runtime_changed")
-        if local_sha != BOT_MAIN:
-            git("update-ref", "refs/heads/main", BOT_MAIN, local_sha or "0"*40)
-            main_updated = True
-        git("read-tree", "--reset", BOT_MAIN)
-        index_updated = True
-        git("symbolic-ref", "HEAD", "refs/heads/main")
-        require(git_text("rev-parse", "HEAD") == BOT_MAIN
-                and git("diff", "--quiet", check=False).returncode == 0
-                and git("diff", "--cached", "--quiet", check=False).returncode == 0,
-                "git_readback_failed")
-        require(pid(BOT_UNIT) == service_pid and active(BOT_UNIT), "bot_runtime_changed_after")
-        return {"status": "ALIGNED", "head": BOT_MAIN, "tracked_clean": True,
-                "same_service_pid": True, "runtime_source_unchanged": True,
-                "changed_nonruntime_files": len(REPAIR_NAMES)}
-    except Exception:
-        if index_updated:
-            git("symbolic-ref", "HEAD", old_ref)
-            git("read-tree", "--reset", BOT_OLD)
-        if main_updated:
-            if local_sha:
-                git("update-ref", "refs/heads/main", local_sha, BOT_MAIN)
-            else:
-                git("update-ref", "-d", "refs/heads/main", BOT_MAIN)
-        for name, (data, mode, owner) in saved.items():
-            write_exact(BOT / name, data, mode, owner)
-        for p in created:
-            if p.is_file() and not p.is_symlink():
-                p.unlink()
-        for d in reversed(created_dirs):
-            if d.is_dir() and not any(d.iterdir()):
-                d.rmdir()
-        raise
-
-
-def rename_noreplace(source, dest):
-    libc = ctypes.CDLL(None, use_errno=True)
-    fn = getattr(libc, "renameat2", None)
-    require(fn is not None, "atomic_rename_unavailable")
-    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    fn.restype = ctypes.c_int
-    if fn(-100, os.fsencode(source), -100, os.fsencode(dest), 1):
-        err = ctypes.get_errno()
-        raise Blocked("archive_collision" if err in (errno.EEXIST, errno.ENOTEMPTY)
-                      else "atomic_archive_move_failed")
-
-
-def archive_legacy(report):
-    result = {}
-    errors = report["scan_errors"]
-    if any(errors.values()):
-        return {"status": "BLOCKED_INCOMPLETE_CONSUMER_SCAN"}
-    if not ARCHIVE.is_dir() or ARCHIVE.resolve() != ARCHIVE:
-        return {"status": "BLOCKED_ARCHIVE_ROOT_ABSENT"}
-    # Existing infrastructure archive must be root-owned and non-writable
-    # by group/others. Never create an archive in an unknown shared location.
-    a = ARCHIVE.stat()
-    if a.st_uid != 0 or a.st_mode & 0o022:
-        return {"status": "BLOCKED_ARCHIVE_OWNERSHIP"}
-    if not ARCHIVE_TARGET.exists():
-        ARCHIVE_TARGET.mkdir(mode=0o700)
-    require(ARCHIVE_TARGET.resolve() == ARCHIVE_TARGET
-            and ARCHIVE_TARGET.stat().st_uid == 0
-            and not ARCHIVE_TARGET.stat().st_mode & 0o077, "unsafe_archive_target")
-    units = ("ssh", "nginx", "postgresql", "lowcost-europa.service",
-             "pm2-iptvpn-bot.service", "pm2-telegram-robot-leads.service")
-    require(all(active(u) for u in units), "protected_service_inactive")
-    before = {u: pid(u) for u in units}
-    require(run(["pg_isready", "-q"], check=False).returncode == 0, "postgres_not_ready")
-    mounts = run(["findmnt", "-rn", "-o", "TARGET"]).stdout.decode().splitlines()
-    for raw in OLD_DIRS:
-        p = Path(raw)
-        dest = ARCHIVE_TARGET / ("ubuntu-pm2" if raw.endswith("/.pm2") else p.name)
-        state = report["paths"][raw]
-        if state["state"] == "absent":
-            result[raw] = "ALREADY_ABSENT"
-            continue
-        if (state["state"] != "physical_directory" or any(
-                state[k] for k in ("config_hits", "source_hits", "process_hits"))
-                or p.resolve() != p or os.path.ismount(p)
-                or any(m == raw or m.startswith(raw + "/") for m in mounts)
-                or p.stat().st_dev != ARCHIVE_TARGET.stat().st_dev
-                or sum(1 for _ in p.iterdir()) != EXPECTED_DIR_COUNTS[raw]
-                or os.path.lexists(dest)):
-            result[raw] = "PRESERVED_GUARD"
-            continue
-        # A second live consumer check immediately before the move.
-        fresh = inv.inspect()
-        if any(fresh["scan_errors"].values()) or any(
-                fresh["paths"][raw][k] for k in ("config_hits", "source_hits", "process_hits")):
-            result[raw] = "PRESERVED_LIVE_REFERENCE"
-            continue
-        old = p.stat()
-        rename_noreplace(p, dest)
-        try:
-            require(not os.path.lexists(p) and dest.stat().st_ino == old.st_ino
-                    and dest.stat().st_dev == old.st_dev, "archive_readback_failed")
-            require(all(active(u) and pid(u) == before[u] for u in units)
-                    and run(["pg_isready", "-q"], check=False).returncode == 0,
-                    "protected_service_changed")
-            result[raw] = "ARCHIVED_INTACT"
-        except Exception:
-            rename_noreplace(dest, p)
-            raise
-    return {"status": "COMPLETE", "directories": result,
-            "global_pm2_package": "PRESERVED_INSTALLED_DEPENDENCY"}
+    require(unit.is_file() and unit.read_bytes() ==
+            git("show", BOT_MAIN + ":deploy/systemd/" + BOT_UNIT).stdout,
+            "installed_unit_differs")
+    if current == BOT_OLD:
+        require(all(not os.path.lexists(BOT / name) for name in REPAIR_NAMES - before.keys()),
+                "new_metadata_collision")
+        metadata_owner = (BOT / ".github").stat()
+        workflow_owner = (BOT / ".github/workflows/source-ci.yml").stat()
+        require((BOT / ".github").resolve() == BOT / ".github"
+                and not os.path.lexists(BOT / ".github/scripts"), "unsafe_metadata_path")
+        git("merge", "--ff-only", "--no-overwrite-ignore", BOT_MAIN)
+        for name in REPAIR_NAMES:
+            owner = workflow_owner if name in before else metadata_owner
+            os.chown(BOT / name, owner.st_uid, owner.st_gid, follow_symlinks=False)
+        os.chown(BOT / ".github/scripts", metadata_owner.st_uid, metadata_owner.st_gid,
+                 follow_symlinks=False)
+    require(value("rev-parse", "HEAD") == BOT_MAIN and clean()
+            and all(identity(name, item) for name, item in after.items()), "alignment_readback_failed")
+    require(active() and pid() == service_pid, "service_changed")
+    plan, held = retirement_plan(remote)
+    require(not held, "unreviewed_local_refs_preserved")
+    require(remote_refs() == remote and clean() and pid() == service_pid and active(),
+            "state_changed_before_retirement")
+    if plan:
+        commands = ["start", "verify refs/heads/main " + BOT_MAIN,
+                    "verify refs/remotes/origin/main " + BOT_MAIN]
+        commands.extend("delete " + ref + " " + sha for ref, sha in plan)
+        commands.extend(["prepare", "commit", ""])
+        git("update-ref", "--stdin", input="\n".join(commands).encode("ascii"))
+    local = value("for-each-ref", "--format=%(refname)", "refs/heads/")
+    tracking = set(value("for-each-ref", "--format=%(refname)",
+                         "refs/remotes/origin/").splitlines())
+    require(local == "refs/heads/main"
+            and tracking in ({"refs/remotes/origin/main"},
+                             {"refs/remotes/origin/main", "refs/remotes/origin/HEAD"})
+            and value("rev-parse", "HEAD") == BOT_MAIN
+            and value("rev-parse", "refs/remotes/origin/main") == BOT_MAIN
+            and clean() and active() and pid() == service_pid, "final_readback_failed")
+    return {"status": "ALIGNED", "head": BOT_MAIN, "tracked_clean": True,
+            "same_service_pid": True, "runtime_source_unchanged": True,
+            "local_branches": 1, "origin_branches": 1,
+            "retired_local_refs": len(plan), "historical_archives_untouched": True}
 
 
 def main():
     require(os.geteuid() == 0, "root_required")
-    # Only one owner-approved maintenance process at a time.
     fd = os.open("/run/lock/vps-verified-residual-repair.lock",
                  os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        result = {}
-        try:
-            result["bot"] = align_bot()
-        except Blocked as e:
-            result["bot"] = {"status": "BLOCKED", "reason": str(e)}
-        except Exception:
-            result["bot"] = {"status": "BLOCKED", "reason": "unexpected_error"}
-        try:
-            result["legacy"] = archive_legacy(inv.inspect())
-        except Blocked as e:
-            result["legacy"] = {"status": "BLOCKED", "reason": str(e)}
-        except Exception:
-            result["legacy"] = {"status": "BLOCKED", "reason": "unexpected_error"}
-        print("VPS_VERIFIED_RESIDUAL_REPAIR=" + json.dumps(result, sort_keys=True), flush=True)
+        result = align_bot()
+        print("VPS_VERIFIED_RESIDUAL_REPAIR=" + json.dumps({"bot": result}, sort_keys=True),
+              flush=True)
     finally:
         os.close(fd)
 
@@ -346,6 +234,10 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except Blocked as exc:
+        print("VPS_VERIFIED_RESIDUAL_REPAIR=" + json.dumps(
+            {"bot": {"status": "BLOCKED", "reason": str(exc)}}), flush=True)
+        raise SystemExit(2)
     except Exception:
         print("VPS_VERIFIED_RESIDUAL_REPAIR=BLOCKED_PRECONDITION", flush=True)
         raise SystemExit(2)

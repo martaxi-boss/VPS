@@ -1,5 +1,5 @@
 name: VPS legacy branch retirement - audited and recoverable
-# Only GitHub branch refs are eligible; no VPS access or private credentials.
+# Audited ref retirement and exact metadata-only alignment using the existing VPS connection.
 on:
   pull_request:
     branches: [main]
@@ -108,7 +108,7 @@ jobs:
               f.write("held_refs=" + json.dumps(held, separators=(",", ":")) + "\n")
               f.write("inventory_ok=yes\n")
           PY
-      - name: Apply exact guarded bot alignment and archive only verified inactive legacy paths
+      - name: Align exact reviewed bot CI metadata and retire verified local refs
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         shell: bash

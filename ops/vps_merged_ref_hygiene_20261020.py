@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 REPO = "martaxi-boss/VPS"
 DEFAULT_BRANCH = "main"
-SELF_BRANCH = "hygiene/vps-final-runtime-readback-20261213"
+SELF_BRANCH = "hygiene/iptvpn-final-refs-alignment-20261213"
 CUTOFF = int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp())
 MAX_PAGES = 12
 MAX_PRUNE = 250
