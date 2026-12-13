@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/lowcost-seo-growth-deploy.yml','qa/lowcost/seo-growth-deploy.sh']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-seo-growth-deploy.yml','qa/lowcost/seo-growth-deploy.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +13,29 @@ concurrency:
   group: lowcost-seo-growth-deploy
   cancel-in-progress: false
 jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release syntax offline without secrets
+        run: |
+          bash -n qa/lowcost/seo-growth-deploy.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          source = Path('qa/lowcost/seo-growth-deploy.sh').read_text()
+          blocks = re.findall(r"<<'(?P<name>PY[A-Z]+)'\n(?P<code>.*?)\n(?P=name)\n", source, re.S)
+          assert len(blocks) == 3, 'Expected exactly three embedded Python checks'
+          for name, code in blocks:
+              compile(code, name, 'exec')
+          print('LOWCOST_RELEASE_SYNTAX=PASS')
+          PY
   deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -23,11 +48,12 @@ jobs:
         run: |
           set -euo pipefail
           for n in $(seq 1 120); do
-            pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/312)"
-            test "$(jq -r '.head.sha' <<< "$pr")" = aaab264cde1681a31f092f11fa50388bf42284d5
+            pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/313)"
+            test "$(jq -r '.head.sha' <<< "$pr")" = a3b81d36718d303c8c1845cbb536bf84fb11aca6
             if jq -e '.merged==true' <<< "$pr" >/dev/null; then
               target="$(jq -r '.merge_commit_sha' <<< "$pr")"
               [[ "$target" =~ ^[0-9a-f]{40}$ ]]
+              test "$target" = 2989a5b6605061ed5f5395f88d523e53aa1089c1
               gh api repos/martaxi-boss/lowcost-europa/branches/main | jq -e --arg sha "$target" '.protected and .commit.sha==$sha' >/dev/null
               runs="$(gh api "repos/martaxi-boss/lowcost-europa/actions/runs?head_sha=$target&event=push&per_page=50")"
               if jq -e '[.workflow_runs[]|select(.name=="CI" and .conclusion=="success")]|length>0' <<< "$runs" >/dev/null &&
@@ -44,7 +70,7 @@ jobs:
             sleep 10
           done
           echo 'PROTECTED_MERGE_OR_CI_NOT_CONFIRMED'; exit 10
-      - name: Deploy approved SEO and private trend report with rollback
+      - name: Deploy approved commercial SEO and validate private trend report with rollback
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
