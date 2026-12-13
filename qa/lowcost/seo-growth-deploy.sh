@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 022
 TARGET="$1"
 [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
-BASELINE=38f6b47a2d266588045538d0c4968424fe3b926d
+BASELINE=2989a5b6605061ed5f5395f88d523e53aa1089c1
 ROOT=/srv/projects/lowcost-europa
 ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
 METRICS="$ROOT/.local-metrics"
@@ -23,9 +23,11 @@ test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
 g fetch --quiet --prune --no-tags origin
 test "$(g rev-parse origin/main)" = "$TARGET"
 g merge-base --is-ancestor "$BASELINE" "$TARGET"
+profile_only=1
 while IFS= read -r path; do
   case "$path" in
-    apps/storefront/views.py|apps/storefront/seo_editorial.py|apps/storefront/tests/test_seo_editorial_pt.py) ;;
+    PROJECT_STATE.md|docs/operations/seo-market-profile.json|.github/workflows/ci.yml|.github/workflows/source-storefront-browser-qa.yml) ;;
+    apps/storefront/views.py|apps/storefront/seo_editorial.py|apps/storefront/tests/test_seo_editorial_pt.py) profile_only=0 ;;
     *) echo "UNEXPECTED_DEPLOY_PATH=$path"; exit 13 ;;
   esac
 done < <(g diff --name-only "$BASELINE" "$TARGET")
@@ -34,6 +36,35 @@ test "$APPUSER" = le001_1789265592
 APP_PID="$(systemctl show lowcost-europa.service -p MainPID --value)"
 ENV_SHA="$(sha256sum "$ENVFILE" | awk '{print $1}')"
 for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer; do systemctl is-active --quiet "$u"; done
+# A verified profile/CI/documentation-only release cannot affect the live application.
+# No runtime reload, database mutation, or private-metric regeneration is necessary.
+if test "$profile_only" = 1; then
+  test "$APP_PID" -gt 0
+  g show "$TARGET:docs/operations/seo-market-profile.json" | python3 -c 'import json,sys; s=json.load(sys.stdin)["sites"]; assert len(s)==1 and s[0]["id"]=="lowcost-europa" and s[0]["gsc_country"]=="prt" and s[0]["editorial_path_prefixes"]==["/pt/"]'
+  curl -fsS --max-time 15 https://www.lowcost-europa.eu/health/ready/ >/dev/null
+  rollback_profile(){
+    code=$?
+    trap - ERR
+    if test "$BEFORE" != "$TARGET" && test "$(g rev-parse HEAD)" = "$TARGET" && test -z "$(g status --porcelain=v1 --untracked-files=all)"; then
+      g reset --keep "$BEFORE"
+    fi
+    echo "LOWCOST_SEO_PROFILE_ALIGNMENT_FAILED=$code"
+    exit "$code"
+  }
+  trap rollback_profile ERR
+  g merge --ff-only "$TARGET"
+  test "$(g rev-parse HEAD)" = "$TARGET"
+  test "$(g rev-parse origin/main)" = "$TARGET"
+  test -z "$(g status --porcelain=v1 --untracked-files=all)"
+  test "$(sha256sum "$ENVFILE" | awk '{print $1}')" = "$ENV_SHA"
+  test "$(systemctl show lowcost-europa.service -p MainPID --value)" = "$APP_PID"
+  curl -fsS --max-time 15 https://www.lowcost-europa.eu/health/ready/ >/dev/null
+  for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer; do systemctl is-active --quiet "$u"; done
+  trap - ERR
+  echo "LOWCOST_SEO_PROFILE_ALIGNMENT=PASS commit=$TARGET"
+  echo "LOWCOST_RUNTIME_UNCHANGED=PASS"
+  exit 0
+fi
 # Verify latest database recovery archive without printing its contents.
 python3 - <<'PYBACKUP'
 from pathlib import Path
