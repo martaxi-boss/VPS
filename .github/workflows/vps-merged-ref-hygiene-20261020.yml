@@ -7,12 +7,16 @@ on:
       - '.github/workflows/vps-merged-ref-hygiene-20261020.yml'
       - 'ops/vps_merged_ref_hygiene_20261020.py'
       - 'ops/tests/test_vps_merged_ref_hygiene_20261020.py'
+      - 'ops/vps_legacy_path_inventory.py'
+      - 'ops/tests/test_vps_legacy_path_inventory.py'
   push:
     branches: [main]
     paths:
       - '.github/workflows/vps-merged-ref-hygiene-20261020.yml'
       - 'ops/vps_merged_ref_hygiene_20261020.py'
       - 'ops/tests/test_vps_merged_ref_hygiene_20261020.py'
+      - 'ops/vps_legacy_path_inventory.py'
+      - 'ops/tests/test_vps_legacy_path_inventory.py'
 permissions: {}
 concurrency:
   group: vps-one-time-merged-ref-hygiene-20261020
@@ -33,13 +37,75 @@ jobs:
       - name: Test exact snapshot, archival, active and protected ref guards
         run: |
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_vps_merged_ref_hygiene_20261020.py -v
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_vps_legacy_path_inventory.py -v
       - name: Read-only legacy branch retirement plan
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 ops/vps_merged_ref_hygiene_20261020.py --mode audit
-  retire-verified-legacy-refs:
+  live-path-inventory:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'martaxi-boss/VPS'
     needs: read-only-certification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    outputs:
+      held_refs: ${{ steps.inventory.outputs.held_refs }}
+      inventory_ok: ${{ steps.inventory.outputs.inventory_ok }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the existing pinned VPS identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          known="$RUNNER_TEMP/vps-legacy-audit-known-hosts"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$known"
+          chmod 600 "$known"
+          test "$(ssh-keygen -lf "$known" -E sha256 | awk '{print $2}')" = "SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc"
+      - name: Read only known historical paths, local checkout refs and service state
+        id: inventory
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -T -o StrictHostKeyChecking=yes \
+            -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps-legacy-audit-known-hosts" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=20 \
+            ubuntu@146.59.145.3 'sudo -n python3 -' \
+            < ops/vps_legacy_path_inventory.py > "$RUNNER_TEMP/vps-legacy-inventory.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "vps-legacy-inventory.json"
+          r = json.loads(p.read_text())
+          assert r["mode"] == "read_only"
+          assert r["services"]["ssh"] == "active" and r["services"]["nginx"] == "active"
+          assert r["services"]["lowcost-europa.service"] == "active"
+          assert r["nginx_config_ok"]
+          print("VPS_LEGACY_PATH_INVENTORY=" + json.dumps(r, sort_keys=True))
+          # Incomplete Git or process visibility blocks retirement of reviewed
+          # anchors rather than mistaking missing evidence for no consumers.
+          held = r["held_refs"]
+          if r["scan_errors"]["git_unreadable"] or r["scan_errors"]["process_unreadable"] or r["scan_errors"]["file_budget_hit"] or r["scan_errors"]["files_unreadable"]:
+              import sys
+              sys.path.insert(0, "ops")
+              from vps_legacy_path_inventory import REVIEWED
+              held = sorted(set(held) | set(REVIEWED))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("held_refs=" + json.dumps(held, separators=(",", ":")) + "\n")
+              f.write("inventory_ok=yes\n")
+          PY
+  retire-verified-legacy-refs:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'martaxi-boss/VPS'
+    needs: [read-only-certification, live-path-inventory]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -54,4 +120,6 @@ jobs:
       - name: Archive unique old tips and retire only verified inactive refs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          VPS_HOST_HELD_REFS: ${{ needs.live-path-inventory.outputs.held_refs }}
+          VPS_HOST_INVENTORY_OK: ${{ needs.live-path-inventory.outputs.inventory_ok }}
         run: python3 ops/vps_merged_ref_hygiene_20261020.py --mode clean

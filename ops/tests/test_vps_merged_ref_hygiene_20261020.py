@@ -54,6 +54,17 @@ class RetirementTests(unittest.TestCase):
             self.assertEqual(self.decision(b=branch(name), snapshot={name: SHA}),
                              "recovery_anchor")
 
+    def test_reviewed_exact_recovery_anchor_archives_even_if_integrated(self):
+        for name, sha in h.REVIEWED_ANCHORS.items():
+            with self.subTest(name=name):
+                b = branch(name, sha)
+                self.assertEqual(self.decision(b=b, snapshot={name: sha}, integrated=True),
+                                 "archive_recovery_anchor")
+                self.assertEqual(self.decision(b=b, snapshot={name: sha}, referenced=[name]),
+                                 "referenced")
+                self.assertEqual(self.decision(b=branch(name, OTHER), snapshot={name: sha}),
+                                 "outside_snapshot_or_changed")
+
     def test_active_referenced_and_open_pr_are_preserved(self):
         self.assertEqual(self.decision(used=[NAME]), "active")
         self.assertEqual(self.decision(active=[NAME]), "active")
