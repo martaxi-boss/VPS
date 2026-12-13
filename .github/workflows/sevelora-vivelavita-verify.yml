@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5.1.0
         with:
           repository: martaxi-boss/Sexshop
           ref: main
@@ -165,6 +165,11 @@ jobs:
               groups={}
               for row in ok:groups.setdefault(row[field],set()).add(content_group(row['url']))
               assert all(len(v)==1 for v in groups.values()),'Duplicate metadata across unrelated content: '+field
+          # Adaptive unprefixed URLs may share their current language with a
+          # localized URL. Explicit PT and ES landing pages must be distinct.
+          localized=[x for x in ok if urlsplit(x['url']).path.startswith(('/pt/','/es/'))]
+          assert len({x['title'] for x in localized})==len(localized),'Duplicate explicit localized title'
+          print('LOCALIZED_PUBLIC_TITLES=PASS unique='+str(len(localized)))
           assert all(x['breadcrumb'] for x in ok if norm(x['url']) not in {norm(base),base+'/pt/inicio',base+'/es/inicio'})
           import struct
           with urllib.request.urlopen(base+'/share-image',timeout=30) as r:
@@ -235,9 +240,9 @@ jobs:
   core-vitals-lab:
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '26'
       - name: Measure mobile loading and stability with pinned Lighthouse
@@ -246,18 +251,32 @@ jobs:
           set -euo pipefail
           export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
           test -x "$CHROME_PATH"
-          for label in home catalog; do
-            url=https://sevelora.eu/pt/inicio
-            if test "$label" = catalog; then url=https://sevelora.eu/pt/catalogo; fi
-            report="$RUNNER_TEMP/lighthouse-$label.json"
-            npm exec --yes --package=lighthouse@13.7.0 -- lighthouse "$url" --quiet --only-categories=performance,seo,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="$report"
-            node - "$label" "$report" <<'JS'
-          const fs=require('node:fs');const label=process.argv[2];const report=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
-          if(report.runtimeError)throw Error('Lighthouse runtime error: '+report.runtimeError.code);
-          const audits=report.audits,categories=report.categories;
-          const val=(id)=>audits[id]?.numericValue??null;
-          const score=(id)=>categories[id]?.score==null?null:Math.round(categories[id].score*100);
-          console.log('CORE_LAB='+JSON.stringify({page:label,mode:'mobile',performance:score('performance'),seo:score('seo'),accessibility:score('accessibility'),best_practices:score('best-practices'),lcp_ms:val('largest-contentful-paint'),cls:val('cumulative-layout-shift'),tbt_ms:val('total-blocking-time'),fcp_ms:val('first-contentful-paint'),diagnostics:Object.values(audits).filter(a=>a.score!==null&&a.score<0.9&&a.numericValue!=null&&['metricSavings','numeric','binary'].includes(a.scoreDisplayMode)).map(a=>({id:a.id,score:a.score,value:a.numericValue})).slice(0,12)}));
-          JS
+          npm install --prefix "$RUNNER_TEMP/lh" lighthouse@13.7.0
+          for round in 1 2 3; do
+            for label in home catalog; do
+              url=https://sevelora.eu/pt/inicio
+              if test "$label" = catalog; then url=https://sevelora.eu/pt/catalogo; fi
+              report="$RUNNER_TEMP/lighthouse-$label-$round.json"
+              "$RUNNER_TEMP/lh/node_modules/.bin/lighthouse" "$url" --quiet --only-categories=performance,seo,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="$report"
+            done
           done
+          node - "$RUNNER_TEMP" <<'JS'
+          const fs=require('node:fs');const dir=process.argv[2];const assert=require('node:assert/strict');
+          for(const label of ['home','catalog']){
+            const rows=[];
+            for(const round of [1,2,3]){
+              const r=JSON.parse(fs.readFileSync(dir+'/lighthouse-'+label+'-'+round+'.json','utf8'));
+              if(r.runtimeError)throw Error('Lighthouse runtime error: '+r.runtimeError.code);
+              const val=id=>r.audits[id]?.numericValue??null;
+              const score=id=>r.categories[id]?.score==null?null:Math.round(r.categories[id].score*100);
+              const row={performance:score('performance'),seo:score('seo'),accessibility:score('accessibility'),best_practices:score('best-practices'),lcp_ms:val('largest-contentful-paint'),cls:val('cumulative-layout-shift'),tbt_ms:val('total-blocking-time'),fcp_ms:val('first-contentful-paint')};
+              assert.ok(Object.values(row).every(Number.isFinite),'Missing lab metric');
+              rows.push(row);
+              console.log('CORE_LAB='+JSON.stringify({page:label,mode:'mobile',round,...row}));
+            }
+            const median=Object.fromEntries(Object.keys(rows[0]).map(k=>[k,rows.map(r=>r[k]).sort((a,b)=>a-b)[1]]));
+            console.log('CORE_LAB_MEDIAN='+JSON.stringify({page:label,mode:'mobile',samples:3,...median}));
+            assert.ok(median.performance>=90 && median.lcp_ms<=2500 && median.cls<=0.1 && median.seo===100 && median.best_practices===100 && median.accessibility>=90,'Lab target not met: '+label);
+          }
+          JS
           echo CORE_LAB_COMPLETE=PASS

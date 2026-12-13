@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Sevelora exact release, local country data and scoped rollback.
+"""Sevelora exact application release preserving the installed country proxy and scoped rollback.
 Run only from the reviewed protected infrastructure workflow.
 """
 import contextlib
 import fcntl
 import hashlib
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -95,15 +94,20 @@ def atomic_link(path, target):
 
 class Meta(HTMLParser):
     def __init__(self):
-        super().__init__();self.canonical=[];self.alts={};self.meta={};self.lang=None;self.h1=0
+        super().__init__();self.canonical=[];self.alts={};self.meta={};self.lang=None;self.h1=0;self.title="";self.in_title=False
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
         if tag=="html":self.lang=a.get("lang")
         if tag=="h1":self.h1+=1
+        if tag=="title":self.in_title=True
         if tag=="link" and a.get("rel")=="canonical":self.canonical.append(a.get("href"))
         if tag=="link" and a.get("rel")=="alternate" and a.get("hreflang"):
             self.alts[a["hreflang"].lower()]=a.get("href")
         if tag=="meta":self.meta[a.get("name") or a.get("property")]=a.get("content","")
+    def handle_endtag(self,tag):
+        if tag=="title":self.in_title=False
+    def handle_data(self,data):
+        if self.in_title:self.title+=data
 
 
 def norm(url):
@@ -233,53 +237,72 @@ def clean_exact(path):
     shutil.rmtree(quarantine)
 
 
+def geo_identity():
+    # The country database, proxy and systemd drop-in are already deployed.
+    # Fingerprint them, never recreate or overwrite them in an application release.
+    paths=(NGINX,GEO/"countries.conf",DROP)
+    for path in paths:
+        need(path.is_file() and not path.is_symlink() and path.resolve()==path,"installed_geo_path_missing")
+    dumped=run("nginx","-T").decode()
+    need("proxy_set_header X-Sevelora-Country $sevelora_country;" in dumped and str(GEO/"countries.conf") in dumped,"installed_geo_proxy_missing")
+    need(b"SEVELORA_GEO_LANGUAGE_ENABLED=true" in DROP.read_bytes(),"installed_geo_dropin_missing")
+    return tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in paths)
+
+
+def geo_environment():
+    pid=run("systemctl","show",UNIT,"-p","MainPID","--value").decode().strip()
+    need(pid.isdigit() and int(pid)>0,"application_pid_missing")
+    flag=b"SEVELORA_GEO_LANGUAGE_ENABLED=true"
+    need(flag in run("systemctl","show",UNIT,"-p","Environment","--value").split(),"manager_geo_missing")
+    need(flag in (Path("/proc")/pid/"environ").read_bytes().split(b"\0"),"process_geo_missing")
+
+
+def validate_titles(port,public=False):
+    expected=(
+        ("/pt/catalogo","pt-PT","Catálogo de artigos íntimos · Sex Shop | Sevelora"),
+        ("/es/catalogo","es","Catálogo de juguetes sexuales · Sex Shop | Sevelora"),
+        ("/pt/categoria/masturbadores","pt-PT","Masturbadores para homem · Sex Shop | Sevelora"),
+        ("/es/categoria/masturbadores","es","Masturbadores masculinos · Sex Shop | Sevelora"))
+    titles=set()
+    for path,language,title in expected:
+        a,_=document(port,path,"DE",language,path,public=public)
+        need(a.title.strip()==title and a.meta.get("og:title")==title,"localized_title_mismatch")
+        need(title not in titles,"localized_title_duplicate")
+        titles.add(title)
+    print("LOCALIZED_SEO_TITLES=PASS scope="+("tls" if public else "backend")+" unique="+str(len(titles)),flush=True)
+
+
 def deploy(stage):
     need(ROOT.resolve()==ROOT and stage.parent==ROOT/".incoming" and stage.resolve()==stage,"unsafe_project_stage")
     manifest=json.loads((stage/"manifest.json").read_text())
+    need(manifest.get("schema")==2 and manifest.get("geo_mode")=="preserve","invalid_release_mode")
     target,old,retired=(manifest[k] for k in ("source_commit","previous_active","previous_rollback"))
-    need(all(SHA.fullmatch(x) for x in (target,old,retired)),"invalid_revision")
-    need({p.name for p in stage.iterdir()}=={"release.tgz","release.sha256","manifest.json","countries.conf","countries.sha256"},"unexpected_stage")
+    need(all(SHA.fullmatch(x) for x in (target,old,retired)) and len({target,old,retired})==3,"invalid_revision")
+    need({p.name for p in stage.iterdir()}=={"release.tgz","release.sha256","manifest.json"},"unexpected_stage")
+    need(all(p.is_file() and not p.is_symlink() for p in stage.iterdir()),"unsafe_stage_files")
     release=ROOT/"releases"/target
     previous=ROOT/"infra/previous-release.txt"
     lock=ROOT/"infra/.supplier-alignment.lock"
     with lock.open("a") as handle:
         fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
         active();lowcost=lowcost_identity();direct_listener(3418)
+        geo=geo_identity();geo_environment()
         need(not run("ss","-H","-ltn","sport = :3419").strip(),"preview_port_in_use")
         need((ROOT/"releases").resolve()==ROOT/"releases" and not (ROOT/"releases").is_symlink(),"unsafe_releases_root")
         need(run("runuser","-u","ubuntu","--","git","ls-remote","--exit-code","https://github.com/martaxi-boss/Sexshop.git","refs/heads/main").decode().split()[0]==target,"source_main_moved")
+        need((ROOT/"current").is_symlink() and previous.is_file() and not previous.is_symlink(),"unsafe_release_pointer")
         need(os.readlink(ROOT/"current")=="releases/"+old+"/app" and previous.read_text().strip()=="releases/"+retired+"/app","baseline_mismatch")
         need({p.name for p in (ROOT/"releases").iterdir()}=={old,retired},"unexpected_releases")
+        need(all(p.is_dir() and not p.is_symlink() for p in (ROOT/"releases").iterdir()),"unsafe_existing_release")
         need((ROOT/".private/vivelavita-feed-url").is_file() and (ROOT/"data/vivelavita-catalog.json").is_file(),"supplier_state_missing")
-        need(not os.path.lexists(release) and not os.path.lexists(GEO) and not os.path.lexists(DROP),"existing_geo_or_release_needs_review")
-        for filename,checksum in (("release.tgz","release.sha256"),("countries.conf","countries.sha256")):
-            need(hashlib.file_digest((stage/filename).open("rb"),"sha256").hexdigest()==(stage/checksum).read_text().split()[0],"transfer_checksum")
-        # Inspect the actual active proxy, not a presumed template.
-        dumped=run("nginx","-T").decode()
-        sections=re.findall(r"# configuration file ([^\n]+):\n(.*?)(?=\n# configuration file |\Z)",dumped,re.S)
-        candidates=[Path(name).resolve() for name,body in sections if re.search(r"\bserver_name\s+sevelora\.eu\s*;",body)]
-        need(candidates==[NGINX] and not NGINX.is_symlink(),"active_vhost_unexpected")
-        before=NGINX.read_bytes();st=NGINX.stat()
-        text=before.decode()
-        need("sevelora_country" not in dumped and "X-Sevelora-Country" not in text,"existing_geo_directive")
-        upstream=list(re.finditer(r"(?m)^([ \t]*)proxy_pass\s+http://127\.0\.0\.1:3418/?\s*;",text))
-        need(len(upstream)==1 and re.search(r"proxy_set_header\s+Host\s+",text),"unexpected_proxy_layout")
-        # Use the original peer even if another virtual host uses realip.
-        nginx_version=subprocess.run(["nginx","-V"],capture_output=True,check=True).stderr
-        need(b"--with-http_realip_module" in nginx_version,"realip_module_missing")
-        addresses=run("getent","ahostsv4","sevelora.eu").decode().splitlines()
-        need({line.split()[0] for line in addresses}=={"146.59.145.3"},"unexpected_public_proxy_chain")
-        match=upstream[0]
-        # Verify the generated country table cannot classify the local test peer.
-        local_peers=(ipaddress.ip_address("127.0.0.1"),ipaddress.ip_address("::1"))
-        for line in (stage/"countries.conf").read_text().splitlines():
-            if line.startswith("#") or not line:continue
-            network=ipaddress.ip_network(line.split()[0])
-            need(not any(peer.version==network.version and peer in network for peer in local_peers),"local_peer_in_country_table")
-        changed="geo $realip_remote_addr $sevelora_country {\n    default ZZ;\n    include "+str(GEO/"countries.conf")+";\n}\n"+text[:match.end()]+"\n"+match[1]+"proxy_set_header X-Sevelora-Country $sevelora_country;"+text[match.end():]
+        need(not os.path.lexists(release),"target_release_exists")
+        need(hashlib.file_digest((stage/"release.tgz").open("rb"),"sha256").hexdigest()==(stage/"release.sha256").read_text().split()[0],"transfer_checksum")
+        run("nginx","-t")
+        # Confirm the existing deployment and proxy are healthy before touching it.
+        validate(3418);validate(3418,public=True)
         old_previous=previous.read_bytes();old_prev_stat=previous.stat()
-        made_drop=False;made_drop_dir=False;made_geo=False;made_release=False;changed_nginx=False;switched=False
-        process=None
+        made_release=False;switched=False;process=None
+        node=str(ROOT/"runtimes/node26/node")
         try:
             release.mkdir(mode=0o755)
             made_release=True
@@ -287,62 +310,41 @@ def deploy(stage):
             run("chown","-R","ubuntu:ubuntu",str(release),timeout=120)
             for name in ("sync-vivelavita.mjs","parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs"):
                 need((release/"ops"/name).read_bytes()==(ROOT/"releases"/old/"ops"/name).read_bytes(),"supplier_script_changed")
-            node=str(ROOT/"runtimes/node26/node")
             run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
             process=subprocess.Popen(["runuser","-u","ubuntu","--","env","PORT=3419","HOSTNAME=127.0.0.1","NODE_ENV=production","NEXT_PUBLIC_LAUNCH=true","SEVELORA_GEO_LANGUAGE_ENABLED=true","VIVELAVITA_CATALOG_PATH="+str(ROOT/"data/vivelavita-catalog.json"),node,str(release/"app/apps/ecommerce-shop-demo/server.js")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-            ready(3419);direct_listener(3419);validate(3419);stop_preview(process);process=None
-            GEO.mkdir(mode=0o755);made_geo=True
-            atomic_write(GEO/"countries.conf",(stage/"countries.conf").read_bytes())
-            if not DROP_DIR.exists():
-                DROP_DIR.mkdir(mode=0o755);made_drop_dir=True
-            need(DROP_DIR.resolve()==DROP_DIR and DROP_DIR.stat().st_uid==0 and not DROP_DIR.stat().st_mode&0o022,"unsafe_systemd_dropdir")
-            atomic_write(DROP,b"[Service]\nEnvironment=SEVELORA_GEO_LANGUAGE_ENABLED=true\n");made_drop=True
-            atomic_write(NGINX,changed.encode(),stat.S_IMODE(st.st_mode),(st.st_uid,st.st_gid));changed_nginx=True
-            run("nginx","-t")
-            run("systemctl","daemon-reload")
+            ready(3419);direct_listener(3419);validate(3419);validate_titles(3419)
+            stop_preview(process);process=None
             atomic_link(ROOT/"current","releases/"+target+"/app");switched=True
             run("systemctl","restart",UNIT);ready(3418);direct_listener(3418)
-            # Distinguish application environment errors from proxy reload errors.
-            pid=run("systemctl","show",UNIT,"-p","MainPID","--value").decode().strip()
-            need(pid.isdigit() and int(pid)>0,"application_pid_missing")
-            flag=b"SEVELORA_GEO_LANGUAGE_ENABLED=true"
-            manager_env=run("systemctl","show",UNIT,"-p","Environment","--value")
-            process_env=(Path("/proc")/pid/"environ").read_bytes()
-            print("SEVELORA_GEO_ENVIRONMENT="+json.dumps({"manager":flag in manager_env.split(),"process":flag in process_env.split(b"\0")},sort_keys=True),flush=True)
-            validate(3418)
-            print("SEVELORA_ACTIVE_BACKEND_GEO=PASS",flush=True)
-            need("proxy_set_header X-Sevelora-Country $sevelora_country;" in run("nginx","-T").decode(),"active_config_country_header_missing")
-            run("systemctl","reload","nginx")
-            validate(3418,public=True);active()
+            geo_environment();validate(3418);validate_titles(3418)
+            validate(3418,public=True);validate_titles(3418,public=True);active()
+            need(geo_identity()==geo,"geo_configuration_changed")
             need(lowcost_identity()==lowcost,"other_project_changed")
             run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
             atomic_write(previous,("releases/"+old+"/app\n").encode(),stat.S_IMODE(old_prev_stat.st_mode),(old_prev_stat.st_uid,old_prev_stat.st_gid))
         except BaseException:
             if process:stop_preview(process)
-            if switched:atomic_link(ROOT/"current","releases/"+old+"/app")
-            if changed_nginx:atomic_write(NGINX,before,stat.S_IMODE(st.st_mode),(st.st_uid,st.st_gid))
-            if made_drop:DROP.unlink()
-            if made_drop_dir and not any(DROP_DIR.iterdir()):DROP_DIR.rmdir()
-            if made_geo:
-                (GEO/"countries.conf").unlink(missing_ok=True);GEO.rmdir()
-            if made_drop:run("systemctl","daemon-reload")
-            if switched:run("systemctl","restart",UNIT)
-            if changed_nginx:run("nginx","-t");run("systemctl","reload","nginx")
-            atomic_write(previous,old_previous,stat.S_IMODE(old_prev_stat.st_mode),(old_prev_stat.st_uid,old_prev_stat.st_gid))
+            if switched:
+                atomic_link(ROOT/"current","releases/"+old+"/app")
+                run("systemctl","restart",UNIT);ready(3418);direct_listener(3418)
+            if previous.read_bytes()!=old_previous:
+                atomic_write(previous,old_previous,stat.S_IMODE(old_prev_stat.st_mode),(old_prev_stat.st_uid,old_prev_stat.st_gid))
+            geo_environment();validate(3418,public=True);active()
+            need(geo_identity()==geo and lowcost_identity()==lowcost,"rollback_environment_changed")
             if made_release and no_consumers(release):clean_exact(release)
             print("SEVELORA_DEPLOY_ROLLBACK=RESTORED",flush=True)
             raise
-        # The old working version is retained; only the earlier inactive version
-        # and this exact transfer directory are eligible for removal.
+        # The previous active release stays as rollback; retire only the exact
+        # older inactive release, after consumer and mount checks.
         need(os.readlink(ROOT/"current")=="releases/"+target+"/app" and previous.read_text().strip()=="releases/"+old+"/app","release_readback")
         clean_exact(ROOT/"releases"/retired)
         clean_exact(stage)
         need({p.name for p in (ROOT/"releases").iterdir()}=={old,target},"release_inventory")
         need({p.name for p in (ROOT/".incoming").iterdir()}=={"metrics"},"staging_inventory")
-        active();need(lowcost_identity()==lowcost,"other_project_changed")
+        active();need(geo_identity()==geo and lowcost_identity()==lowcost,"other_project_or_geo_changed")
         print("SEVELORA_ACTIVE_COMMIT="+target,flush=True)
         print("SEVELORA_ROLLBACK_RELEASE=releases/"+old+"/app",flush=True)
-        print("SEVELORA_GEO_TRUSTED_PROXY=PASS spoofed headers rejected, loopback only",flush=True)
+        print("SEVELORA_GEO_PRESERVED=PASS original proxy, country table and drop-in unchanged",flush=True)
         print("FINAL_RELEASE_HYGIENE=PASS releases=2 staging=metrics_only",flush=True)
         print("ALIGNMENT_DEPLOY=PASS",flush=True)
 
@@ -356,7 +358,7 @@ if __name__=="__main__":
         # Never leave transfer files after a safely rejected release. Preserve
         # unexpected paths for investigation rather than recursively guessing.
         if stage.is_dir() and stage.resolve()==stage:
-            allowed={"release.tgz","release.sha256","manifest.json","countries.conf","countries.sha256"}
+            allowed={"release.tgz","release.sha256","manifest.json"}
             if {p.name for p in stage.iterdir()}<=allowed and all(p.is_file() and not p.is_symlink() for p in stage.iterdir()) and no_consumers(stage):
                 clean_exact(stage)
                 print("REJECTED_RELEASE_STAGING_CLEANED=PASS",flush=True)

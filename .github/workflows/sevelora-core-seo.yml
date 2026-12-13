@@ -88,6 +88,13 @@ jobs:
                       summary.write(f'| {level} | {problem} | {n} |\n')
           if report['partial_scan'] or links.get('complete') is not True:
               raise SystemExit('Incomplete public sitemap or pagination evidence')
+          if severity['critical']:
+              raise SystemExit('Public SEO critical findings require resolution')
+          explicit=[p for p in report['page_signals'] if __import__('urllib.parse',fromlist=['urlsplit']).urlsplit(p['url']).path.startswith(('/pt/','/es/'))]
+          if len({p['title'] for p in explicit})!=len(explicit):
+              raise SystemExit('Duplicate explicit localized title')
+          if severity['important']:
+              print('::warning::Public SEO audit contains important findings; inspect the report before declaring the audit closed')
           PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
