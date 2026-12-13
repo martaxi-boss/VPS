@@ -4,8 +4,8 @@ const marker='SEVELORA_COMPATIBILITY_PASS';
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 function snapshot(){
   const q=s=>document.querySelector(s);
-  const a=q('.real-product-card a[href^="/produto/"]');
-  const cat=q('a.retail-photo-card[href^="/categoria/"]');
+  const a=q('.real-product-card a[href^="/pt/produto/"]');
+  const cat=q('a.retail-photo-card[href^="/pt/categoria/"]');
   const link=q('.product-detail a[rel~="sponsored"],.real-product-card a[rel~="sponsored"]');
   const img=q('.real-product-card .real-product-image img')||q('.product-detail img');
   const w=document.documentElement;
@@ -26,11 +26,12 @@ function verifyPage(s,path,mobile){
   assert.doesNotMatch(s.body,/Application error:|Internal Server Error|This site can.t be reached|Safari cannot open the page/i);
   assert.ok(s.scrollWidth<=s.viewport+4,'Horizontal overflow: '+s.scrollWidth+'/'+s.viewport);
   if(mobile)assert.ok(s.viewport<=650,'Mobile viewport not applied: '+s.viewport);
-  if(path==='/catalogo'||path.startsWith('/categoria/')&&path!=='/categoria/vitalidade-sexual'){
+  const route=path.startsWith('/pt/')?path.slice(3):path;
+  if(route==='/catalogo'||route.startsWith('/categoria/')&&route!=='/categoria/vitalidade-sexual'){
     assert.ok(s.cards>0,'Empty catalog or category');
     assert.ok(s.search,'Search unavailable');
   }
-  if(path==='/catalogo'||path.startsWith('/produto/')){
+  if(route==='/catalogo'||route.startsWith('/produto/')){
     assert.ok(s.affiliate,'Affiliate button absent');
     const url=new URL(s.affiliate.href);
     assert.equal(url.origin,'https://www.vivelavita.com');
@@ -39,8 +40,8 @@ function verifyPage(s,path,mobile){
     assert.match(s.affiliate.rel,/\bsponsored\b/);
     assert.ok(!s.affiliate.target||s.affiliate.target==='_self','Unexpected new tab');
   }
-  if(path==='/catalogo')assert.ok(s.image?.complete&&s.image.width>0,'Catalog image did not load');
-  if(path==='/categoria/vitalidade-sexual')assert.ok(!s.affiliate,'Independent page must have no purchase link');
+  if(route==='/catalogo')assert.ok(s.image?.complete&&s.image.width>0,'Catalog image did not load');
+  if(route==='/categoria/vitalidade-sexual')assert.ok(!s.affiliate,'Independent page must have no purchase link');
 }
 async function runSuite(driver,{mobile=false,label}){
   let results=[];
@@ -51,7 +52,7 @@ async function runSuite(driver,{mobile=false,label}){
     let s;
     for(let i=0;i<30;i++){
       s=await driver.snapshot();
-      if(s.heading&&s.body&&(path!=='/catalogo'||s.cards>0&&s.image?.complete&&s.image.width>0))break;
+      if(s.heading&&s.body&&(path!=='/pt/catalogo'||s.cards>0&&s.image?.complete&&s.image.width>0))break;
       await delay(500);
     }
     await driver.screenshot(path.replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'')||'home');
@@ -60,17 +61,17 @@ async function runSuite(driver,{mobile=false,label}){
     results.push(item);console.log('PAGE_PASS='+JSON.stringify(item));
     return s;
   }
-  let home=await visit('/');
+  let home=await visit('/pt/inicio');
   assert.ok(home.category,'Category link missing');
-  let catalog=await visit('/catalogo');
-  assert.match(catalog.product,/^\/produto\/\d+(?:-\d+)?$/);
+  let catalog=await visit('/pt/catalogo');
+  assert.match(catalog.product,/^\/pt\/produto\/\d+(?:-\d+)?$/);
   await driver.searchTest();
   console.log('CATALOG_SEARCH=PASS');
   await visit(home.category);
   await visit(catalog.product);
   await visit('/categoria/vitalidade-sexual');
-  await visit('/sobre');
-  await visit('/afiliacao');
+  await visit('/pt/sobre');
+  await visit('/pt/afiliacao');
   console.log(marker+'='+JSON.stringify({platform:label,ua:catalog.ua,pages:results.length,search:true,merchantRequests:0,results}));
 }
 module.exports={BASE,snapshot,runSuite,delay};

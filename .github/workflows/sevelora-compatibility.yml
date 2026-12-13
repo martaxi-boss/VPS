@@ -1,11 +1,9 @@
 name: Sevelora - compatibilidade multiplataforma real
 on:
-  push:
-    branches: [main]
-    paths: ['qa/sevelora/webdriver.cjs', '.github/workflows/sevelora-compatibility.yml']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   desktop:
-    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     strategy:
       fail-fast: false
       matrix:
@@ -69,7 +67,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   macos-safari:
-    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -98,7 +96,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   ios-safari:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -203,7 +201,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   android-chrome:
-    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

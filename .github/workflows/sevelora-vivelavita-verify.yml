@@ -1,11 +1,9 @@
 name: Sevelora - auditoria final apos higiene e publicacao
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/sevelora-final-cleanup.yml', '.github/workflows/sevelora-vivelavita-verify.yml']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -88,9 +86,12 @@ jobs:
           from html.parser import HTMLParser
           from urllib.parse import urlsplit
           import json, time
-          category_count=sum('/categoria/' in u for u in urls)
+          category_count=sum(u.startswith(base+'/categoria/') for u in urls)
           assert 1<=category_count<=9
-          assert len(urls)==len(set(urls))==len(ids)+category_count+5
+          assert len(urls)==len(set(urls))==len(ids)+category_count+5+2*(category_count+2)
+          for locale in ('pt','es'):
+              expected={base+'/'+locale+'/inicio',base+'/'+locale+'/catalogo'}|{base+'/'+locale+u[len(base):] for u in urls if u.startswith(base+'/categoria/')}
+              assert {u for u in urls if u.startswith(base+'/'+locale+'/')}==expected
           assert all(urlsplit(u).scheme=='https' and urlsplit(u).netloc=='sevelora.eu' and not urlsplit(u).query for u in urls)
           class Audit(HTMLParser):
               def __init__(self):
@@ -118,7 +119,7 @@ jobs:
           def check(u):
               try:
                   time.sleep(0.10)
-                  req=urllib.request.Request(u,headers={'User-Agent':'Sevelora-Owner-SEO-Audit/1.0'})
+                  req=urllib.request.Request(u,headers={'User-Agent':'SeveloraMetricsCheck/SEO-Audit-1.0'})
                   with urllib.request.urlopen(req,timeout=25) as r:
                       a=Audit();a.feed(r.read().decode('utf-8'));code=r.status;final=r.geturl()
                       hdr=r.headers.get('X-Robots-Tag','')
@@ -153,8 +154,18 @@ jobs:
           assert 'bdsm' not in catpage.meta.get('description','').lower()
           assert norm(homepage.meta.get('og:url',''))==norm(base) and homepage.ld>0
           assert len(ok)==len(urls) and all(x['description'] and x['h1']==1 and x['ld']>0 and x['invalid_ld']==0 and x['og_image'] and x['og_url'] and x['hsts'] and x['invalid_product']==0 for x in ok),'SEO completeness failed'
-          assert all(n==1 for n in titles.values()) and all(n==1 for n in descriptions.values()),'Duplicate metadata remains'
-          assert all(x['breadcrumb'] for x in ok if norm(x['url'])!=norm(base))
+          # The adaptive original and its explicitly localized landing pages may share
+          # metadata in the same language. Never allow duplicates across different content.
+          def content_group(u):
+              path=urlsplit(u).path
+              for prefix in ('/pt/','/es/'):
+                  if path.startswith(prefix):path='/'+path[len(prefix):];break
+              return '/' if path=='/inicio' else path
+          for field in ('title','description'):
+              groups={}
+              for row in ok:groups.setdefault(row[field],set()).add(content_group(row['url']))
+              assert all(len(v)==1 for v in groups.values()),'Duplicate metadata across unrelated content: '+field
+          assert all(x['breadcrumb'] for x in ok if norm(x['url']) not in {norm(base),base+'/pt/inicio',base+'/es/inicio'})
           import struct
           with urllib.request.urlopen(base+'/share-image',timeout=30) as r:
               assert r.status==200 and r.headers.get('Content-Type','').startswith('image/png')
@@ -222,7 +233,7 @@ jobs:
           print('POST_HYGIENE_FULL_AUDIT=PASS')
           PY
   core-vitals-lab:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -236,8 +247,8 @@ jobs:
           export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
           test -x "$CHROME_PATH"
           for label in home catalog; do
-            url=https://sevelora.eu/
-            if test "$label" = catalog; then url=https://sevelora.eu/catalogo; fi
+            url=https://sevelora.eu/pt/inicio
+            if test "$label" = catalog; then url=https://sevelora.eu/pt/catalogo; fi
             report="$RUNNER_TEMP/lighthouse-$label.json"
             npm exec --yes --package=lighthouse@13.7.0 -- lighthouse "$url" --quiet --only-categories=performance,seo,accessibility,best-practices --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="$report"
             node - "$label" "$report" <<'JS'
