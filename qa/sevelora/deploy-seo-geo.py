@@ -111,7 +111,7 @@ def norm(url):
 
 def fetch(port,path,country="PT",public=False):
     if public:
-        result=run("curl","-fsS","--max-time","40","--resolve","sevelora.eu:443:127.0.0.1",
+        result=run("curl","-fsS","--noproxy","*","--max-time","40","--resolve","sevelora.eu:443:127.0.0.1",
                    "-A",QA,"-H","X-Sevelora-Country: "+country,
                    "-H","X-Forwarded-For: 193.136.0.1","-D","-",BASE+path)
         head,body=result.split(b"\r\n\r\n",1)
@@ -201,6 +201,14 @@ def no_consumers(path):
             try:ref=os.readlink(entry)
             except OSError:continue
             if ref==key or ref.startswith(key+"/"):return False
+    for folder in (ROOT,ROOT/"infra",ROOT/"scripts",ROOT/"releases",ROOT/".incoming"):
+        for entry in folder.iterdir():
+            if entry.is_symlink():
+                resolved=str(entry.resolve())
+                if resolved==key or resolved.startswith(key+"/"):return False
+    for unit in (UNIT,"sexshop-vivelavita-sync.service","sexshop-vivelavita-sync.timer"):
+        refs=run("systemctl","show",unit,"-p","ExecStart","-p","WorkingDirectory","-p","FragmentPath","-p","DropInPaths").decode()
+        if key in refs:return False
     mounts=run("findmnt","-rn","-o","TARGET").decode().splitlines()
     return not any(m==key or m.startswith(key+"/") for m in mounts)
 
@@ -225,6 +233,8 @@ def deploy(stage):
     with lock.open("a") as handle:
         fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
         active();lowcost=lowcost_identity();direct_listener(3418)
+        need(not run("ss","-H","-ltn","sport = :3419").strip(),"preview_port_in_use")
+        need((ROOT/"releases").resolve()==ROOT/"releases" and not (ROOT/"releases").is_symlink(),"unsafe_releases_root")
         need(run("runuser","-u","ubuntu","--","git","ls-remote","--exit-code","https://github.com/martaxi-boss/Sexshop.git","refs/heads/main").decode().split()[0]==target,"source_main_moved")
         need(os.readlink(ROOT/"current")=="releases/"+old+"/app" and previous.read_text().strip()=="releases/"+retired+"/app","baseline_mismatch")
         need({p.name for p in (ROOT/"releases").iterdir()}=={old,retired},"unexpected_releases")
@@ -311,4 +321,15 @@ def deploy(stage):
 
 if __name__=="__main__":
     need(os.geteuid()==0 and len(sys.argv)==2 and re.fullmatch(r"[0-9]+",sys.argv[1]),"invalid_entrypoint")
-    deploy(ROOT/".incoming"/("seo-geo-"+sys.argv[1]))
+    stage=ROOT/".incoming"/("seo-geo-"+sys.argv[1])
+    try:
+        deploy(stage)
+    except BaseException:
+        # Never leave transfer files after a safely rejected release. Preserve
+        # unexpected paths for investigation rather than recursively guessing.
+        if stage.is_dir() and stage.resolve()==stage:
+            allowed={"release.tgz","release.sha256","manifest.json","countries.conf","countries.sha256"}
+            if {p.name for p in stage.iterdir()}<=allowed and all(p.is_file() and not p.is_symlink() for p in stage.iterdir()) and no_consumers(stage):
+                clean_exact(stage)
+                print("REJECTED_RELEASE_STAGING_CLEANED=PASS",flush=True)
+        raise
