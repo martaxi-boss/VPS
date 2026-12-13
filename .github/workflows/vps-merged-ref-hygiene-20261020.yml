@@ -11,6 +11,9 @@ on:
       - 'ops/tests/test_vps_legacy_path_inventory.py'
       - 'ops/vps_verified_residual_repair.py'
       - 'ops/tests/test_vps_verified_residual_repair.py'
+      - 'ops/iptvpn_release_guard.py'
+      - 'ops/tests/test_iptvpn_release_guard.py'
+      - 'ops/iptvpn-release-approval.json'
   push:
     branches: [main]
     paths:
@@ -21,6 +24,9 @@ on:
       - 'ops/tests/test_vps_legacy_path_inventory.py'
       - 'ops/vps_verified_residual_repair.py'
       - 'ops/tests/test_vps_verified_residual_repair.py'
+      - 'ops/iptvpn_release_guard.py'
+      - 'ops/tests/test_iptvpn_release_guard.py'
+      - 'ops/iptvpn-release-approval.json'
 permissions: {}
 concurrency:
   group: vps-one-time-merged-ref-hygiene-20261020
@@ -43,6 +49,16 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_vps_merged_ref_hygiene_20261020.py -v
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_vps_legacy_path_inventory.py -v
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_vps_verified_residual_repair.py -v
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 -m unittest discover -s ops/tests -p test_iptvpn_release_guard.py -v
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ops python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import iptvpn_release_guard as guard
+          import vps_verified_residual_repair as repair
+          a = guard.validate_approval(json.loads(Path("ops/iptvpn-release-approval.json").read_text()))
+          assert a["commit"] == repair.BOT_MAIN, "Controlled alignment target is not approved"
+          print("IPTVPN_RELEASE_APPROVAL_MATCH=PASS")
+          PY
       - name: Read-only legacy branch retirement plan
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -110,10 +126,13 @@ jobs:
           PY
       - name: Align exact reviewed bot CI metadata and retire verified local refs
         env:
+          GH_TOKEN: ${{ github.token }}
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
+          # Only the current protected infrastructure main authorizes publication.
+          test "$(gh api repos/martaxi-boss/VPS/branches/main --jq 'select(.protected) | .commit.sha')" = "$GITHUB_SHA"
           # Combine the already reviewed local Python modules in memory. The
           # remote receives no file writes outside the explicitly guarded repair.
           python3 - <<'PY' > "$RUNNER_TEMP/verified-residual-repair.py"
@@ -133,6 +152,39 @@ jobs:
             -o ConnectTimeout=20 -o ServerAliveInterval=20 \
             ubuntu@146.59.145.3 'sudo -n python3 -' \
             < "$RUNNER_TEMP/verified-residual-repair.py"
+      - name: Install and verify the approved local startup and reload gate without restarting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/martaxi-boss/VPS/branches/main --jq 'select(.protected) | .commit.sha')" = "$GITHUB_SHA"
+          python3 - <<'PY' > "$RUNNER_TEMP/iptvpn-release-guard-install.py"
+          from pathlib import Path
+          source = Path("ops/iptvpn_release_guard.py").read_text()
+          approval = Path("ops/iptvpn-release-approval.json").read_text()
+          print("import sys, types, json")
+          print("module = types.ModuleType('iptvpn_release_guard')")
+          print("sys.modules[module.__name__] = module")
+          print("exec(compile(" + repr(source) + ", '<approved-guard>', 'exec'), module.__dict__)")
+          print("try:")
+          print("    result = module.install(json.loads(" + repr(approval) + "), " + repr(source.encode()) + ")")
+          print("    print('IPTVPN_APPROVED_RELEASE=' + json.dumps(result, sort_keys=True), flush=True)")
+          print("except module.Blocked as exc:")
+          print("    print('IPTVPN_APPROVED_RELEASE=BLOCKED ' + str(exc), flush=True)")
+          print("    sys.exit(2)")
+          print("except Exception:")
+          print("    print('IPTVPN_APPROVED_RELEASE=BLOCKED unexpected_error', flush=True)")
+          print("    sys.exit(2)")
+          PY
+          sshpass -e ssh -T -o StrictHostKeyChecking=yes \
+            -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o UserKnownHostsFile="$RUNNER_TEMP/vps-legacy-audit-known-hosts" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=20 \
+            ubuntu@146.59.145.3 'sudo -n python3 -' \
+            < "$RUNNER_TEMP/iptvpn-release-guard-install.py"
   retire-verified-legacy-refs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'martaxi-boss/VPS'
     needs: [read-only-certification, live-path-inventory]
