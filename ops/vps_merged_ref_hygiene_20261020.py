@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 REPO = "martaxi-boss/VPS"
 DEFAULT_BRANCH = "main"
-SELF_BRANCH = "hygiene/vps-final-reference-review-20261213"
+SELF_BRANCH = "hygiene/vps-runtime-alignment-20261213"
 CUTOFF = int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp())
 MAX_PAGES = 12
 MAX_PRUNE = 250
@@ -31,17 +31,7 @@ VALID_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,119}\Z")
 RESERVED = {"main", "master", "develop"}
 RECOVERY_PREFIXES = ("release/", "recovery/", "vault/", "security/")
 # Exact branch-tip snapshot approved for this one-time cleanup.
-SNAPSHOT = json.loads(r'''{
-  "rea/one-skill-bridge-20261023": "f286b1086733dbf2f4f398370fc454998cd254df",
-  "recovery/codex-dual-git-cause-120": "6d0feba6fc127d1b8d068393ec86f7fafacea402",
-  "recovery/codex-dual-smoke-no-bytecode-120": "8ffdbb117d63460a23b17aa5431b8d44b7910576",
-  "recovery/codex-dual-smoke-readonly-diagnosis-120": "2cba72ce5ac55eabd72db963aafecf420f7c1d79",
-  "recovery/codex-publish-write-preflight-134": "301e90e82b60a57d01a2990d074c5f61bf1ead85",
-  "release/pink-signing-readiness-20261016": "572d39e87f083c0258bbd3ff897c71f81d107682",
-  "release/ruflo-direct-ops-20261108": "d4ae56a9500bb1316e4a21c0b230920238554470",
-  "security/pin-vps-ssh-host-key": "c9b18c2d261669ddf9be760a997386074a2b0398",
-  "vault/pink-iptv-signing-custody-20261016": "c516f3df8af5c82829bf6b75f2adc62cecd7b480"
-}''')
+SNAPSHOT = json.loads(r'''{}''')
 REVIEWED_ANCHORS = {name: sha for name, sha in SNAPSHOT.items()
                     if name.startswith(RECOVERY_PREFIXES)}
 SELF_FILES = {

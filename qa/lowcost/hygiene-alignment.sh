@@ -27,6 +27,19 @@ test "$(g rev-parse HEAD)" = "$EXPECTED"
 test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
 test "$(g for-each-ref --format='%(refname:short)' refs/remotes/origin/ | grep -v '^origin/HEAD$')" = origin/main
 test "$(g worktree list --porcelain | grep -c '^worktree ')" = 1
+# A detached checkout is repaired only when HEAD, local main and protected
+# remote main already identify exactly the same tree. No checkout/reset,
+# source change, deployment or service restart.
+test "$(g rev-parse refs/heads/main)" = "$EXPECTED"
+attached="$(g symbolic-ref -q HEAD || :)"
+if [ -z "$attached" ]; then
+    g symbolic-ref -m 'Attach existing aligned Low Cost HEAD to main' HEAD refs/heads/main
+    echo LOWCOST_DETACHED_HEAD_REPAIRED=PASS
+else
+    test "$attached" = refs/heads/main
+fi
+test "$(g symbolic-ref HEAD)" = refs/heads/main
+echo LOWCOST_ATTACHED_MAIN=PASS
 g fsck --connectivity-only --no-dangling >/dev/null 2>&1
 echo LOWCOST_GIT_INTEGRITY=PASS
 echo SOURCE_ALIGNMENT=PASS
@@ -266,6 +279,7 @@ with maintenance_run_lock():
 PYCATALOG
 test "$(g rev-parse HEAD)" = "$EXPECTED"
 test "$(g rev-parse origin/main)" = "$EXPECTED"
+test "$(g symbolic-ref HEAD)" = refs/heads/main
 test -z "$(g status --porcelain=v1 --untracked-files=all)"
 test "$(sha256sum "$ENVFILE" | awk '{print $1}')" = "$ENV_SHA"
 test "$(systemctl show lowcost-europa.service -p MainPID --value)" = "$APP_PID"

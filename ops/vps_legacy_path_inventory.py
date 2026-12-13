@@ -255,7 +255,88 @@ def inspect():
             "nginx_config_ok": code == 0, "mode": "read_only"}
 
 
+def focused_inventory():
+    """No payloads or credentials leave the host; compare known paths only."""
+    base = Path("/srv/projects/iptvpn-bot")
+    g = ["git", "--no-optional-locks", "-c", "safe.directory=" + str(base), "-C", str(base)]
+    expected = "a5b4861af910e92763ab435cf8812cb856d4d700"
+    rc, origin = command(g + ["rev-parse", "--verify", "refs/remotes/origin/main"])
+    bot = {"cached_main_matches_reviewed": not rc and origin.decode().strip() == expected}
+    # Restrict output to known tracked source names and equality booleans.
+    permitted = {".gitignore", ".env.example", "main.py", "ecosystem.config.js",
+                 "start.sh", "stop.sh", "requirements.txt", "fix_canal.py",
+                 "fix_grupo.py", "galeria_paises.json", "republish_pub1_grupo.py",
+                 "start_idiomas.json", "testar_agora.py", "testar_post.py",
+                 "traducoes.json", "deploy/systemd/pm2-iptvpn-bot.service",
+                 "docs/VPS_INSTALLATION.md", "scripts/home-cleanup.sh",
+                 "scripts/pm2-start-all.sh"}
+    code, raw = command(g + ["diff", "--name-only", "-z", "HEAD", "--"])
+    staged, _ = command(g + ["diff", "--cached", "--quiet"])
+    bot["diff_readable"] = code == 0
+    bot["has_staged_changes"] = staged != 0
+    names = [os.fsdecode(n) for n in raw.split(b"\0") if n]
+    bot["known_changed_files"] = []
+    bot["other_changed_files"] = sum(n not in permitted for n in names)
+    for n in names:
+        if n not in permitted:
+            continue
+        p = base / n
+        row = {"path": n, "exists": p.is_file() and not p.is_symlink()}
+        if row["exists"] and bot["cached_main_matches_reviewed"]:
+            # Compare Git blob identities locally; no hash or file content emitted.
+            c1, actual = command(g + ["hash-object", "--no-filters", "--", n])
+            c2, target = command(g + ["rev-parse", expected + ":" + n])
+            row["matches_main_bytes"] = c1 == 0 and c2 == 0 and actual == target
+        bot["known_changed_files"].append(row)
+    # Check all tracked main paths against the working files; never fetch or
+    # run any of the bot's code. This is conservative (raw bytes, no filters).
+    c, raw = command(g + ["ls-tree", "-r", "-z", expected])
+    mismatches = []
+    if c == 0 and bot["cached_main_matches_reviewed"]:
+        for item in raw.split(b"\0"):
+            if not item:
+                continue
+            meta, name = item.split(b"\t", 1)
+            mode, typ, sha = meta.split(b" ")
+            name = os.fsdecode(name)
+            p = base / name
+            if name not in permitted or typ != b"blob" or not p.is_file() or p.is_symlink():
+                mismatches.append(name if name in permitted else "other")
+                continue
+            code, actual = command(g + ["hash-object", "--no-filters", "--", name])
+            executable = bool(p.stat().st_mode & 0o111)
+            if code or actual.strip() != sha or executable != (mode == b"100755"):
+                mismatches.append(name)
+        bot["main_tree_mismatch_paths"] = sorted(set(mismatches))
+    else:
+        bot["main_tree_mismatch_paths"] = ["not_verified"]
+
+    rea_root = Path("/srv/projects/Engenheira-reversa")
+    rea = {}
+    for rel in ("runtime/bin/rea-mcp", "original/scripts/rea.mjs", "runtime",
+                "original", "runtime/vendors/providers"):
+        p = rea_root / rel
+        rea[rel] = {"state": path_state(p), "executable": p.is_file() and os.access(p, os.X_OK)}
+    dirs = {}
+    for raw in ("/home/ubuntu/.pm2", "/usr/lib/node_modules/pm2",
+                "/root/migration-preserved", "/root/migration-20260923"):
+        p = Path(raw)
+        row = {"state": path_state(p)}
+        if row["state"] == "physical_directory":
+            s = p.stat()
+            row["uid"] = s.st_uid
+            row["gid"] = s.st_gid
+            row["is_mount"] = os.path.ismount(p)
+            row["immediate_entries"] = sum(1 for _ in p.iterdir())
+            # Contents are never printed; nonempty directories need retention review.
+            row["empty"] = row["immediate_entries"] == 0
+        dirs[raw] = row
+    return {"bot": bot, "rea": rea, "legacy_dirs": dirs}
+
+
 if __name__ == "__main__":
     if os.geteuid() != 0:
         raise SystemExit("VPS_INVENTORY_REQUIRES_ROOT")
-    print(json.dumps(inspect(), sort_keys=True))
+    result = inspect()
+    result["focused"] = focused_inventory()
+    print(json.dumps(result, sort_keys=True))
