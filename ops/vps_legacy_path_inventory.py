@@ -36,6 +36,7 @@ ALIASES = [
     "/root/migration-20260923"
 ]
 REVIEWED = [
+    "rea/one-skill-bridge-20261023",
     "recovery/codex-dual-git-cause-120",
     "recovery/codex-dual-smoke-no-bytecode-120",
     "recovery/codex-dual-smoke-readonly-diagnosis-120",
@@ -339,4 +340,13 @@ if __name__ == "__main__":
         raise SystemExit("VPS_INVENTORY_REQUIRES_ROOT")
     result = inspect()
     result["focused"] = focused_inventory()
+    # Do not retire a still-installed or ambiguous standalone REA engine.
+    rea_paths = ("/srv/projects/Engenheira-reversa",
+                 "/srv/projects/REA-Trial",
+                 "/home/ubuntu/rea-final-runtime",
+                 "/home/ubuntu/rea-original-upstream-680",
+                 "/opt/rea-reversa")
+    if any(path_state(Path(p)) != "absent" for p in rea_paths):
+        result["held_refs"] = sorted(set(result["held_refs"]) |
+                                     {"rea/one-skill-bridge-20261023"})
     print(json.dumps(result, sort_keys=True))

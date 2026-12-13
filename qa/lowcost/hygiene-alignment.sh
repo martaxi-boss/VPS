@@ -16,30 +16,42 @@ g fetch --quiet --prune --no-tags origin
 test "$(g rev-parse origin/main)" = "$EXPECTED"
 echo "LOWCOST_MAIN=$EXPECTED"
 echo "LOWCOST_VPS_BEFORE=$BEFORE"
+# Every guard is explicit; never reset or rewrite production source.
+guard(){ local label="$1"; shift; "$@" || { echo "LOWCOST_GUARD_FAILED=$label"; exit 1; }; }
 APPUSER="$(systemctl show lowcost-europa.service -p User --value)"
-test "$APPUSER" = le001_1789265592
 APP_PID="$(systemctl show lowcost-europa.service -p MainPID --value)"
 ENV_SHA="$(sha256sum "$ENVFILE" | awk '{print $1}')"
-for u in lowcost-europa.service nginx postgresql; do systemctl is-active --quiet "$u"; done
-# Hygiene never deploys, resets, or rewrites production source.
-test "$BEFORE" = "$EXPECTED"
-test "$(g rev-parse HEAD)" = "$EXPECTED"
-test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
-test "$(g for-each-ref --format='%(refname:short)' refs/remotes/origin/ | grep -v '^origin/HEAD$')" = origin/main
-test "$(g worktree list --porcelain | grep -c '^worktree ')" = 1
-# A detached checkout is repaired only when HEAD, local main and protected
-# remote main already identify exactly the same tree. No checkout/reset,
-# source change, deployment or service restart.
-test "$(g rev-parse refs/heads/main)" = "$EXPECTED"
+for u in lowcost-europa.service nginx postgresql; do guard "service:$u" systemctl is-active --quiet "$u"; done
+guard exact_head test "$BEFORE" = "$EXPECTED"
+guard exact_current test "$(g rev-parse HEAD)" = "$EXPECTED"
+guard single_worktree test "$(g worktree list --porcelain | grep -c '^worktree ')" = 1
+guard remote_main_only test "$(g for-each-ref --format='%(refname:short)' refs/remotes/origin/ | grep -v '^origin/HEAD$')" = origin/main
 attached="$(g symbolic-ref -q HEAD || :)"
+locals="$(g for-each-ref --format='%(refname:short)' refs/heads)"
 if [ -z "$attached" ]; then
+    # A missing or stale local main may be created/fast-forwarded to the
+    # already installed exact protected commit, never forced backwards.
+    if [ -z "$locals" ]; then
+        g update-ref refs/heads/main "$EXPECTED" 0000000000000000000000000000000000000000
+    else
+        guard only_local_main test "$locals" = main
+        old="$(g rev-parse refs/heads/main)"
+        if [ "$old" != "$EXPECTED" ]; then
+            guard local_main_ancestor g merge-base --is-ancestor "$old" "$EXPECTED"
+            g update-ref refs/heads/main "$EXPECTED" "$old"
+        fi
+    fi
     g symbolic-ref -m 'Attach existing aligned Low Cost HEAD to main' HEAD refs/heads/main
     echo LOWCOST_DETACHED_HEAD_REPAIRED=PASS
 else
-    test "$attached" = refs/heads/main
+    guard correct_branch test "$attached" = refs/heads/main
 fi
-test "$(g symbolic-ref HEAD)" = refs/heads/main
+guard only_local_main test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
+guard exact_local_main test "$(g rev-parse refs/heads/main)" = "$EXPECTED"
+guard attached_main test "$(g symbolic-ref HEAD)" = refs/heads/main
+guard clean_tree test -z "$(g status --porcelain=v1 --untracked-files=all)"
 echo LOWCOST_ATTACHED_MAIN=PASS
+guard expected_application_user test "$APPUSER" = le001_1789265592
 g fsck --connectivity-only --no-dangling >/dev/null 2>&1
 echo LOWCOST_GIT_INTEGRITY=PASS
 echo SOURCE_ALIGNMENT=PASS

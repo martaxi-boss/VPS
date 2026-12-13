@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 REPO = "martaxi-boss/VPS"
 DEFAULT_BRANCH = "main"
-SELF_BRANCH = "hygiene/vps-runtime-alignment-20261213"
+SELF_BRANCH = "hygiene/vps-verified-residual-repair-20261213"
 CUTOFF = int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp())
 MAX_PAGES = 12
 MAX_PRUNE = 250
@@ -31,7 +31,8 @@ VALID_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,119}\Z")
 RESERVED = {"main", "master", "develop"}
 RECOVERY_PREFIXES = ("release/", "recovery/", "vault/", "security/")
 # Exact branch-tip snapshot approved for this one-time cleanup.
-SNAPSHOT = json.loads(r'''{}''')
+SNAPSHOT = json.loads(r'''{"rea/one-skill-bridge-20261023":"f286b1086733dbf2f4f398370fc454998cd254df"}''')
+RETIRED_REA = "rea/one-skill-bridge-20261023"
 REVIEWED_ANCHORS = {name: sha for name, sha in SNAPSHOT.items()
                     if name.startswith(RECOVERY_PREFIXES)}
 SELF_FILES = {
@@ -40,6 +41,8 @@ SELF_FILES = {
     ".github/workflows/vps-merged-ref-hygiene-20261020.yml",
     "ops/vps_legacy_path_inventory.py",
     "ops/tests/test_vps_legacy_path_inventory.py",
+    "ops/vps_verified_residual_repair.py",
+    "ops/tests/test_vps_verified_residual_repair.py",
 }
 
 
@@ -169,6 +172,10 @@ def decide(b, snapshot, closed, used, referenced, active, timestamp, integrated,
         return "current_cleanup_pr"
     if snapshot.get(name) != sha:
         return "outside_snapshot_or_changed"
+    # Owner retired the standalone engine on 2026-11-04. The live
+    # inventory holds this ref if either canonical or legacy engine exists.
+    if name == RETIRED_REA and SNAPSHOT.get(name) == sha:
+        return "archive_retired_rea"
     if timestamp >= CUTOFF:
         return "recent_tip"
     # Preserve deliberately named recovery / signing / security anchors;
