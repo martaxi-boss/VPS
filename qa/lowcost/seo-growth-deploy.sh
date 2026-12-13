@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 022
 TARGET="$1"
 [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
-BASELINE=fd065ba5f24ace5ce87a0e604619cda2c2f46d81
+BASELINE=38f6b47a2d266588045538d0c4968424fe3b926d
 ROOT=/srv/projects/lowcost-europa
 ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
 METRICS="$ROOT/.local-metrics"
@@ -25,7 +25,7 @@ test "$(g rev-parse origin/main)" = "$TARGET"
 g merge-base --is-ancestor "$BASELINE" "$TARGET"
 while IFS= read -r path; do
   case "$path" in
-    apps/catalog/services/search_referral_metrics.py|apps/catalog/templates/catalog/owner_panel/dashboard.html|apps/catalog/tests/test_search_referral_metrics.py|apps/catalog/tests/test_owner_analytics_dashboard.py|apps/storefront/seo_editorial.py|.github/workflows/production-mobile-lighthouse.yml|.github/workflows/source-storefront-browser-qa.yml|PROJECT_STATE.md|docs/README.md|docs/operations/seo-growth-weekly-20261211.md) ;;
+    apps/storefront/views.py|apps/storefront/seo_editorial.py|apps/storefront/tests/test_seo_editorial_pt.py) ;;
     *) echo "UNEXPECTED_DEPLOY_PATH=$path"; exit 13 ;;
   esac
 done < <(g diff --name-only "$BASELINE" "$TARGET")
@@ -103,7 +103,7 @@ from html.parser import HTMLParser
 from urllib.request import urlopen
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
-from apps.storefront.seo_editorial import PT_CATEGORY_GUIDES
+from apps.storefront.seo_editorial import ES_CATEGORY_GUIDES, PT_CATEGORY_GUIDES
 base='https://www.lowcost-europa.eu'
 def fetch(path):
     with urlopen(base+path,timeout=20) as r:
@@ -113,24 +113,39 @@ def fetch(path):
 class Meta(HTMLParser):
     def __init__(self):
         super().__init__();self.canonical=[];self.desc=[];self.h1=0
+        self.title_parts=[];self.in_title=False;self.title_count=0
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
         if tag=='link' and a.get('rel')=='canonical':self.canonical.append(a.get('href'))
         if tag=='meta' and a.get('name')=='description':self.desc.append(a.get('content'))
         if tag=='meta' and a.get('name')=='robots':assert 'noindex' not in a.get('content','').lower()
         if tag=='h1':self.h1+=1
-xml=ElementTree.fromstring(fetch('/sitemap.xml'))
+        if tag=='title':self.in_title=True;self.title_count+=1
+    def handle_endtag(self,tag):
+        if tag=='title':self.in_title=False
+    def handle_data(self,data):
+        if self.in_title:self.title_parts.append(data)
+xml_text=fetch('/sitemap.xml')
+assert xml_text==fetch('/sitemap-search.xml')
+xml=ElementTree.fromstring(xml_text)
 urls=[n.text.strip() for n in xml.iter() if n.tag.rsplit('}',1)[-1]=='loc' and n.text]
 assert len(urls)==23 and len(set(urls))==23 and urls==fetch('/sitemap.txt').strip().splitlines()
 for url in urls:
     parts=urlsplit(url)
     assert parts.scheme=='https' and parts.netloc=='www.lowcost-europa.eu' and not parts.query
     parser=Meta();parser.feed(fetch(parts.path))
+    title=''.join(parser.title_parts).strip()
     assert parser.canonical==[url] and parser.h1==1 and len(parser.desc)==1 and parser.desc[0]
-    for slug,guide in PT_CATEGORY_GUIDES.items():
-        if parts.path==f'/pt/products/{slug}/':
-            assert parser.desc==[guide['description']],slug
-print('SEO_PUBLIC_23_URLS_AND_5_PT_DESCRIPTIONS=PASS')
+    assert parser.title_count==1 and title,parts.path
+    for locale,guides in (('pt',PT_CATEGORY_GUIDES),('es',ES_CATEGORY_GUIDES)):
+        for slug,guide in guides.items():
+            if parts.path==f'/{locale}/products/{slug}/':
+                assert parser.desc==[guide['description']] and title==guide['title'],(locale,slug)
+    if parts.path=='/pt/':
+        assert title=='Equipamentos de Estética Profissional | Lowcost Europa'
+        assert parser.desc==['Compare equipamentos de estética profissional em Portugal: HIFU/EMS, cavitação, Aqua Facial, pressoterapia/Tecar e laser. Veja preços no vendedor.']
+print('SEO_PUBLIC_23_URLS_AND_10_LOCALIZED_CATEGORY_METADATA=PASS')
+print('SEO_PT_HOME_COMMERCIAL_METADATA=PASS')
 PYSEO
 test "$(g rev-parse HEAD)" = "$TARGET"
 test "$(g rev-parse origin/main)" = "$TARGET"
