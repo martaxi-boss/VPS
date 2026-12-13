@@ -11,6 +11,7 @@ on:
       - '.github/workflows/lowcost-seo-growth-deploy.yml'
       - 'qa/lowcost/seo-growth-deploy.sh'
       - '.github/workflows/lowcost-hygiene-alignment.yml'
+      - 'qa/lowcost/hygiene-alignment.sh'
       - '.github/workflows/lowcost-post-hygiene-verify.yml'
       - '.github/workflows/lowcost-compatibility.yml'
 
@@ -40,6 +41,20 @@ jobs:
       - name: Validate release syntax offline without secrets
         run: |
           bash -n qa/lowcost/seo-growth-deploy.sh
+          bash -n qa/lowcost/hygiene-alignment.sh
+          # Validate the metadata-only branch attachment in a disposable repo.
+          tmp=$(mktemp -d)
+          git -C "$tmp" init -q -b main
+          git -C "$tmp" -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm baseline
+          sha=$(git -C "$tmp" rev-parse HEAD)
+          git -C "$tmp" checkout --detach -q "$sha"
+          test "$(git -C "$tmp" rev-parse refs/heads/main)" = "$sha"
+          git -C "$tmp" symbolic-ref HEAD refs/heads/main
+          test "$(git -C "$tmp" symbolic-ref HEAD)" = refs/heads/main
+          test "$(git -C "$tmp" rev-parse HEAD)" = "$sha"
+          test -z "$(git -C "$tmp" status --porcelain)"
+          rm -r "$tmp"
+          echo LOWCOST_METADATA_ATTACHMENT_TEST=PASS
           python3 - <<'PY'
           from pathlib import Path
           import re

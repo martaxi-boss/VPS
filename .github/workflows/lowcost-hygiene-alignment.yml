@@ -1,5 +1,10 @@
 name: Low Cost Europa - higiene e alinhamento GitHub VPS
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'qa/lowcost/hygiene-alignment.sh'
+      - '.github/workflows/lowcost-hygiene-alignment.yml'
   workflow_run:
     workflows: ['Low Cost Europa - publicar correcao de fotografias', 'Low Cost Europa - evolucao SEO semanal']
     types: [completed]
