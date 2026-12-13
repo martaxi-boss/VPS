@@ -82,3 +82,36 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq sshpass >/dev/null
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15 ubuntu@146.59.145.3 "sudo -n bash -s -- $TARGET" < qa/lowcost/seo-growth-deploy.sh
+  retire-release-branch:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Retire only this fully integrated release ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = martaxi-boss/VPS
+          branch='ops/lowcost-commercial-seo-20261213'
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/556")"
+          jq -e --arg branch "$branch" --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '.merged and .base.ref=="main" and .head.ref==$branch and .head.repo.full_name==$repo and .merge_commit_sha==$sha' <<< "$pr" >/dev/null
+          reviewed="$(jq -r '.head.sha' <<< "$pr")"
+          [[ "$reviewed" =~ ^[0-9a-f]{40}$ ]]
+          git fetch origin main
+          git merge-base --is-ancestor "$reviewed" "$GITHUB_SHA"
+          actual="$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1)"
+          if test -z "$actual"; then echo LOWCOST_RELEASE_REF_ALREADY_RETIRED=PASS; exit 0; fi
+          test "$actual" = "$reviewed"
+          open_prs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:$branch" --jq length)"
+          test "$open_prs" = 0
+          git push --force-with-lease="refs/heads/$branch:$reviewed" origin ":refs/heads/$branch"
+          test -z "$(git ls-remote --heads origin "refs/heads/$branch")"
+          echo LOWCOST_RELEASE_REF_RETIRED=PASS
