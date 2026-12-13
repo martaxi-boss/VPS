@@ -16,17 +16,20 @@ jobs:
   certify:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      source_commit: ${{ steps.release.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5.1.0
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5.1.0
         with:
           repository: martaxi-boss/Core-sites
           ref: e1a3d17e087bd173fd437aa62d9a1270fb3dcc87
           path: .seo-core
           persist-credentials: false
-      - name: Validate release approval, Python syntax and Portugal-only core profile
+      - name: Validate exact release approval, Python syntax and Portugal-only core profile
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONDONTWRITEBYTECODE: '1'
@@ -34,21 +37,35 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import ast,json,pathlib
+          import ast,json,pathlib,re
           from growth_engine.profiles import load_config
           a=json.loads(pathlib.Path('qa/sevelora/release-approval.json').read_text())
-          assert a['source_commit']=='7d5369b497337838be325650cf3d8f8e3206ef22'
+          assert a['schema']==2 and a['geo_mode']=='preserve'
+          assert a['source_repository']=='martaxi-boss/Sexshop'
+          assert all(re.fullmatch(r'[0-9a-f]{40}',a[k]) for k in ('source_commit','source_pr_head','previous_active','previous_rollback'))
+          assert len({a[k] for k in ('source_commit','previous_active','previous_rollback')})==3
+          assert all(type(a[k]) is int and a[k]>0 for k in ('source_pr','source_ci_run','browser_ci_run','benchmark_ci_run'))
+          assert a['paths']==sorted(set(a['paths'])) and a['paths']
           ast.parse(pathlib.Path('qa/sevelora/deploy-seo-geo.py').read_text())
           sites=load_config('qa/sevelora/seo-site.json')
           assert sites[0]['editorial_path_prefixes']==['/pt/'] and sites[0]['gsc_country']=='prt'
           print('SEVELORA_PORTUGAL_PROFILE=PASS')
           PY
           python3 -m unittest discover -s .seo-core/tests -p 'test_*.py'
-          gh api repos/martaxi-boss/Sexshop/branches/main | jq -e --arg sha '7d5369b497337838be325650cf3d8f8e3206ef22' '.protected and .commit.sha==$sha'
-          gh api repos/martaxi-boss/Sexshop/pulls/8 | jq -e --arg sha '7d5369b497337838be325650cf3d8f8e3206ef22' --arg head '555df7ad1a866f53411923a1b802518bdd7217b9' '.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.sha==$head'
-          for run in 49155237519 49155237504; do
-            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha '7d5369b497337838be325650cf3d8f8e3206ef22' '.head_sha==$sha and .head_branch=="main" and .event=="push" and .status=="completed" and .conclusion=="success"'
+          a=qa/sevelora/release-approval.json
+          sha=$(jq -er .source_commit "$a")
+          head=$(jq -er .source_pr_head "$a")
+          pr=$(jq -er .source_pr "$a")
+          gh api repos/martaxi-boss/Sexshop/branches/main | jq -e --arg sha "$sha" '.protected and .commit.sha==$sha'
+          gh api "repos/martaxi-boss/Sexshop/pulls/$pr" | jq -e --arg sha "$sha" --arg head "$head" '.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.sha==$head'
+          for key in source_ci_run browser_ci_run; do
+            run=$(jq -er --arg key "$key" '.[$key]' "$a")
+            case "$key" in source_ci_run) name='Sevelora - verificacao da branch principal';; browser_ci_run) name='Sevelora - QA browser ViveLaVita isolada';; esac
+            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$sha" --arg name "$name" '.name==$name and .head_sha==$sha and .head_branch=="main" and .event=="push" and .status=="completed" and .conclusion=="success"'
           done
+          run=$(jq -er .benchmark_ci_run "$a")
+          gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$head" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: certify
@@ -59,25 +76,25 @@ jobs:
       NEXT_PUBLIC_SITE_URL: https://sevelora.eu
       NEXT_PUBLIC_LAUNCH: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5.1.0
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5.1.0
         with:
           repository: martaxi-boss/Sexshop
-          ref: 7d5369b497337838be325650cf3d8f8e3206ef22
+          ref: ${{ needs.certify.outputs.source_commit }}
           path: source
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6.1.1
         with:
           version: '12.14.0'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '26'
           cache: pnpm
           cache-dependency-path: source/pnpm-lock.yaml
-      - name: Build exact source and free local country database
+      - name: Build exact source without replacing installed country database
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -102,15 +119,8 @@ jobs:
           cp -a apps/ecommerce-shop-demo/public "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/public"
           cp scripts/sync-vivelavita.mjs scripts/parse-csv.mjs scripts/vivelavita-selection.json scripts/check-vivelavita-health.mjs "$RUNNER_TEMP/pkg/ops/"
           tar -czf "$RUNNER_TEMP/publish/release.tgz" -C "$RUNNER_TEMP/pkg" .
-          for month in $(date -u +%Y-%m) $(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m); do
-            if curl -fsSL --proto '=https' --max-filesize 67108864 --retry 2 --max-time 120 "https://download.db-ip.com/free/dbip-country-lite-$month.csv.gz" -o "$RUNNER_TEMP/countries.csv.gz" && python3 scripts/compile-country-geo.py "$RUNNER_TEMP/countries.csv.gz" "$RUNNER_TEMP/publish/countries.conf"; then
-              echo "DBIP_RELEASE=$month"
-              break
-            fi
-          done
-          test -s "$RUNNER_TEMP/publish/countries.conf"
           cp ../qa/sevelora/release-approval.json "$RUNNER_TEMP/publish/manifest.json"
-          (cd "$RUNNER_TEMP/publish"; sha256sum release.tgz > release.sha256; sha256sum countries.conf > countries.sha256)
+          (cd "$RUNNER_TEMP/publish"; sha256sum release.tgz > release.sha256)
       - name: Transfer exact release and run scoped deployment
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -119,7 +129,7 @@ jobs:
           set -euo pipefail
           test -n "$SSHPASS"
           test "$(gh api repos/martaxi-boss/VPS/branches/main --jq 'select(.protected) | .commit.sha')" = "$GITHUB_SHA"
-          test "$(gh api repos/martaxi-boss/Sexshop/branches/main --jq 'select(.protected) | .commit.sha')" = '7d5369b497337838be325650cf3d8f8e3206ef22'
+          test "$(gh api repos/martaxi-boss/Sexshop/branches/main --jq 'select(.protected) | .commit.sha')" = "$(jq -er .source_commit qa/sevelora/release-approval.json)"
           sudo apt-get update -qq
           sudo apt-get install -y -qq sshpass >/dev/null
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
@@ -137,7 +147,7 @@ jobs:
       contents: write
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 0
       - name: Retire exact integrated infrastructure branch
@@ -145,7 +155,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for branch in seo/sevelora-portugal-geo-20261213 seo/sevelora-portugal-geo-retry-20261213; do
+          for branch in fix/sevelora-final-20261213; do
             head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
             if test -z "$head"; then continue; fi
             gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=martaxi-boss:$branch&per_page=100" | jq -e --arg head "$head" '[.[] | select(.merged_at!=null and .head.sha==$head and .base.ref=="main")] | length==1' >/dev/null
