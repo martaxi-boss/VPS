@@ -1,11 +1,9 @@
 name: Sevelora - saude do catalogo ViveLaVita
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/sevelora-vivelavita-inspect.yml']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
+    branches: [main]
   schedule:
     - cron: '37 */6 * * *'
   workflow_dispatch:
@@ -16,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inspect:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

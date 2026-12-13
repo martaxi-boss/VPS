@@ -145,11 +145,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          branch=seo/sevelora-portugal-geo-20261213
-          head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
-          if test -z "$head"; then exit 0; fi
-          gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=martaxi-boss:$branch&per_page=100" | jq -e --arg head "$head" '[.[] | select(.merged_at!=null and .head.sha==$head and .base.ref=="main")] | length==1' >/dev/null
-          git fetch origin "refs/heads/$branch"
-          git merge-base --is-ancestor "$head" HEAD
-          git push --force-with-lease="refs/heads/$branch:$head" origin ":refs/heads/$branch"
-          echo SEVELORA_INFRA_RELEASE_REF_RETIRED=PASS
+          for branch in seo/sevelora-portugal-geo-20261213 seo/sevelora-portugal-geo-retry-20261213; do
+            head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+            if test -z "$head"; then continue; fi
+            gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=martaxi-boss:$branch&per_page=100" | jq -e --arg head "$head" '[.[] | select(.merged_at!=null and .head.sha==$head and .base.ref=="main")] | length==1' >/dev/null
+            git fetch origin "refs/heads/$branch"
+            git merge-base --is-ancestor "$head" HEAD
+            git push --force-with-lease="refs/heads/$branch:$head" origin ":refs/heads/$branch"
+          done
+          echo SEVELORA_INFRA_RELEASE_REFS_RETIRED=PASS
