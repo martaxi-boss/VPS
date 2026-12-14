@@ -280,6 +280,11 @@ def deploy(stage):
     need(all(SHA.fullmatch(x) for x in (target,old,retired)) and len({target,old,retired})==3,"invalid_revision")
     need({p.name for p in stage.iterdir()}=={"release.tgz","release.sha256","manifest.json"},"unexpected_stage")
     need(all(p.is_file() and not p.is_symlink() for p in stage.iterdir()),"unsafe_stage_files")
+    selection_only=manifest.get("paths")==["scripts/vivelavita-selection.json"]
+    selection_path=ROOT/"scripts/vivelavita-selection.json"
+    catalog_path=ROOT/"data/vivelavita-catalog.json"
+    sync_timer="sexshop-vivelavita-sync.timer"
+    sync_service="sexshop-vivelavita-sync.service"
     release=ROOT/"releases"/target
     previous=ROOT/"infra/previous-release.txt"
     lock=ROOT/"infra/.supplier-alignment.lock"
@@ -302,6 +307,16 @@ def deploy(stage):
         validate(3418);validate(3418,public=True)
         old_previous=previous.read_bytes();old_prev_stat=previous.stat()
         made_release=False;switched=False;process=None
+        selection_changed=False;catalog_changed=False;timer_paused=False
+        saved={}
+        def save_state(path):
+            need(path.is_file() and not path.is_symlink() and path.resolve()==path,"unsafe_supplier_file")
+            st=path.stat()
+            saved[path]=(path.read_bytes(),stat.S_IMODE(st.st_mode),(st.st_uid,st.st_gid))
+        def restore(path):
+            atomic_write(path,*saved[path])
+        if selection_only:
+            save_state(selection_path);save_state(catalog_path)
         node=str(ROOT/"runtimes/node26/node")
         try:
             release.mkdir(mode=0o755)
@@ -309,11 +324,43 @@ def deploy(stage):
             run("tar","--no-same-owner","-xzf",str(stage/"release.tgz"),"-C",str(release),timeout=120)
             run("chown","-R","ubuntu:ubuntu",str(release),timeout=120)
             for name in ("sync-vivelavita.mjs","parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs"):
-                need((release/"ops"/name).read_bytes()==(ROOT/"releases"/old/"ops"/name).read_bytes(),"supplier_script_changed")
+                before=(ROOT/"releases"/old/"ops"/name).read_bytes()
+                need((ROOT/"scripts"/name).read_bytes()==before,"supplier_runtime_drift")
+                if not(selection_only and name=="vivelavita-selection.json"):
+                    need((release/"ops"/name).read_bytes()==before,"supplier_script_changed")
             run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
-            process=subprocess.Popen(["runuser","-u","ubuntu","--","env","PORT=3419","HOSTNAME=127.0.0.1","NODE_ENV=production","NEXT_PUBLIC_LAUNCH=true","SEVELORA_GEO_LANGUAGE_ENABLED=true","VIVELAVITA_CATALOG_PATH="+str(ROOT/"data/vivelavita-catalog.json"),node,str(release/"app/apps/ecommerce-shop-demo/server.js")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+            preview_catalog=catalog_path
+            if selection_only:
+                from collections import Counter
+                new_bytes=(release/"ops/vivelavita-selection.json").read_bytes()
+                old_rows=json.loads(saved[selection_path][0]);new_rows=json.loads(new_bytes)
+                old_ids={r["id"]:r for r in old_rows};new_ids={r["id"]:r for r in new_rows}
+                removed=set(old_ids)-set(new_ids);added=set(new_ids)-set(old_ids)
+                need(len(old_rows)==len(new_rows)==len(old_ids)==len(new_ids)==300,"selection_count")
+                need(len(removed)==len(added)==3 and all(old_ids[i]==new_ids[i] for i in set(old_ids)&set(new_ids)),"selection_not_exact_three")
+                need(Counter(r["category"] for r in old_rows)==Counter(r["category"] for r in new_rows),"selection_category_changed")
+                need(Counter(old_ids[i]["category"] for i in removed)==Counter(new_ids[i]["category"] for i in added),"replacement_category_changed")
+                old_catalog=json.loads(saved[catalog_path][0])
+                need(set(p["id"] for p in old_catalog["products"])==set(old_ids)-removed,"catalog_baseline_moved")
+                preview_catalog=stage/"candidate-catalog.json"
+                env="VIVELAVITA_CATALOG_PATH="+str(preview_catalog)
+                run("runuser","-u","ubuntu","--","env",env,node,str(release/"ops/sync-vivelavita.mjs"),timeout=125)
+                run("runuser","-u","ubuntu","--","env",env,node,str(release/"ops/check-vivelavita-health.mjs"))
+                candidate=json.loads(preview_catalog.read_bytes())
+                need(len(candidate["products"])==300 and {p["id"] for p in candidate["products"]}==set(new_ids),"candidate_catalog_not_complete")
+                need(Counter(p["categories"][0] for p in candidate["products"])==Counter(r["category"] for r in new_rows),"candidate_category_mismatch")
+                print("SEVELORA_PT_CANDIDATE=PASS products=300 replacements=3 categories=9",flush=True)
+            process=subprocess.Popen(["runuser","-u","ubuntu","--","env","PORT=3419","HOSTNAME=127.0.0.1","NODE_ENV=production","NEXT_PUBLIC_LAUNCH=true","SEVELORA_GEO_LANGUAGE_ENABLED=true","VIVELAVITA_CATALOG_PATH="+str(preview_catalog),node,str(release/"app/apps/ecommerce-shop-demo/server.js")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
             ready(3419);direct_listener(3419);validate(3419);validate_titles(3419)
             stop_preview(process);process=None
+            if selection_only:
+                run("systemctl","stop",sync_timer);timer_paused=True
+                need(run("systemctl","show",sync_service,"-p","ActiveState","--value").strip()==b"inactive","sync_in_progress")
+                need(selection_path.read_bytes()==saved[selection_path][0] and catalog_path.read_bytes()==saved[catalog_path][0],"catalog_changed_during_preview")
+                selection_changed=True;atomic_write(selection_path,new_bytes,*saved[selection_path][1:])
+                catalog_changed=True;atomic_write(catalog_path,preview_catalog.read_bytes(),*saved[catalog_path][1:])
+                run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
+                run("systemctl","start",sync_timer);timer_paused=False
             atomic_link(ROOT/"current","releases/"+target+"/app");switched=True
             run("systemctl","restart",UNIT);ready(3418);direct_listener(3418)
             geo_environment();validate(3418);validate_titles(3418)
@@ -321,9 +368,24 @@ def deploy(stage):
             need(geo_identity()==geo,"geo_configuration_changed")
             need(lowcost_identity()==lowcost,"other_project_changed")
             run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
+            if selection_only:
+                need(selection_path.read_bytes()==(release/"ops/vivelavita-selection.json").read_bytes(),"selection_readback")
+                live=json.loads(catalog_path.read_bytes())
+                need(len(live["products"])==300 and {p["id"] for p in live["products"]}==set(new_ids),"catalog_readback")
+                urls=[e.text for e in ET.fromstring(fetch(3418,"/sitemap.xml",public=True)[1]).iter() if e.tag.endswith("loc")]
+                need(sum(u.startswith(BASE+"/produto/") for u in urls)==300,"public_catalog_not_300")
+                print("SEVELORA_PT_REPLACEMENT_LIVE=PASS products=300 categories=9",flush=True)
             atomic_write(previous,("releases/"+old+"/app\n").encode(),stat.S_IMODE(old_prev_stat.st_mode),(old_prev_stat.st_uid,old_prev_stat.st_gid))
         except BaseException:
             if process:stop_preview(process)
+            if selection_changed or catalog_changed:
+                if not timer_paused:
+                    run("systemctl","stop",sync_timer);timer_paused=True
+                need(run("systemctl","show",sync_service,"-p","ActiveState","--value").strip()==b"inactive","sync_in_progress_during_rollback")
+                if selection_changed:restore(selection_path)
+                if catalog_changed:restore(catalog_path)
+            if timer_paused:
+                run("systemctl","start",sync_timer);timer_paused=False
             if switched:
                 atomic_link(ROOT/"current","releases/"+old+"/app")
                 run("systemctl","restart",UNIT);ready(3418);direct_listener(3418)
