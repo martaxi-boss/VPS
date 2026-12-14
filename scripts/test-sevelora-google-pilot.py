@@ -38,3 +38,42 @@ changed['products'].pop(1)
 next_cache, jobs, reused = pilot.make_plan(changed, cache)
 assert len(next_cache['entries']) == 299 and len(jobs) == 4 and reused == 2388
 print('PASS 300 products, 2400 candidate fields, no-change, price-only, title change, removal, no publication')
+
+long=copy.deepcopy(catalog)
+long["products"]=long["products"][:1]
+long["products"][0]["description"]=("Frase completa sobre Marca e 10 cm. "*320).strip()
+parts=pilot.split_field(long["products"][0]["description"],"Marca")
+assert len(parts)>1 and "".join(parts)==long["products"][0]["description"]
+assert all(pilot.units(p)<=5000 for p in parts)
+cc,jj,_=pilot.make_plan(long,{})
+j=next(j for j in jj if "segment" in j)
+pilot.apply_result(cc,[j],{"results":[{"id":j["id"],"text":"Translated "+j["text"]}]})
+cc,remaining,_=pilot.make_plan(long,cc)
+assert len(remaining)==len(jj)-1
+for batch in pilot.batches(remaining):
+    pilot.apply_result(cc,batch,{"results":[{"id":j["id"],"text":"Translated "+j["text"]} for j in batch]})
+assert all("text" in v for e in cc["entries"].values() for t in e["translations"].values() for v in t.values())
+_,remaining,reused=pilot.make_plan(long,cc)
+assert not remaining and reused==8
+long["products"][0]["description"]="x"*6000
+cc,jj,_=pilot.make_plan(long,{})
+assert len(jj)==4 and all(e["translations"][l]["description"]["status"]=="segmentation_review_required" for e in cc["entries"].values() for l in pilot.LANGS)
+import tempfile
+with tempfile.TemporaryDirectory() as d:
+    p=Path(d)/"cache.json"
+    with pilot.exclusive_cache(p):
+        try:
+            with pilot.exclusive_cache(p):raise AssertionError("second lock acquired")
+        except BlockingIOError:pass
+        pilot.save(p,cache)
+    assert p.stat().st_mode & 0o777==0o600
+spec=importlib.util.spec_from_file_location("audit",Path(__file__).with_name("sevelora-google-cache-audit.py"))
+audit=importlib.util.module_from_spec(spec);spec.loader.exec_module(audit)
+summary,issues=audit.audit(catalog,cache)
+assert sum(x["present_fields"] for x in summary["languages"].values())==2400
+assert summary["production_authorized"] is False
+bad=copy.deepcopy(cache);bad["entries"][catalog["products"][0]["id"]]["translations"]["fr"]["description"]["text"]="Incorrect 99"
+summary,issues=audit.audit(catalog,bad)
+assert summary["languages"]["fr"]["reason_numeric"]>=1
+assert summary["languages"]["fr"]["review_pairs"]>=1
+print("PASS segmentation, partial resume, cache lock, atomic save, full structural audit; no semantic approval")

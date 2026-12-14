@@ -51,7 +51,7 @@ function doPost(e) {
     if(req.timestamp<=last || Math.abs(now-req.timestamp)>MAX_SKEW) return reply_({ok:false,error:'REPLAY_OR_CLOCK'});
     let since=Number(p.getProperty('QUOTA_SINCE')||'0');
     let used=Number(p.getProperty('QUOTA_USED')||'0');
-    if(!Number.isFinite(since)||!Number.isFinite(used)||used<0) return reply_({ok:false,error:'INVALID_QUOTA_STATE'});
+    if(!Number.isSafeInteger(last)||last<0||!Number.isSafeInteger(since)||since<0||since>now||!Number.isSafeInteger(used)||used<0||used>MAX_CALLS) return reply_({ok:false,error:'INVALID_QUOTA_STATE'});
     if(now-since>=WINDOW_MS){since=now;used=0;}
     if(used+req.items.length>MAX_CALLS) return reply_({ok:false,error:'LOCAL_QUOTA_LIMIT'});
     // Reserve all calls before doing work. An interrupted request still counts.

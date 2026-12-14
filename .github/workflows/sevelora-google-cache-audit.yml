@@ -1,0 +1,48 @@
+name: Sevelora - auditoria integral dos candidatos Google (leitura)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sevelora-google-cache-audit.yml'
+      - 'scripts/sevelora-google-cache-audit.py'
+      - 'scripts/sevelora-google-pilot.py'
+      - 'scripts/sevelora-translation-integrity.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-google-cache-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.actor == 'martaxi-boss' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Validate private cache against exact live source, without translation or publication
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+
+          dir=$(mktemp -d "$RUNNER_TEMP/sevelora-google-audit.XXXXXX")
+          trap 'rm -rf "$dir"' EXIT
+          ssh_args=(-T -o PreferredAuthentications=password -o PubkeyAuthentication=n -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
+          sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n cat /srv/projects/Sexshop/data/vivelavita-catalog.json' > "$dir/catalog.json"
+          sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n test ! -L /srv/projects/Sexshop/.private/google-candidates.json && sudo -n test -f /srv/projects/Sexshop/.private/google-candidates.json && sudo -n stat -c %a /srv/projects/Sexshop/.private/google-candidates.json | grep -qx 600 && sudo -n cat /srv/projects/Sexshop/.private/google-candidates.json' > "$dir/cache.json"
+          sha=$(sha256sum "$dir/catalog.json" | cut -d' ' -f1)
+          remote=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
+          test "$sha" = "$remote"
+          python3 scripts/sevelora-google-cache-audit.py "$dir/catalog.json" "$dir/cache.json"
+          remote=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
+          test "$sha" = "$remote"
+          echo GOOGLE_PRIVATE_CACHE_READ_ONLY_AUDIT=PASS

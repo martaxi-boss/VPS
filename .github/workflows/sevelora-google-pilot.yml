@@ -4,6 +4,11 @@ on:
     paths:
       - '.github/workflows/sevelora-google-pilot.yml'
       - 'scripts/sevelora-google-pilot.py'
+      - 'scripts/sevelora-google-cache-audit.py'
+      - 'scripts/sevelora-translation-integrity.py'
+      - 'scripts/test-sevelora-google-pilot.py'
+      - 'scripts/sevelora-google-protocol-test.cjs'
+      - 'google/sevelora/Code.gs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,12 +16,24 @@ concurrency:
   group: sevelora-google-pilot
   cancel-in-progress: false
 jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m py_compile scripts/sevelora-google-pilot.py scripts/sevelora-google-cache-audit.py scripts/sevelora-translation-integrity.py
+          node scripts/sevelora-google-protocol-test.cjs
+          python3 scripts/test-sevelora-google-pilot.py
   pilot:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor == 'martaxi-boss')
+    needs: offline
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'martaxi-boss' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
       - name: Validate pilot protocol offline
@@ -75,16 +92,19 @@ jobs:
           local_sha=$(sha256sum "$catalog" | cut -d' ' -f1)
           remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
           test "$local_sha" = "$remote_sha"
-          for batch_number in $(seq 1 20); do
+          # Checkpoint every returned batch before propagating a failure.
+          for batch_number in $(seq 1 200); do
             remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
             test "$local_sha" = "$remote_sha"
-            batch_output=$(python3 scripts/sevelora-google-pilot.py "$catalog" --cache "$cache" --translate --max-calls 120)
+            rc=0
+            batch_output=$(python3 scripts/sevelora-google-pilot.py "$catalog" --cache "$cache" --translate --max-calls 12) || rc=$?
             printf '%s\n' "$batch_output"
             remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
             test "$local_sha" = "$remote_sha"
             test -s "$cache"
             sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sh -c '\''umask 077; tmp=$(mktemp /srv/projects/Sexshop/.private/.google-candidates.XXXXXX); trap "rm -f $tmp" EXIT; cat > "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" /srv/projects/Sexshop/.private/google-candidates.json'\''' < "$cache"
             echo "GOOGLE_PRIVATE_CHECKPOINT_BATCH=$batch_number"
+            test "$rc" -eq 0 || exit "$rc"
             if [[ "$batch_output" == *'"interrupted": true'* || "$batch_output" == *'"pending_fields": 0'* ]]; then
               break
             fi
