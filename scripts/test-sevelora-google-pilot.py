@@ -77,3 +77,10 @@ summary,issues=audit.audit(catalog,bad)
 assert summary["languages"]["fr"]["reason_numeric"]>=1
 assert summary["languages"]["fr"]["review_pairs"]>=1
 print("PASS segmentation, partial resume, cache lock, atomic save, full structural audit; no semantic approval")
+
+# Verify the read-only inline SSH payload is identical to the reviewed modules.
+import ast
+wf=(Path(__file__).resolve().parents[1]/".github/workflows/sevelora-google-cache-audit.yml").read_text()
+line=next(x.strip() for x in wf.splitlines() if x.strip().startswith("SOURCES="))
+assert ast.literal_eval(line.split("=",1)[1])=={n:Path(__file__).with_name(n).read_text() for n in ("sevelora-google-pilot.py","sevelora-google-cache-audit.py","sevelora-translation-integrity.py")}
+print("PASS remote read-only audit payload mirrors exact reviewed source")
