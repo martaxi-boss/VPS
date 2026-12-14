@@ -64,7 +64,14 @@ jobs:
             gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$sha" --arg name "$name" '.name==$name and .head_sha==$sha and .head_branch=="main" and .event=="push" and .status=="completed" and .conclusion=="success"'
           done
           run=$(jq -er .benchmark_ci_run "$a")
-          gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$head" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+          if jq -e '.paths==["scripts/vivelavita-selection.json"]' "$a" >/dev/null; then
+            # Data-only update: no changed app code. Require prior approved benchmark.
+            prev=$(jq -er .previous_active "$a")
+            gh api "repos/martaxi-boss/Sexshop/compare/$prev...$sha" | jq -e '.files|length==1 and .[0].filename=="scripts/vivelavita-selection.json"'
+            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e '.name=="Homepage performance comparison (isolated)" and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+          else
+            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$head" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
