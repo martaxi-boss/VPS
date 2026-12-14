@@ -1,0 +1,45 @@
+name: Sevelora - preflight Google LanguageApp (leitura)
+on:
+  pull_request:
+    paths: ['.github/workflows/sevelora-google-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check existing Google integration and current VPS catalog without exposing content
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+          GOOGLE_SCRIPT_URL_PRESENT: ${{ secrets.SEVELORA_GOOGLE_URL != '' }}
+          GOOGLE_SHARED_SECRET_PRESENT: ${{ secrets.SEVELORA_GOOGLE_SECRET != '' }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          echo "ACTIONS_GOOGLE_URL_CONFIGURED=$GOOGLE_SCRIPT_URL_PRESENT"
+          echo "ACTIONS_GOOGLE_SHARED_SECRET_CONFIGURED=$GOOGLE_SHARED_SECRET_PRESENT"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -' <<'PY'
+          import json, pathlib, hashlib, collections
+          root=pathlib.Path('/srv/projects/Sexshop')
+          path=root/'data/vivelavita-catalog.json'
+          data=path.read_bytes()
+          c=json.loads(data)
+          assert c.get('version')==1 and c.get('merchantId')=='vivelavita' and c.get('feedId')=='pt-top2000'
+          products=c['products']
+          ids=[str(p['id']) for p in products]
+          assert len(ids)==len(set(ids))
+          categories=collections.Counter(p['categories'][0] for p in products)
+          print('PT_CATALOG_PRODUCTS='+str(len(products)))
+          print('PT_CATALOG_CATEGORIES='+str(len(categories)))
+          print('PT_SOURCE_CHARACTERS='+str(sum(len(p['name'])+len(p['description']) for p in products)))
+          print('PT_CATALOG_UPDATED_AT='+str(c.get('updatedAt')))
+          print('PT_CATALOG_SHA256='+hashlib.sha256(data).hexdigest())
+          print('VPS_TRANSLATION_FILE_COUNTS='+json.dumps({lang:sum(1 for _ in (root/'data').glob('*'+lang+'*.json')) for lang in ('es','en','fr','de')},sort_keys=True))
+          print('VPS_GOOGLE_CONFIG_PRESENT='+str(any((root/'.private'/n).is_file() for n in ('sevelora-google-url','sevelora-google-secret'))))
+          PY
