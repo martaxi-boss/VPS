@@ -68,5 +68,17 @@ jobs:
           resource['capacity_preflight']='sufficient_for_isolated_test' if sufficient else 'insufficient_or_needs_review'
           resource['production_authorized']=False
           print('MADLAD_CAPACITY='+json.dumps(resource,sort_keys=True))
+          root=pathlib.Path('/srv/projects/Sexshop/data')
+          catalog=root/'vivelavita-catalog.json'
+          assert catalog.is_file() and catalog.resolve()==catalog
+          before=catalog.stat()
+          data=json.loads(catalog.read_text(encoding='utf-8'))
+          after=catalog.stat()
+          assert (before.st_ino,before.st_size,before.st_mtime_ns)==(after.st_ino,after.st_size,after.st_mtime_ns)
+          assert data.get('merchantId')=='vivelavita' and data.get('feedId')=='pt-top2000'
+          products=data['products']
+          texts=[str(p.get(k,'')) for p in products for k in ('name','description')]
+          result={'catalog_bytes':after.st_size,'disk_allocated_bytes':after.st_blocks*512,'products':len(products),'name_description_characters':sum(len(t) for t in texts),'name_description_utf8_bytes':sum(len(t.encode('utf-8')) for t in texts),'updated_at':data.get('updatedAt'),'approved_translation_file_exists':(root/'vivelavita-catalog.json.translations.json').is_file(),'candidate_translation_file_exists':(root/'vivelavita-catalog.json.madlad-candidates.json').is_file()}
+          print('SEVELORA_CATALOG_SIZE='+json.dumps(result,sort_keys=True))
           print('CAPACITY_READ_ONLY=PASS no installation, inference or service changes')
           PYTRAFFIC
