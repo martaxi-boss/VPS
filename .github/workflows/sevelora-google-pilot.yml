@@ -45,7 +45,13 @@ jobs:
           req=urllib.request.Request(url,data=b'{}',headers={'Content-Type':'application/json'},method='POST')
           with urllib.request.urlopen(req,timeout=45) as response:
               result=json.loads(response.read(4096))
-          assert result=={'ok':False,'error':'INVALID_REQUEST'}, 'Unexpected unauthorized response'
+          if result.get('error') == 'NOT_CONFIGURED':
+              print('GOOGLE_SCRIPT_PROPERTY_READY=FALSE')
+              raise SystemExit(1)
+          if result != {'ok':False,'error':'INVALID_REQUEST'}:
+              print('GOOGLE_UNSIGNED_REQUEST_REJECTED=FAIL')
+              raise SystemExit(1)
+          print('GOOGLE_SCRIPT_PROPERTY_READY=TRUE')
           print('GOOGLE_UNSIGNED_REQUEST_REJECTED=PASS')
           PYAUTH
           if test -z "$SEVELORA_SECRET"; then
