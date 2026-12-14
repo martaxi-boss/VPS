@@ -39,12 +39,22 @@ with tempfile.TemporaryDirectory() as name:
     def forbidden(args):raise AssertionError("no translation permitted on no-change or price-only run")
     report=d.refresh(root,creds,invoke=forbidden,now=now)
     assert report["approved_pairs"]==1200 and report["pending_pairs"]==0
+    assert not m.read(private/"review-queue.json")["records"]
     catalog["products"][0]["price"]=30
     m.pilot.save(source,catalog)
     report=d.refresh(root,creds,invoke=forbidden,now=now)
     assert report["approved_pairs"]==1200
-    catalog["products"][0]["description"]="Marca: medida 40 cm."
+    assert not m.read(private/"review-queue.json")["records"]
     catalog["products"].pop()
+    m.pilot.save(source,catalog)
+    before=source.read_bytes()
+    report=d.refresh(root,creds,invoke=forbidden,now=now)
+    assert report["approved_pairs"]==1196 and report["pending_pairs"]==0
+    assert source.read_bytes()==before
+    assert "10299" not in m.read(private/"candidates.json")["entries"]
+    assert "10299" not in m.read(output)["entries"]
+    assert not m.read(private/"review-queue.json")["records"]
+    catalog["products"][0]["description"]="Marca: medida 40 cm."
     m.pilot.save(source,catalog)
     before=source.read_bytes()
     def partial(args):
@@ -64,7 +74,11 @@ with tempfile.TemporaryDirectory() as name:
     assert products[-1]["id"] in result["entries"]
     assert str(10299) not in result["entries"]
     assert not result["entries"][products[0]["id"]]["translations"]
-    assert m.read(private/"review-queue.json")["production_authorized"] is False
+    queue=m.read(private/"review-queue.json")
+    assert queue["production_authorized"] is False
+    assert len(queue["records"])==4
+    assert {row["id"] for row in queue["records"]}=={products[0]["id"]}
+    assert sum(x["approved"] for x in queue["counts"].values())==1192
     assert "SEVELORA_SECRET" not in os.environ
     # Stale and undersized authoritative sources cannot trigger Google.
     catalog["updatedAt"]=(now-timedelta(hours=37)).isoformat()
