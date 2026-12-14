@@ -1,4 +1,4 @@
-name: Sevelora - piloto Google LanguageApp (candidatos privados)
+name: Sevelora - candidatos Google LanguageApp (privado)
 on:
   pull_request:
     paths:
@@ -14,7 +14,7 @@ jobs:
   pilot:
     if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor == 'martaxi-boss')
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5.1.0
         with:
@@ -24,7 +24,7 @@ jobs:
           python3 -m py_compile scripts/sevelora-google-pilot.py
           node scripts/sevelora-google-protocol-test.cjs
           python3 scripts/test-sevelora-google-pilot.py
-      - name: Translate at most twelve candidate fields and retain private progress
+      - name: Translate candidate fields in checkpointed batches
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
           SEVELORA_GOOGLE_URL: ${{ secrets.SEVELORA_GOOGLE_URL }}
@@ -75,10 +75,19 @@ jobs:
           local_sha=$(sha256sum "$catalog" | cut -d' ' -f1)
           remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
           test "$local_sha" = "$remote_sha"
-          python3 scripts/sevelora-google-pilot.py "$catalog" --cache "$cache" --translate --max-calls 12
-          remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
-          test "$local_sha" = "$remote_sha"
-          test -s "$cache"
-          sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sh -c '\''umask 077; tmp=$(mktemp /srv/projects/Sexshop/.private/.google-candidates.XXXXXX); trap "rm -f $tmp" EXIT; cat > "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" /srv/projects/Sexshop/.private/google-candidates.json'\''' < "$cache"
+          for batch_number in $(seq 1 20); do
+            remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
+            test "$local_sha" = "$remote_sha"
+            batch_output=$(python3 scripts/sevelora-google-pilot.py "$catalog" --cache "$cache" --translate --max-calls 120)
+            printf '%s\n' "$batch_output"
+            remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
+            test "$local_sha" = "$remote_sha"
+            test -s "$cache"
+            sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sh -c '\''umask 077; tmp=$(mktemp /srv/projects/Sexshop/.private/.google-candidates.XXXXXX); trap "rm -f $tmp" EXIT; cat > "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" /srv/projects/Sexshop/.private/google-candidates.json'\''' < "$cache"
+            echo "GOOGLE_PRIVATE_CHECKPOINT_BATCH=$batch_number"
+            if [[ "$batch_output" == *'"interrupted": true'* || "$batch_output" == *'"pending_fields": 0'* ]]; then
+              break
+            fi
+          done
           echo GOOGLE_CANDIDATES_STORED_PRIVATE=TRUE
           echo GOOGLE_CANDIDATES_APPROVED_FOR_PUBLICATION=FALSE
