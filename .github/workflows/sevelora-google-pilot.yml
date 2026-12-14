@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 -m py_compile scripts/sevelora-google-pilot.py
           node scripts/sevelora-google-protocol-test.cjs
+          python3 scripts/test-sevelora-google-pilot.py
       - name: Translate at most twelve candidate fields and retain private progress
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
@@ -36,6 +37,18 @@ jobs:
             exit 0
           fi
           test -n "$SSHPASS"
+          python3 - <<'PYAUTH'
+          import json, os, re, urllib.request
+          from urllib.parse import urlsplit
+          url=os.environ['SEVELORA_GOOGLE_URL']
+          u=urlsplit(url)
+          assert u.scheme=='https' and u.netloc=='script.google.com' and re.fullmatch(r'/macros/s/[A-Za-z0-9_-]+/exec',u.path) and not u.query and not u.fragment
+          req=urllib.request.Request(url,data=b'{}',headers={'Content-Type':'application/json'},method='POST')
+          with urllib.request.urlopen(req,timeout=45) as response:
+              result=json.loads(response.read(4096))
+          assert result=={'ok':False,'error':'INVALID_REQUEST'}, 'Unexpected unauthorized response'
+          print('GOOGLE_UNSIGNED_REQUEST_REJECTED=PASS')
+          PYAUTH
           umask 077
           sudo apt-get update -qq
           sudo apt-get install -y -qq sshpass >/dev/null
