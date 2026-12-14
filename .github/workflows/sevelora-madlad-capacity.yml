@@ -1,0 +1,72 @@
+name: Sevelora - capacidade MADLAD somente leitura
+on:
+  push:
+    branches: ['audit/sevelora-madlad-capacity-20261214']
+    paths: ['.github/workflows/sevelora-madlad-capacity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capacity:
+    if: github.repository == 'martaxi-boss/VPS' && github.ref == 'refs/heads/audit/sevelora-madlad-capacity-20261214'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify pinned VPS host
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Read only aggregate resource capacity without reading secrets
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            ubuntu@146.59.145.3 'sudo -n python3 -' <<'PYTRAFFIC'
+
+          import json, os, shutil, pathlib, subprocess, time
+          def mem():
+              values={}
+              for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
+                  key,value=line.split(':',1)
+                  if key in ('MemTotal','MemAvailable','SwapTotal','SwapFree'):
+                      values[key]=int(value.split()[0])*1024
+              return values
+          def integer_file(path):
+              try:
+                  v=pathlib.Path(path).read_text().strip()
+                  return int(v) if v.isdigit() else None
+              except (OSError,ValueError):
+                  return None
+          snapshots=[]
+          for i in range(3):
+              snapshots.append(mem())
+              if i<2: time.sleep(3)
+          total=snapshots[0]['MemTotal']
+          available=min(x['MemAvailable'] for x in snapshots)
+          disk=shutil.disk_usage('/srv/projects/Sexshop')
+          cpus=len(os.sched_getaffinity(0))
+          web=subprocess.run(['systemctl','show','sexshop.service','-p','MemoryCurrent','-p','ActiveState'],text=True,capture_output=True,check=True).stdout.splitlines()
+          unit=dict(s.split('=',1) for s in web if '=' in s)
+          worker=subprocess.run(['systemctl','is-active','sexshop-catalog-translations.service'],capture_output=True,text=True).stdout.strip()
+          # Reserve at least one GiB beyond the proposed 5 GiB hard cap.
+          # Swap is reported, not counted as capacity; no load is generated.
+          resource={'ram_total_bytes':total,'ram_available_min_bytes':available,'swap_total_bytes':snapshots[0].get('SwapTotal',0),'swap_free_bytes':min(x.get('SwapFree',0) for x in snapshots),'logical_cpus_available':cpus,'disk_free_bytes':disk.free,'site_memory_current_bytes':int(unit['MemoryCurrent']) if unit.get('MemoryCurrent','').isdigit() else None,'site_active':unit.get('ActiveState')=='active','translation_service_state':worker,'cgroup_memory_limit_bytes':integer_file('/sys/fs/cgroup/memory.max')}
+          required=6*1024**3
+          sufficient=available>=required and cpus>=3 and disk.free>=8*1024**3 and resource['site_active'] and worker not in ('active','activating')
+          limit=resource['cgroup_memory_limit_bytes']
+          if limit is not None and limit<required: sufficient=False
+          resource['capacity_preflight']='sufficient_for_isolated_test' if sufficient else 'insufficient_or_needs_review'
+          resource['production_authorized']=False
+          print('MADLAD_CAPACITY='+json.dumps(resource,sort_keys=True))
+          print('CAPACITY_READ_ONLY=PASS no installation, inference or service changes')
+          PYTRAFFIC
