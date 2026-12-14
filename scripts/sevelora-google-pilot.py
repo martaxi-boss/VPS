@@ -153,7 +153,7 @@ def main():
         response=call_google(url,secret,batch)
         if hashlib.sha256(args.catalogue.read_bytes()).hexdigest()!=sha:raise ValueError('source_changed_restart')
         accepted=apply_result(cache,batch,response);save(args.cache,cache);done+=accepted
-        print(json.dumps({'saved_candidate_fields':done,'production_authorized':False}),flush=True)
+        print(json.dumps({'saved_candidate_fields':done,'interrupted':response.get('interrupted') is True or accepted!=len(batch),'production_authorized':False}),flush=True)
         if accepted!=len(batch) or response.get('interrupted') is True:break
         time.sleep(0.5)
     if not jobs:save(args.cache,cache)
