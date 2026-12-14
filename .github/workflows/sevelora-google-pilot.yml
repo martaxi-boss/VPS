@@ -28,6 +28,8 @@ jobs:
           node scripts/sevelora-google-protocol-test.cjs
           python3 scripts/test-sevelora-google-pilot.py
           python3 scripts/test-sevelora-google-promote.py
+          python3 scripts/test-sevelora-google-protected-repair.py
+          python3 scripts/test-sevelora-google-review-proposals.py
   pilot:
     needs: offline
     if: github.event_name == 'workflow_dispatch' && github.actor == 'martaxi-boss' && github.ref == 'refs/heads/main'
