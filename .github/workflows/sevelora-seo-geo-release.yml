@@ -68,7 +68,9 @@ jobs:
             # Data-only update: no changed app code. Require prior approved benchmark.
             prev=$(jq -er .previous_active "$a")
             gh api "repos/martaxi-boss/Sexshop/compare/$prev...$sha" | jq -e '.files|length==1 and .[0].filename=="scripts/vivelavita-selection.json"'
-            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e '.name=="Homepage performance comparison (isolated)" and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+            test "$prev" = "cf0dd346ad465cf20a4f9ed7fc9a9a18db12a4d5"
+            test "$run" = "49164038957"
+            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "694df5a953679ef9e2111badb4b9a807be979d98" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
           else
             gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$head" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
           fi

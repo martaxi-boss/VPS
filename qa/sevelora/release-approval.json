@@ -2,22 +2,15 @@
   "schema": 2,
   "geo_mode": "preserve",
   "source_repository": "martaxi-boss/Sexshop",
-  "source_commit": "cf0dd346ad465cf20a4f9ed7fc9a9a18db12a4d5",
-  "source_pr": 9,
-  "source_pr_head": "694df5a953679ef9e2111badb4b9a807be979d98",
-  "source_ci_run": 49164252955,
-  "browser_ci_run": 49164252766,
+  "source_commit": "53db7ab378190b4fec743abb15a63099d0dee680",
+  "source_pr": 12,
+  "source_pr_head": "7f7675b387d93d00db4a952870026e95223b7a8a",
+  "source_ci_run": 49382607526,
+  "browser_ci_run": 49382607524,
   "benchmark_ci_run": 49164038957,
-  "previous_active": "7d5369b497337838be325650cf3d8f8e3206ef22",
-  "previous_rollback": "db68ad1b3fa557ccae1d95cea82c35482334da22",
+  "previous_active": "cf0dd346ad465cf20a4f9ed7fc9a9a18db12a4d5",
+  "previous_rollback": "7d5369b497337838be325650cf3d8f8e3206ef22",
   "paths": [
-    ".github/workflows/assemble-sevelora.yml",
-    ".github/workflows/sevelora-browser-qa.yml",
-    ".github/workflows/sevelora-home-performance.yml",
-    "apps/ecommerce-shop-demo/src/app/catalogo/page.tsx",
-    "apps/ecommerce-shop-demo/src/app/categoria/[slug]/page.tsx",
-    "overrides/apps/ecommerce-shop-demo/src/app/catalogo/page.tsx",
-    "overrides/apps/ecommerce-shop-demo/src/app/categoria/[slug]/page.tsx",
-    "scripts/locale-smoke.mjs"
+    "scripts/vivelavita-selection.json"
   ]
 }
