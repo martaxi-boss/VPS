@@ -51,6 +51,13 @@ jobs:
           for f in parse-csv.mjs sync-vivelavita.mjs vivelavita-selection.json check-vivelavita-health.mjs; do
             cmp -s "$ROOT/scripts/$f" "$ROOT/${current%/app}/ops/$f"
           done
+          if test -f "$ROOT/${current%/app}/ops/vivelavita-selection-policy.mjs"; then
+            cmp -s "$ROOT/scripts/vivelavita-selection-policy.mjs" "$ROOT/${current%/app}/ops/vivelavita-selection-policy.mjs"
+            cmp -s /etc/systemd/system/sexshop-vivelavita-sync.timer "$ROOT/${current%/app}/ops/sexshop-vivelavita-sync.timer"
+            systemctl show sexshop-vivelavita-sync.timer -p TimersCalendar --value | grep -F '00:00:00 Europe/Lisbon'
+            systemctl show sexshop-vivelavita-sync.timer -p NextElapseUSecRealtime
+            echo SEVELORA_MIDNIGHT_TIMER=PASS
+          fi
           "$ROOT/runtimes/node26/node" "$ROOT/scripts/check-vivelavita-health.mjs"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/)" = 200
           echo SEVELORA_HEALTH=PASS

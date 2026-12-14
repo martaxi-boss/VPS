@@ -64,7 +64,14 @@ jobs:
             gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$sha" --arg name "$name" '.name==$name and .head_sha==$sha and .head_branch=="main" and .event=="push" and .status=="completed" and .conclusion=="success"'
           done
           run=$(jq -er .benchmark_ci_run "$a")
-          if jq -e '.paths==["scripts/vivelavita-selection.json"]' "$a" >/dev/null; then
+          if jq -e --argjson scope '["BOOTSTRAP.md","docs/vivelavita-migration.md","infra/sexshop-vivelavita-sync.timer","scripts/check-vivelavita-health.mjs","scripts/sync-vivelavita.mjs","scripts/vivelavita-catalog-test.mjs","scripts/vivelavita-selection-policy.mjs"]' '.paths==$scope' "$a" >/dev/null; then
+            # Supplier-only change: exact reviewed scope, no new application code.
+            prev=$(jq -er .previous_active "$a")
+            test "$prev" = "53db7ab378190b4fec743abb15a63099d0dee680"
+            test "$run" = "49164038957"
+            gh api "repos/martaxi-boss/Sexshop/compare/$prev...$sha" | jq -e --argjson expected "$(jq -c .paths "$a")" '([.files[].filename]|sort)==$expected'
+            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "694df5a953679ef9e2111badb4b9a807be979d98" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+          elif jq -e '.paths==["scripts/vivelavita-selection.json"]' "$a" >/dev/null; then
             # Data-only update: no changed app code. Require prior approved benchmark.
             prev=$(jq -er .previous_active "$a")
             gh api "repos/martaxi-boss/Sexshop/compare/$prev...$sha" | jq -e '.files|length==1 and .[0].filename=="scripts/vivelavita-selection.json"'
@@ -127,6 +134,9 @@ jobs:
           cp -a apps/ecommerce-shop-demo/.next/static "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/.next/static"
           cp -a apps/ecommerce-shop-demo/public "$RUNNER_TEMP/pkg/app/apps/ecommerce-shop-demo/public"
           cp scripts/sync-vivelavita.mjs scripts/parse-csv.mjs scripts/vivelavita-selection.json scripts/check-vivelavita-health.mjs "$RUNNER_TEMP/pkg/ops/"
+          if test -f scripts/vivelavita-selection-policy.mjs; then
+            cp scripts/vivelavita-selection-policy.mjs infra/sexshop-vivelavita-sync.timer "$RUNNER_TEMP/pkg/ops/"
+          fi
           tar -czf "$RUNNER_TEMP/publish/release.tgz" -C "$RUNNER_TEMP/pkg" .
           cp ../qa/sevelora/release-approval.json "$RUNNER_TEMP/publish/manifest.json"
           (cd "$RUNNER_TEMP/publish"; sha256sum release.tgz > release.sha256)
@@ -164,7 +174,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for branch in fix/sevelora-final-20261213; do
+          for branch in fix/sevelora-final-20261213 fix/sevelora-catalogue-pt-20261214 fix/sevelora-daily-midnight-20261214; do
             head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
             if test -z "$head"; then continue; fi
             gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=martaxi-boss:$branch&per_page=100" | jq -e --arg head "$head" '[.[] | select(.merged_at!=null and .head.sha==$head and .base.ref=="main")] | length==1' >/dev/null

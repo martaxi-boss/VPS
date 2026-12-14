@@ -281,6 +281,9 @@ def deploy(stage):
     need({p.name for p in stage.iterdir()}=={"release.tgz","release.sha256","manifest.json"},"unexpected_stage")
     need(all(p.is_file() and not p.is_symlink() for p in stage.iterdir()),"unsafe_stage_files")
     selection_only=manifest.get("paths")==["scripts/vivelavita-selection.json"]
+    daily_ops=manifest.get("paths")==["BOOTSTRAP.md","docs/vivelavita-migration.md","infra/sexshop-vivelavita-sync.timer","scripts/check-vivelavita-health.mjs","scripts/sync-vivelavita.mjs","scripts/vivelavita-catalog-test.mjs","scripts/vivelavita-selection-policy.mjs"]
+    daily_names=("sync-vivelavita.mjs","check-vivelavita-health.mjs","vivelavita-selection-policy.mjs")
+    timer_path=Path("/etc/systemd/system/sexshop-vivelavita-sync.timer")
     selection_path=ROOT/"scripts/vivelavita-selection.json"
     catalog_path=ROOT/"data/vivelavita-catalog.json"
     sync_timer="sexshop-vivelavita-sync.timer"
@@ -308,6 +311,7 @@ def deploy(stage):
         old_previous=previous.read_bytes();old_prev_stat=previous.stat()
         made_release=False;switched=False;process=None
         selection_changed=False;catalog_changed=False;timer_paused=False
+        changed_ops=[];created_ops=[]
         saved={}
         def save_state(path):
             need(path.is_file() and not path.is_symlink() and path.resolve()==path,"unsafe_supplier_file")
@@ -317,17 +321,39 @@ def deploy(stage):
             atomic_write(path,*saved[path])
         if selection_only:
             save_state(selection_path);save_state(catalog_path)
+        if daily_ops:
+            save_state(catalog_path);save_state(timer_path)
+            need(run("systemctl","show",sync_timer,"-p","FragmentPath","--value").decode().strip()==str(timer_path),"unexpected_timer_fragment")
+            need(b"OnCalendar=*-*-* 08:40:00 Europe/Madrid" in saved[timer_path][0],"timer_baseline_changed")
+            for name in daily_names[:2]:save_state(ROOT/"scripts"/name)
+            policy_path=ROOT/"scripts"/daily_names[2]
+            need(not os.path.lexists(policy_path),"policy_already_present")
+        def pause_daily():
+            nonlocal timer_paused
+            run("systemctl","stop",sync_timer);timer_paused=True
+            deadline=time.monotonic()+125
+            while run("systemctl","show",sync_service,"-p","ActiveState","--value").strip() not in (b"inactive",b"failed"):
+                need(time.monotonic()<deadline,"sync_did_not_finish")
+                time.sleep(1)
         node=str(ROOT/"runtimes/node26/node")
         try:
             release.mkdir(mode=0o755)
             made_release=True
             run("tar","--no-same-owner","-xzf",str(stage/"release.tgz"),"-C",str(release),timeout=120)
             run("chown","-R","ubuntu:ubuntu",str(release),timeout=120)
-            for name in ("sync-vivelavita.mjs","parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs"):
-                before=(ROOT/"releases"/old/"ops"/name).read_bytes()
+            old_ops=ROOT/"releases"/old/"ops"
+            new_ops=release/"ops"
+            existing=("sync-vivelavita.mjs","parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs")
+            for name in existing:
+                before=(old_ops/name).read_bytes()
                 need((ROOT/"scripts"/name).read_bytes()==before,"supplier_runtime_drift")
-                if not(selection_only and name=="vivelavita-selection.json"):
-                    need((release/"ops"/name).read_bytes()==before,"supplier_script_changed")
+                if not(selection_only and name=="vivelavita-selection.json") and not(daily_ops and name in daily_names[:2]):
+                    need((new_ops/name).read_bytes()==before,"supplier_script_changed")
+            if (old_ops/daily_names[2]).is_file():
+                need((ROOT/"scripts"/daily_names[2]).read_bytes()==(old_ops/daily_names[2]).read_bytes()==(new_ops/daily_names[2]).read_bytes(),"supplier_policy_changed")
+                need(timer_path.read_bytes()==(old_ops/sync_timer).read_bytes()==(new_ops/sync_timer).read_bytes(),"supplier_timer_changed")
+            elif not daily_ops:
+                need(not (new_ops/daily_names[2]).exists(),"unexpected_new_policy")
             run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
             preview_catalog=catalog_path
             if selection_only:
@@ -350,6 +376,21 @@ def deploy(stage):
                 need(len(candidate["products"])==300 and {p["id"] for p in candidate["products"]}==set(new_ids),"candidate_catalog_not_complete")
                 need(Counter(p["categories"][0] for p in candidate["products"])==Counter(r["category"] for r in new_rows),"candidate_category_mismatch")
                 print("SEVELORA_PT_CANDIDATE=PASS products=300 replacements=3 categories=9",flush=True)
+            if daily_ops:
+                from collections import Counter
+                timer_bytes=(new_ops/sync_timer).read_bytes()
+                need(timer_bytes.splitlines().count(b"OnCalendar=*-*-* 00:00:00 Europe/Lisbon")==1 and sum(x.startswith(b"OnCalendar=") for x in timer_bytes.splitlines())==1 and b"Persistent=true" in timer_bytes.splitlines(),"unexpected_new_schedule")
+                run("systemd-analyze","calendar","*-*-* 00:00:00 Europe/Lisbon")
+                preview_catalog=stage/"candidate-catalog.json"
+                atomic_write(preview_catalog,*saved[catalog_path])
+                env="VIVELAVITA_CATALOG_PATH="+str(preview_catalog)
+                run("runuser","-u","ubuntu","--","env",env,node,str(new_ops/"sync-vivelavita.mjs"),timeout=125)
+                run("runuser","-u","ubuntu","--","env",env,node,str(new_ops/"check-vivelavita-health.mjs"))
+                candidate=json.loads(preview_catalog.read_bytes())
+                quotas=Counter(r["category"] for r in json.loads(selection_path.read_bytes()))
+                need(len(candidate["products"])==300 and candidate["missingSlots"]==0 and Counter(p["categories"][0] for p in candidate["products"])==quotas,"daily_candidate_incomplete")
+                need(all(p.get("selectionSlot") and p.get("sourceCategory") for p in candidate["products"]),"daily_candidate_metadata_missing")
+                print("SEVELORA_DAILY_CANDIDATE=PASS products=300 categories=9",flush=True)
             process=subprocess.Popen(["runuser","-u","ubuntu","--","env","PORT=3419","HOSTNAME=127.0.0.1","NODE_ENV=production","NEXT_PUBLIC_LAUNCH=true","SEVELORA_GEO_LANGUAGE_ENABLED=true","VIVELAVITA_CATALOG_PATH="+str(preview_catalog),node,str(release/"app/apps/ecommerce-shop-demo/server.js")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
             ready(3419);direct_listener(3419);validate(3419);validate_titles(3419)
             stop_preview(process);process=None
@@ -361,10 +402,41 @@ def deploy(stage):
                 catalog_changed=True;atomic_write(catalog_path,preview_catalog.read_bytes(),*saved[catalog_path][1:])
                 run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
                 run("systemctl","start",sync_timer);timer_paused=False
+            if daily_ops:
+                pause_daily()
+                need(all(p.read_bytes()==snapshot[0] for p,snapshot in saved.items()),"daily_baseline_moved")
+                for name in daily_names[:2]:
+                    path=ROOT/"scripts"/name
+                    changed_ops.append(path)
+                    atomic_write(path,(new_ops/name).read_bytes(),*saved[path][1:])
+                created_ops.append(policy_path)
+                atomic_write(policy_path,(new_ops/daily_names[2]).read_bytes(),*saved[ROOT/"scripts"/daily_names[0]][1:])
+                changed_ops.append(timer_path)
+                atomic_write(timer_path,timer_bytes,*saved[timer_path][1:])
+                run("systemctl","daemon-reload")
+                catalog_changed=True
+                atomic_write(catalog_path,preview_catalog.read_bytes(),*saved[catalog_path][1:])
+                run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
             atomic_link(ROOT/"current","releases/"+target+"/app");switched=True
             run("systemctl","restart",UNIT);ready(3418);direct_listener(3418)
             geo_environment();validate(3418);validate_titles(3418)
-            validate(3418,public=True);validate_titles(3418,public=True);active()
+            validate(3418,public=True);validate_titles(3418,public=True)
+            if daily_ops:
+                from zoneinfo import ZoneInfo
+                from datetime import datetime
+                need(all((ROOT/"scripts"/name).read_bytes()==(new_ops/name).read_bytes() for name in daily_names),"daily_runtime_readback")
+                need(timer_path.read_bytes()==(new_ops/sync_timer).read_bytes(),"daily_timer_readback")
+                need(json.loads(catalog_path.read_bytes())==candidate,"daily_catalog_readback")
+                run("systemctl","start",sync_timer);timer_paused=False
+                calendar=run("systemctl","show",sync_timer,"-p","TimersCalendar","--value").decode().strip()
+                next_time=run("systemctl","show",sync_timer,"-p","NextElapseUSecRealtime","--value").decode().strip()
+                need("00:00:00 Europe/Lisbon" in calendar and bool(next_time),"daily_schedule_not_loaded")
+                epoch=int(run("date","-d",next_time,"+%s").strip())
+                local=datetime.fromtimestamp(epoch,ZoneInfo("Europe/Lisbon"))
+                need((local.hour,local.minute,local.second)==(0,0,0) and epoch>time.time(),"daily_next_not_midnight")
+                print("SEVELORA_MIDNIGHT_TIMER=PASS next="+local.isoformat(),flush=True)
+                print("SEVELORA_DAILY_REPLACEMENT_LIVE=PASS products=300 categories=9",flush=True)
+            active()
             need(geo_identity()==geo,"geo_configuration_changed")
             need(lowcost_identity()==lowcost,"other_project_changed")
             run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
@@ -378,6 +450,13 @@ def deploy(stage):
             atomic_write(previous,("releases/"+old+"/app\n").encode(),stat.S_IMODE(old_prev_stat.st_mode),(old_prev_stat.st_uid,old_prev_stat.st_gid))
         except BaseException:
             if process:stop_preview(process)
+            if daily_ops and (changed_ops or created_ops or catalog_changed):
+                if not timer_paused:pause_daily()
+                for path in reversed(changed_ops):restore(path)
+                for path in reversed(created_ops):
+                    if path.is_file() and not path.is_symlink():path.unlink()
+                if catalog_changed:restore(catalog_path);catalog_changed=False
+                run("systemctl","daemon-reload")
             if selection_changed or catalog_changed:
                 if not timer_paused:
                     run("systemctl","stop",sync_timer);timer_paused=True
@@ -420,7 +499,7 @@ if __name__=="__main__":
         # Never leave transfer files after a safely rejected release. Preserve
         # unexpected paths for investigation rather than recursively guessing.
         if stage.is_dir() and stage.resolve()==stage:
-            allowed={"release.tgz","release.sha256","manifest.json"}
+            allowed={"release.tgz","release.sha256","manifest.json","candidate-catalog.json"}
             if {p.name for p in stage.iterdir()}<=allowed and all(p.is_file() and not p.is_symlink() for p in stage.iterdir()) and no_consumers(stage):
                 clean_exact(stage)
                 print("REJECTED_RELEASE_STAGING_CLEANED=PASS",flush=True)
