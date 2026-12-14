@@ -28,7 +28,7 @@ jobs:
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
           SEVELORA_GOOGLE_URL: ${{ secrets.SEVELORA_GOOGLE_URL }}
-          SEVELORA_SECRET: ${{ secrets.SEVELORA_GOOGLE_SECRET }}
+          SEVELORA_SECRET: ${{ secrets.SEVELORA_SECRET }}
         run: |
           set -euo pipefail
           set +x
