@@ -31,6 +31,7 @@ jobs:
           python3 scripts/test-sevelora-google-protected-repair.py
           python3 scripts/test-sevelora-google-review-proposals.py
           python3 scripts/test-sevelora-google-daily.py
+          python3 scripts/test-sevelora-google-consolidate.py
   pilot:
     needs: offline
     if: github.event_name == 'workflow_dispatch' && github.actor == 'martaxi-boss' && github.ref == 'refs/heads/main'
