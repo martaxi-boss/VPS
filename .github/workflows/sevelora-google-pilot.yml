@@ -27,6 +27,7 @@ jobs:
           python3 -m py_compile scripts/sevelora-google-pilot.py scripts/sevelora-google-cache-audit.py scripts/sevelora-translation-integrity.py
           node scripts/sevelora-google-protocol-test.cjs
           python3 scripts/test-sevelora-google-pilot.py
+          python3 scripts/test-sevelora-google-promote.py
   pilot:
     needs: offline
     if: github.event_name == 'workflow_dispatch' && github.actor == 'martaxi-boss' && github.ref == 'refs/heads/main'

@@ -1,0 +1,22 @@
+[Unit]
+Description=Sevelora Google localization after authoritative PT refresh (staged)
+After=network-online.target sexshop-vivelavita-sync.service
+Wants=network-online.target
+ConditionPathExists=/srv/projects/Sexshop/.private/google-localization/activation.json
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/srv/projects/Sexshop
+ExecStart=/usr/bin/python3 /srv/projects/Sexshop/scripts/sevelora-google-daily.py
+LoadCredential=google-url:/srv/projects/Sexshop/.private/sevelora-google-url
+LoadCredential=google-secret:/srv/projects/Sexshop/.private/sevelora-google-secret
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/projects/Sexshop/data /srv/projects/Sexshop/.private/google-localization
+UMask=0077
+MemoryMax=512M
+TimeoutStartSec=20min
