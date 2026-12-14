@@ -1,0 +1,60 @@
+name: Sevelora - piloto Google LanguageApp (candidatos privados)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sevelora-google-pilot.yml'
+      - 'scripts/sevelora-google-pilot.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-google-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor == 'martaxi-boss')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+      - name: Validate pilot protocol offline
+        run: |
+          python3 -m py_compile scripts/sevelora-google-pilot.py
+      - name: Translate at most twelve candidate fields and retain private progress
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+          SEVELORA_GOOGLE_URL: ${{ secrets.SEVELORA_GOOGLE_URL }}
+          SEVELORA_SECRET: ${{ secrets.SEVELORA_GOOGLE_SECRET }}
+        run: |
+          set -euo pipefail
+          set +x
+          if test -z "$SEVELORA_GOOGLE_URL" || test -z "$SEVELORA_SECRET"; then
+            echo GOOGLE_AUTHORIZATION_PENDING=TRUE
+            exit 0
+          fi
+          test -n "$SSHPASS"
+          umask 077
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          ssh_args=(-T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
+          catalog="$RUNNER_TEMP/catalog.json"
+          cache="$RUNNER_TEMP/google-candidates.json"
+          trap 'rm -f "$catalog" "$cache"' EXIT
+          sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n cat /srv/projects/Sexshop/data/vivelavita-catalog.json' > "$catalog"
+          if sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n test -f /srv/projects/Sexshop/.private/google-candidates.json'; then
+            sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n cat /srv/projects/Sexshop/.private/google-candidates.json' > "$cache"
+          fi
+          local_sha=$(sha256sum "$catalog" | cut -d' ' -f1)
+          remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
+          test "$local_sha" = "$remote_sha"
+          python3 scripts/sevelora-google-pilot.py "$catalog" --cache "$cache" --translate --max-calls 12
+          remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
+          test "$local_sha" = "$remote_sha"
+          test -s "$cache"
+          sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sh -c '\''umask 077; tmp=$(mktemp /srv/projects/Sexshop/.private/.google-candidates.XXXXXX); trap "rm -f $tmp" EXIT; cat > "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" /srv/projects/Sexshop/.private/google-candidates.json'\''' < "$cache"
+          echo GOOGLE_CANDIDATES_STORED_PRIVATE=TRUE
+          echo GOOGLE_CANDIDATES_APPROVED_FOR_PUBLICATION=FALSE
