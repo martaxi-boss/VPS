@@ -1,0 +1,53 @@
+name: Sevelora - piloto limitado de correcao Google (privado)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sevelora-google-protected-repair.yml'
+      - 'scripts/sevelora-google-protected-repair.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-google-pilot
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 scripts/test-sevelora-google-protected-repair.py
+  pilot:
+    needs: test
+    if: github.actor == 'martaxi-boss' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'audit/sevelora-google-actions-20261214'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Test only twelve known flagged fields, never overwrite original
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+          SEVELORA_GOOGLE_URL: ${{ secrets.SEVELORA_GOOGLE_URL }}
+          SEVELORA_SECRET: ${{ secrets.SEVELORA_SECRET }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "$SSHPASS" && test -n "$SEVELORA_GOOGLE_URL" && test -n "$SEVELORA_SECRET"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          dir=$(mktemp -d "$RUNNER_TEMP/google-repair.XXXXXX")
+          trap 'rm -rf "$dir"' EXIT
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n test ! -e /srv/projects/Sexshop/.private/google-protected-repair-pilot.json'
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n cat /srv/projects/Sexshop/data/vivelavita-catalog.json' > "$dir/catalog.json"
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n cat /srv/projects/Sexshop/.private/google-candidates.json' > "$dir/cache.json"
+          python3 scripts/sevelora-google-protected-repair.py "$dir/catalog.json" "$dir/cache.json" "$dir/repair.json"
+          test -s "$dir/repair.json"
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n sh -c '\''umask 077; tmp=$(mktemp /srv/projects/Sexshop/.private/.google-repair.XXXXXX); trap "rm -f $tmp" EXIT; cat > "$tmp"; chmod 600 "$tmp"; ln "$tmp" /srv/projects/Sexshop/.private/google-protected-repair-pilot.json'\''' < "$dir/repair.json"
+          echo GOOGLE_PROTECTED_PILOT_PRIVATE=PASS
