@@ -80,5 +80,18 @@ jobs:
           texts=[str(p.get(k,'')) for p in products for k in ('name','description')]
           result={'catalog_bytes':after.st_size,'disk_allocated_bytes':after.st_blocks*512,'products':len(products),'name_description_characters':sum(len(t) for t in texts),'name_description_utf8_bytes':sum(len(t.encode('utf-8')) for t in texts),'updated_at':data.get('updatedAt'),'approved_translation_file_exists':(root/'vivelavita-catalog.json.translations.json').is_file(),'candidate_translation_file_exists':(root/'vivelavita-catalog.json.madlad-candidates.json').is_file()}
           print('SEVELORA_CATALOG_SIZE='+json.dumps(result,sort_keys=True))
+          project=pathlib.Path('/srv/projects/Sexshop')
+          disk_root=shutil.disk_usage('/')
+          disk_project=shutil.disk_usage(project)
+          def disk_bytes(directory):
+              result=subprocess.run(['du','-s','-x','-B1','--',str(directory)],capture_output=True,text=True,check=True,timeout=120)
+              return int(result.stdout.split()[0])
+          total_project=disk_bytes(project)
+          folders={}
+          for name in ('releases','data','scripts','infra','.incoming','translation-runtime'):
+              directory=project/name
+              if directory.is_dir() and not directory.is_symlink(): folders[name]=disk_bytes(directory)
+          result={'root_disk_total_bytes':disk_root.total,'root_disk_used_bytes':disk_root.used,'root_disk_available_bytes':disk_root.free,'project_disk_total_bytes':disk_project.total,'project_disk_used_bytes':disk_project.used,'project_disk_available_bytes':disk_project.free,'same_filesystem':os.stat('/').st_dev==os.stat(project).st_dev,'sevelora_allocated_bytes':total_project,'sevelora_folders_bytes':folders}
+          print('SEVELORA_DISK_USAGE='+json.dumps(result,sort_keys=True))
           print('CAPACITY_READ_ONLY=PASS no installation, inference or service changes')
           PYTRAFFIC
