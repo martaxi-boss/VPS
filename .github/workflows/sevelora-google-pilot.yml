@@ -32,11 +32,10 @@ jobs:
         run: |
           set -euo pipefail
           set +x
-          if test -z "$SEVELORA_GOOGLE_URL" || test -z "$SEVELORA_SECRET"; then
-            echo GOOGLE_AUTHORIZATION_PENDING=TRUE
+          if test -z "$SEVELORA_GOOGLE_URL"; then
+            echo GOOGLE_URL_PENDING=TRUE
             exit 0
           fi
-          test -n "$SSHPASS"
           python3 - <<'PYAUTH'
           import json, os, re, urllib.request
           from urllib.parse import urlsplit
@@ -49,6 +48,11 @@ jobs:
           assert result=={'ok':False,'error':'INVALID_REQUEST'}, 'Unexpected unauthorized response'
           print('GOOGLE_UNSIGNED_REQUEST_REJECTED=PASS')
           PYAUTH
+          if test -z "$SEVELORA_SECRET"; then
+            echo GOOGLE_SHARED_SECRET_PENDING=TRUE
+            exit 0
+          fi
+          test -n "$SSHPASS"
           umask 077
           sudo apt-get update -qq
           sudo apt-get install -y -qq sshpass >/dev/null
