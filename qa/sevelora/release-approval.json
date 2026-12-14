@@ -2,15 +2,21 @@
   "schema": 2,
   "geo_mode": "preserve",
   "source_repository": "martaxi-boss/Sexshop",
-  "source_commit": "53db7ab378190b4fec743abb15a63099d0dee680",
-  "source_pr": 12,
-  "source_pr_head": "7f7675b387d93d00db4a952870026e95223b7a8a",
-  "source_ci_run": 49382607526,
-  "browser_ci_run": 49382607524,
+  "source_commit": "47432e448c1cb6916303cdda7653cafd16fed8c8",
+  "source_pr": 13,
+  "source_pr_head": "a35442896c1841f490ca7d12546a7880cc25fcdf",
+  "source_ci_run": 49384632924,
+  "browser_ci_run": 49384633139,
   "benchmark_ci_run": 49164038957,
-  "previous_active": "cf0dd346ad465cf20a4f9ed7fc9a9a18db12a4d5",
-  "previous_rollback": "7d5369b497337838be325650cf3d8f8e3206ef22",
+  "previous_active": "53db7ab378190b4fec743abb15a63099d0dee680",
+  "previous_rollback": "cf0dd346ad465cf20a4f9ed7fc9a9a18db12a4d5",
   "paths": [
-    "scripts/vivelavita-selection.json"
+    "BOOTSTRAP.md",
+    "docs/vivelavita-migration.md",
+    "infra/sexshop-vivelavita-sync.timer",
+    "scripts/check-vivelavita-health.mjs",
+    "scripts/sync-vivelavita.mjs",
+    "scripts/vivelavita-catalog-test.mjs",
+    "scripts/vivelavita-selection-policy.mjs"
   ]
 }
