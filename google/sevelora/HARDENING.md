@@ -1,7 +1,7 @@
 # Sevelora / Google LanguageApp hardening (draft)
 The private cache from run 49413918058 is retained. 2,400 fields saved is coverage, not editorial approval.
 - PR checks are offline and the separate read-only audit reads a private temporary snapshot. No translation on PR changes; no plaintext artifacts.
-- The manual candidate refresh is owner/main-only. Each returned batch is checkpointed remotely, including a partial response, before returning failure. A killed runner can still lose its current untransferred response; a future VPS-local worker removes this boundary.
+- The completed initial remote pilot is retired from the active workflow. Offline checks never access credentials, SSH or the provider. The staged VPS-local refresh remains gated; it uses a separate working cache and must not overwrite the original private evidence.
 - Local worker serializes cache changes, validates schema and source hashes, fsyncs atomic writes, and splits long future fields only on sentence boundaries. Unsafe long sentences remain pending. A segmented field is never approved automatically.
 - Integrity uses the existing stricter source validator isolated from model code. Audit reports coverage, numeric/model/reference/brand/trademark and possible truncation issues, never semantic equivalence.
 - The Apps Script draft rejects invalid quota state. Updating GitHub does not redeploy the Apps Script web app; redeploy the exact reviewed script separately before relying on that check.

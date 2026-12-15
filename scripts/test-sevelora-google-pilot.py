@@ -84,3 +84,14 @@ wf=(Path(__file__).resolve().parents[1]/".github/workflows/sevelora-google-cache
 line=next(x.strip() for x in wf.splitlines() if x.strip().startswith("SOURCES="))
 assert ast.literal_eval(line.split("=",1)[1])=={n:Path(__file__).with_name(n).read_text() for n in ("sevelora-google-pilot.py","sevelora-google-cache-audit.py","sevelora-translation-integrity.py")}
 print("PASS remote read-only audit payload mirrors exact reviewed source")
+
+# The historical bulk translation workflow has been retired. Keep this CI
+# path free of live credentials, provider requests and remote writes.
+offline=(Path(__file__).resolve().parents[1]/".github/workflows/sevelora-google-pilot.yml").read_text()
+assert "\n  pilot:\n" not in offline
+for forbidden in ("secrets.", "sshpass", "SEVELORA_SECRET", "--translate"):
+    assert forbidden not in offline, forbidden
+assert "scripts/test-sevelora-google-daily.py" in offline
+assert "'scripts/sevelora-google-*.py'" in offline
+assert "'scripts/sevelora_google_core/**'" in offline
+print("PASS retired initial bulk job, offline CI only, no credentials or provider requests")

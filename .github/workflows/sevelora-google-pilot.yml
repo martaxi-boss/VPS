@@ -1,19 +1,19 @@
-name: Sevelora - candidatos Google LanguageApp (privado)
+name: Sevelora - validacao offline da localizacao Google
 on:
   pull_request:
     paths:
       - '.github/workflows/sevelora-google-pilot.yml'
-      - 'scripts/sevelora-google-pilot.py'
-      - 'scripts/sevelora-google-cache-audit.py'
+      - 'scripts/sevelora-google-*.py'
+      - 'scripts/test-sevelora-google-*.py'
       - 'scripts/sevelora-translation-integrity.py'
-      - 'scripts/test-sevelora-google-pilot.py'
+      - 'scripts/sevelora_google_core/**'
+      - 'google/sevelora/**'
       - 'scripts/sevelora-google-protocol-test.cjs'
-      - 'google/sevelora/Code.gs'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: sevelora-google-pilot
+  group: sevelora-google-offline-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   offline:
@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          python3 -m py_compile scripts/sevelora-google-pilot.py scripts/sevelora-google-cache-audit.py scripts/sevelora-translation-integrity.py
+          python3 -m py_compile scripts/sevelora-google-*.py scripts/sevelora-translation-integrity.py scripts/sevelora_google_core/*.py
           node scripts/sevelora-google-protocol-test.cjs
           python3 scripts/test-sevelora-google-pilot.py
           python3 scripts/test-sevelora-google-promote.py
@@ -32,87 +32,3 @@ jobs:
           python3 scripts/test-sevelora-google-review-proposals.py
           python3 scripts/test-sevelora-google-daily.py
           python3 scripts/test-sevelora-google-consolidate.py
-  pilot:
-    needs: offline
-    if: github.event_name == 'workflow_dispatch' && github.actor == 'martaxi-boss' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-      - name: Validate pilot protocol offline
-        run: |
-          python3 -m py_compile scripts/sevelora-google-pilot.py
-          node scripts/sevelora-google-protocol-test.cjs
-          python3 scripts/test-sevelora-google-pilot.py
-      - name: Translate candidate fields in checkpointed batches
-        env:
-          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
-          SEVELORA_GOOGLE_URL: ${{ secrets.SEVELORA_GOOGLE_URL }}
-          SEVELORA_SECRET: ${{ secrets.SEVELORA_SECRET }}
-        run: |
-          set -euo pipefail
-          set +x
-          if test -z "$SEVELORA_GOOGLE_URL"; then
-            echo GOOGLE_URL_PENDING=TRUE
-            exit 0
-          fi
-          python3 - <<'PYAUTH'
-          import json, os, re, urllib.request
-          from urllib.parse import urlsplit
-          url=os.environ['SEVELORA_GOOGLE_URL']
-          u=urlsplit(url)
-          assert u.scheme=='https' and u.netloc=='script.google.com' and re.fullmatch(r'/macros/s/[A-Za-z0-9_-]+/exec',u.path) and not u.query and not u.fragment
-          req=urllib.request.Request(url,data=b'{}',headers={'Content-Type':'application/json'},method='POST')
-          with urllib.request.urlopen(req,timeout=45) as response:
-              result=json.loads(response.read(4096))
-          if result.get('error') == 'NOT_CONFIGURED':
-              print('GOOGLE_SCRIPT_PROPERTY_READY=FALSE')
-              raise SystemExit(1)
-          if result != {'ok':False,'error':'INVALID_REQUEST'}:
-              print('GOOGLE_UNSIGNED_REQUEST_REJECTED=FAIL')
-              raise SystemExit(1)
-          print('GOOGLE_SCRIPT_PROPERTY_READY=TRUE')
-          print('GOOGLE_UNSIGNED_REQUEST_REJECTED=PASS')
-          PYAUTH
-          if test -z "$SEVELORA_SECRET"; then
-            echo GOOGLE_SHARED_SECRET_PENDING=TRUE
-            exit 0
-          fi
-          test -n "$SSHPASS"
-          umask 077
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq sshpass >/dev/null
-          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
-          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
-          ssh_args=(-T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519)
-          catalog="$RUNNER_TEMP/catalog.json"
-          cache="$RUNNER_TEMP/google-candidates.json"
-          trap 'rm -f "$catalog" "$cache"' EXIT
-          sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n cat /srv/projects/Sexshop/data/vivelavita-catalog.json' > "$catalog"
-          if sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n test -f /srv/projects/Sexshop/.private/google-candidates.json'; then
-            sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n cat /srv/projects/Sexshop/.private/google-candidates.json' > "$cache"
-          fi
-          local_sha=$(sha256sum "$catalog" | cut -d' ' -f1)
-          remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
-          test "$local_sha" = "$remote_sha"
-          # Checkpoint every returned batch before propagating a failure.
-          for batch_number in $(seq 1 200); do
-            remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
-            test "$local_sha" = "$remote_sha"
-            rc=0
-            batch_output=$(python3 scripts/sevelora-google-pilot.py "$catalog" --cache "$cache" --translate --max-calls 12) || rc=$?
-            printf '%s\n' "$batch_output"
-            remote_sha=$(sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sha256sum /srv/projects/Sexshop/data/vivelavita-catalog.json | cut -d" " -f1')
-            test "$local_sha" = "$remote_sha"
-            test -s "$cache"
-            sshpass -e ssh "${ssh_args[@]}" ubuntu@146.59.145.3 'sudo -n sh -c '\''umask 077; tmp=$(mktemp /srv/projects/Sexshop/.private/.google-candidates.XXXXXX); trap "rm -f $tmp" EXIT; cat > "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" /srv/projects/Sexshop/.private/google-candidates.json'\''' < "$cache"
-            echo "GOOGLE_PRIVATE_CHECKPOINT_BATCH=$batch_number"
-            test "$rc" -eq 0 || exit "$rc"
-            if [[ "$batch_output" == *'"interrupted": true'* || "$batch_output" == *'"pending_fields": 0'* ]]; then
-              break
-            fi
-          done
-          echo GOOGLE_CANDIDATES_STORED_PRIVATE=TRUE
-          echo GOOGLE_CANDIDATES_APPROVED_FOR_PUBLICATION=FALSE
