@@ -81,9 +81,14 @@ def refresh(root,credentials,*,invoke=None,now=None):
     queue=private/"review-queue.json"
     with m.pilot.exclusive_cache(private/"refresh"):
         activation=m.read(private/"activation.json")
-        if activation!={"schema":1,"engine":m.ENGINE,"enabled":True}:raise ValueError("not_approved_for_activation")
-        previous=m.read(output)
-        if not validated_previous(previous):raise ValueError("initial_approval_missing")
+        approved_activation={"schema":1,"engine":m.ENGINE,"enabled":True}
+        private_activation={**approved_activation,"mode":"candidate_only"}
+        if activation not in (approved_activation,private_activation):raise ValueError("not_approved_for_activation")
+        candidate_only=activation==private_activation
+        # The private mode has no access to, or authority over, an approved overlay.
+        if not candidate_only:
+            previous=m.read(output)
+            if not validated_previous(previous):raise ValueError("initial_approval_missing")
         c,sha=fresh_catalog(source,now)
         failed=False
         with m.pilot.exclusive_cache(cache):
@@ -113,13 +118,23 @@ def refresh(root,credentials,*,invoke=None,now=None):
         # Publication validates each pair and prunes removed/stale products
         # even after a provider failure. No machine candidate is approved.
         c,sha=fresh_catalog(source,now)
-        report=m.publish(source,cache,review,output,False)
-        c,sha=fresh_catalog(source,now)
-        staged=review_queue(c,m.read(cache),m.read(output))
+        if candidate_only:
+            staged=review_queue(c,m.read(cache),{"entries":{},"reviewRequired":[]})
+            report={"mode":"candidate_only","products":len(c["products"]),
+                    "approved_pairs":0,"pending_pairs":len(c["products"])*len(m.pilot.LANGS),
+                    "missing_pairs":sum(x["missing"] for x in staged["counts"].values()),
+                    "structurally_clean_pairs":sum(x["structurally_clean"] for x in staged["counts"].values()),
+                    "production_authorized":False}
+        else:
+            report=m.publish(source,cache,review,output,False)
+            c,sha=fresh_catalog(source,now)
+            staged=review_queue(c,m.read(cache),m.read(output))
         staged["sourceCatalogSha256"]=sha
         if sha!=hashlib.sha256(source.read_bytes()).hexdigest():
             raise ValueError("source_changed_restart")
         m.pilot.save(queue,staged)
+        if candidate_only:
+            print("GOOGLE_PRIVATE_DAILY_CANDIDATES="+m.pilot.json.dumps(report,sort_keys=True),flush=True)
         print("GOOGLE_DAILY_REVIEW_PENDING="+str(report["pending_pairs"]),flush=True)
         if failed:raise RuntimeError("translation_interrupted_checkpoint_retained")
         return report

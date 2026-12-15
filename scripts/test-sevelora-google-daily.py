@@ -86,3 +86,48 @@ with tempfile.TemporaryDirectory() as name:
     try:d.refresh(root,creds,invoke=forbidden,now=now);raise AssertionError("stale source accepted")
     except ValueError as e:assert str(e)=="source_not_authoritative"
 print("PASS initial cache bootstrap, no-change and price-only, interruption checkpoint, removal, stale fallback, separate output, fresh source gate")
+
+# Private candidate refresh must work without an approval manifest, an approved
+# overlay, or a writable production localization directory.
+with tempfile.TemporaryDirectory() as name:
+    root=Path(name);private=root/".private/google-localization";private.mkdir(parents=True)
+    data=root/"data";data.mkdir();creds=root/"credentials";creds.mkdir()
+    source=data/"vivelavita-catalog.json"
+    products=[{"id":str(10000+i),"name":"Marca artigo","description":"Marca: medida 20 cm.","brand":"Marca","price":20} for i in range(300)]
+    catalog={"version":1,"merchantId":"vivelavita","feedId":"pt-top2000","updatedAt":now.isoformat(),"products":products}
+    m.pilot.save(source,catalog)
+    cache,jobs,_=m.pilot.make_plan(catalog,{})
+    for batch in m.pilot.batches(jobs):
+        m.pilot.apply_result(cache,batch,{"results":[{"id":j["id"],"text":"Marca item" if j["field"]=="name" else "Marca: length 20 cm."} for j in batch]})
+    m.pilot.save(private/"candidates.json",cache)
+    m.pilot.save(private/"activation.json",{"schema":1,"engine":m.ENGINE,"enabled":True,"mode":"candidate_only"})
+    before=source.read_bytes()
+    # No credential files: a cache hit must not read them or call Google.
+    report=d.refresh(root,creds,invoke=forbidden,now=now)
+    assert report["mode"]=="candidate_only" and report["approved_pairs"]==0 and report["pending_pairs"]==1200
+    assert report["missing_pairs"]==0 and report["production_authorized"] is False
+    assert source.read_bytes()==before and not (data/"localization").exists()
+    assert not (private/"review.json").exists()
+    assert len(m.read(private/"review-queue.json")["records"])==1200
+    catalog["products"][0]["price"]=30
+    m.pilot.save(source,catalog)
+    report=d.refresh(root,creds,invoke=forbidden,now=now)
+    assert report["missing_pairs"]==0 and not (data/"localization").exists()
+    # A missing approved overlay still blocks the original production mode.
+    m.pilot.save(private/"activation.json",{"schema":1,"engine":m.ENGINE,"enabled":True})
+    try:d.refresh(root,creds,invoke=forbidden,now=now);raise AssertionError("initial gate bypass")
+    except (ValueError,FileNotFoundError):pass
+    assert not (data/"localization").exists()
+    m.pilot.save(private/"activation.json",{"schema":1,"engine":m.ENGINE,"enabled":True,"mode":"candidate_only"})
+    (creds/"google-url").write_text("test-only-url");(creds/"google-secret").write_text("test-only-secret")
+    catalog["products"][0]["description"]="Marca: medida 40 cm."
+    m.pilot.save(source,catalog);before=source.read_bytes()
+    calls=[]
+    try:d.refresh(root,creds,invoke=partial,now=now);raise AssertionError("failure hidden")
+    except RuntimeError as e:assert str(e)=="translation_interrupted_checkpoint_retained"
+    assert calls==[1] and source.read_bytes()==before and not (data/"localization").exists()
+    q=m.read(private/"review-queue.json")
+    assert q["production_authorized"] is False and len(q["records"])==1200
+    assert sum(x["approved"] for x in q["counts"].values())==0
+    assert sum(x["missing"] for x in q["counts"].values())==3
+print("PASS private candidate-only daily mode, no production overlay access, no-change and price-only reuse, partial checkpoint, original activation gate preserved")
