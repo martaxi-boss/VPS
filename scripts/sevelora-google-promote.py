@@ -55,6 +55,24 @@ def decisions(review):
         out[key]=row
     return out
 
+def editorial_source(p,review):
+    corrections=review.get("sourceCorrections",{}) if isinstance(review,dict) else {}
+    if not isinstance(corrections,dict) or len(corrections)>300:
+        raise ValueError("invalid_editorial_sources")
+    entry=corrections.get(p["id"])
+    if entry is None:return p
+    if not isinstance(entry,dict) or set(entry)!={"rawSourceHash","proposedSourceHash","source"}:
+        raise ValueError("invalid_editorial_source")
+    q=entry["source"]
+    if (entry["rawSourceHash"]!=guard.source_hash(p) or not isinstance(q,dict)
+            or set(q)!={"id","name","description","brand"}
+            or q["id"]!=p["id"] or q["brand"]!=p["brand"]
+            or entry["proposedSourceHash"]!=guard.source_hash(q)):
+        # A changed supplier text invalidates the correction, never repoint it.
+        return p
+    core.source_hash(PROFILE,project(q))
+    return q
+
 def candidate(p,cache,lang):
     e=cache.get("entries",{}).get(p["id"],{})
     values=e.get("translations",{}).get(lang,{})
@@ -76,22 +94,24 @@ def build(catalog,cache,review,previous=None,*,require_complete=True):
     if not require_complete and not compatible:raise ValueError("initial_complete_approval_required")
     entries={};pending=[];reused=0;new=0
     for p in catalog["products"]:
-        pid=p["id"];raw_hash=guard.source_hash(p)
-        try:source_hash=core.source_hash(PROFILE,project(p))
+        pid=p["id"];q=editorial_source(p,review);raw_hash=guard.source_hash(p);corrected_hash=guard.source_hash(q)
+        try:source_hash=core.source_hash(PROFILE,project(q))
         except ValueError:
             pending.extend([[pid,l] for l in pilot.LANGS]);continue
         row={"sourceHash":source_hash,"rawSourceHash":raw_hash,"translations":{}}
+        if q is not p:row.update({"correctedSourceHash":corrected_hash,"editorialSource":dict(q)})
         prior=previous["entries"].get(pid,{}) if compatible else {}
         for lang in pilot.LANGS:
             decision=reviewed.get((pid,lang))
-            if decision and decision.get("sourceHash")==raw_hash:
+            if decision and decision.get("sourceHash")==corrected_hash and decision.get("rawSourceHash",raw_hash)==raw_hash:
                 original=candidate(p,cache,lang)
                 if original and decision.get("candidateHash")==pair_hash(original):
                     proposed=decision.get("text",{f:plain(original[f],lang) for f in pilot.FIELDS})
-                    if decision.get("targetHash")==pair_hash(proposed) and accepted(p,proposed,lang):
+                    if decision.get("targetHash")==pair_hash(proposed) and accepted(q,proposed,lang):
                         row["translations"][lang]=proposed;new+=1;continue
             if (prior.get("rawSourceHash")==raw_hash and prior.get("sourceHash")==source_hash
-                    and [pid,lang] not in previous.get("reviewRequired",[]) and accepted(p,prior.get("translations",{}).get(lang),lang)):
+                    and [pid,lang] not in previous.get("reviewRequired",[]) and accepted(q,prior.get("translations",{}).get(lang),lang)
+                    and prior.get("correctedSourceHash")==row.get("correctedSourceHash")):
                 row["translations"][lang]=prior["translations"][lang];reused+=1;continue
             pending.append([pid,lang])
         entries[pid]=row
