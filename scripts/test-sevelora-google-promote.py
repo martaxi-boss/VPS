@@ -38,3 +38,29 @@ bad=copy.deepcopy(manifest);bad["approvals"][0]["targetHash"]="0"*64
 overlay2,report=m.build(c,cache,bad,previous,require_complete=False)
 assert report["approved_pairs"]==3 and report["pending_pairs"]==1
 print("PASS source/candidate/target bound review, Core schema, safe comparisons, no unapproved publication, price reuse and stale fallback")
+
+# R9-style corrected source: preserve raw supplier identity and reuse raw candidates.
+q={**p,"name":"Marca artigo novo"}
+corrected={k:q[k] for k in ("id","name","description","brand")}
+review=copy.deepcopy(manifest)
+review["sourceCorrections"]={p["id"]:{"rawSourceHash":m.guard.source_hash(p),
+    "proposedSourceHash":m.guard.source_hash(q),"source":corrected}}
+for decision in review["approvals"]:
+    lang=decision["language"]
+    raw=m.candidate(p,cache,lang)
+    target={"name":"Marca new article","description":m.plain(raw["description"],lang)}
+    decision.update({"sourceHash":m.guard.source_hash(q),"rawSourceHash":m.guard.source_hash(p),
+                     "candidateHash":m.pair_hash(raw),"targetHash":m.pair_hash(target),"text":target})
+editorial,stats=m.build(c,cache,review,previous,require_complete=False)
+assert stats["approved_pairs"]==4
+assert editorial["entries"][p["id"]]["editorialSource"]==corrected
+assert editorial["entries"][p["id"]]["rawSourceHash"]==m.guard.source_hash(p)
+assert editorial["entries"][p["id"]]["correctedSourceHash"]==m.guard.source_hash(q)
+priced=copy.deepcopy(c);priced["products"][0]["price"]=90
+reused,stats=m.build(priced,cache,review,editorial,require_complete=False)
+assert stats["approved_pairs"]==4 and not reused["reviewRequired"]
+stale=copy.deepcopy(c);stale["products"][0]["name"]="Marca outra origem"
+blocked,stats=m.build(stale,cache,review,editorial,require_complete=False)
+assert stats["approved_pairs"]==0 and stats["pending_pairs"]==4
+assert "editorialSource" not in blocked["entries"][p["id"]]
+print("PASS editorial source persists across price updates; changed supplier text invalidates all approvals")
