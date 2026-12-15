@@ -195,6 +195,105 @@ def validate(port,public=False):
     print("SEVELORA_LOCALE_VALIDATION=PASS scope="+("tls" if public else "preview")+" urls="+str(len(urls))+" products="+str(len(products)),flush=True)
 
 
+
+INTERNATIONAL_LOCALES=(("pt","pt-PT","pt-pt"),("es","es","es-es"),("fr","fr","fr"),("de","de","de"),("en","en","en"))
+
+
+def international_source_identity():
+    """Only fingerprint the existing approved live catalogue and overlay."""
+    paths=(ROOT/"data/vivelavita-catalog.json",ROOT/"data/localization/vivelavita-catalog.json.translations.json")
+    for path in paths:
+        need(path.resolve()==path and path.is_file() and not path.is_symlink() and path.stat().st_size<=32*1024*1024,
+             "unsafe_international_source")
+    return tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in paths)
+
+
+def language_api_snapshot(port,public=False):
+    """Reuse the already validated production rendering guard; do not generate or approve translations."""
+    data={}
+    for prefix,language,code in INTERNATIONAL_LOCALES:
+        headers,body=fetch(port,"/api/catalogo?lang="+language,public=public)
+        need(headers.get("content-language")==language and "no-store" in headers.get("cache-control",""),"international_api_headers")
+        rows=json.loads(body)["products"]
+        need(isinstance(rows,list) and 200<=len(rows)<=300 and len({p["id"] for p in rows})==len(rows),"international_api_count")
+        need(all(p.get("contentLanguage","pt-PT") in ("pt-PT",language) and
+                 all(isinstance(p.get(k),str) and p[k].strip() for k in ("name","description")) for p in rows),"international_api_language")
+        data[language]=rows
+    source={p["id"]:p for p in data["pt-PT"]}
+    for language,rows in data.items():
+        need({p["id"] for p in rows}==set(source),"international_api_identity")
+        for p in rows:
+            expected=source[p["id"]]
+            need({k:v for k,v in p.items() if k not in ("name","description","contentLanguage")}==
+                 {k:v for k,v in expected.items() if k not in ("name","description","contentLanguage")},"international_api_offer")
+    return data
+
+
+def international_paths(snapshot):
+    source=snapshot["pt-PT"]
+    ids={p["id"] for p in source}
+    cats={slug for p in source for slug in p["categories"]}
+    need(200<=len(ids)<=300 and 1<=len(cats)<=9 and cats.issubset(CATEGORIES),"international_catalogue_scope")
+    need(all(re.fullmatch(r"[0-9]+(?:-[0-9]+)?",i) for i in ids),"international_product_identity")
+    land={"/","/catalogo","/sobre","/afiliacao"}|{"/categoria/"+c for c in cats}
+    product={"/produto/"+i for i in ids}
+    groups={path:{code:"/"+prefix+("/inicio" if path=="/" else path)
+                  for prefix,language,code in INTERNATIONAL_LOCALES}
+            for path in land}
+    for path in product:
+        i=path.rsplit("/",1)[1]
+        groups[path]={"pt-pt":"/pt"+path}
+        for prefix,language,code in INTERNATIONAL_LOCALES[1:]:
+            p=next(p for p in snapshot[language] if p["id"]==i)
+            if p.get("contentLanguage","pt-PT")==language:groups[path][code]="/"+prefix+path
+    for path,labels in groups.items():labels["x-default"]=path
+    urls={norm(BASE+path) for path in land|product|{"/guias"}}
+    urls.update(norm(BASE+dest) for labels in groups.values() for dest in labels.values())
+    return urls,groups
+
+
+def validate_international(port,snapshot,public=False):
+    need(language_api_snapshot(port,public)==snapshot,"international_translation_or_offer_changed")
+    expected,groups=international_paths(snapshot)
+    urls=[e.text for e in ET.fromstring(fetch(port,"/sitemap.xml",public=public)[1]).iter() if e.tag.endswith("loc")]
+    alias=[e.text for e in ET.fromstring(fetch(port,"/sitemap-search.xml",public=public)[1]).iter() if e.tag.endswith("loc")]
+    need(urls==alias==fetch(port,"/sitemap.txt",public=public)[1].splitlines(),"international_sitemap_parity")
+    need(len(urls)==len(set(urls))==len(expected) and {norm(u) for u in urls}==expected,"international_sitemap_exact_set")
+    by_language={code:language for _,language,code in INTERNATIONAL_LOCALES}
+    def check_cluster(path,labels,selected=None):
+        expected_alts={code:norm(BASE+dest) for code,dest in labels.items()}
+        for code,dest in labels.items():
+            if selected is not None and code not in selected:continue
+            language=by_language.get(code,"en" if public else "pt-PT")
+            a,html=document(port,dest,"PT",language,dest,public=public)
+            need({k:norm(v) for k,v in a.alts.items()}==expected_alts,"international_hreflang_group")
+            if path.startswith("/produto/"):
+                need("af=WBOCBOLI" in html,"international_product_affiliate")
+    # Verify all translated editorial routes. Every product URL in the sitemap
+    # is independently derived from the exact previous guarded API snapshot.
+    for path,labels in groups.items():
+        if not path.startswith("/produto/"):check_cluster(path,labels)
+    # Check one real approved product per language and an actual fallback when
+    # the current feed has one. The subsequent full public audit checks each URL.
+    products={p:l for p,l in groups.items() if p.startswith("/produto/")}
+    for prefix,language,code in INTERNATIONAL_LOCALES:
+        approved=next(((p,l) for p,l in sorted(products.items()) if code in l),None)
+        if approved:check_cluster(*approved)
+        if code!="pt-pt":
+            missing=next(((p,l) for p,l in sorted(products.items()) if code not in l),None)
+            if missing:
+                path,labels=missing
+                a,_=document(port,"/"+prefix+path,"PT",language,"/pt"+path,True,public)
+                need(not a.alts,"international_fallback_hreflang")
+    for prefix,language,_ in INTERNATIONAL_LOCALES:
+        a,_=document(port,"/"+prefix+"/guias","PT",language,"/guias",True,public)
+        need(not a.alts,"international_untranslated_guide_hreflang")
+    _,ind=document(port,"/categoria/vitalidade-sexual","FR","pt-PT","/categoria/vitalidade-sexual",True,public)
+    need('"@type":"Offer"' not in ind and 'rel="sponsored nofollow noopener"' not in ind,"international_independent_offers")
+    pairs=sum(len(labels)-2 for path,labels in products.items())
+    print("INTERNATIONAL_SEO_LIVE=PASS scope="+("tls" if public else "preview")+" urls="+str(len(urls))+" products="+str(len(products))+" approved_foreign_pairs="+str(pairs),flush=True)
+
+
 def ready(port):
     for _ in range(45):
         try:
@@ -475,10 +574,12 @@ def deploy(stage,preview_only=False):
     need({p.name for p in stage.iterdir()}=={"release.tgz","release.sha256","manifest.json"},"unexpected_stage")
     need(all(p.is_file() and not p.is_symlink() for p in stage.iterdir()),"unsafe_stage_files")
     localization="localization" in manifest
-    need(not preview_only or localization,"preview_requires_localization")
+    international=manifest.get("international_seo") is True
+    need(not international or not localization,"international_must_not_reinstall_localization")
+    need(not preview_only or localization or international,"preview_requires_approved_mode")
     selection_only=manifest.get("paths")==["scripts/vivelavita-selection.json"]
     daily_ops=manifest.get("paths")==["BOOTSTRAP.md","docs/vivelavita-migration.md","infra/sexshop-vivelavita-sync.timer","scripts/check-vivelavita-health.mjs","scripts/sync-vivelavita.mjs","scripts/vivelavita-catalog-test.mjs","scripts/vivelavita-selection-policy.mjs"]
-    need(not localization or not (selection_only or daily_ops),"mixed_release_modes")
+    need(not (localization or international) or not (selection_only or daily_ops),"mixed_release_modes")
     daily_names=("sync-vivelavita.mjs","check-vivelavita-health.mjs","vivelavita-selection-policy.mjs")
     timer_path=Path("/etc/systemd/system/sexshop-vivelavita-sync.timer")
     selection_path=ROOT/"scripts/vivelavita-selection.json"
@@ -505,6 +606,9 @@ def deploy(stage,preview_only=False):
         run("nginx","-t")
         # Confirm the existing deployment and proxy are healthy before touching it.
         validate(3418);validate(3418,public=True)
+        identity=international_source_identity() if international else None
+        snapshot=language_api_snapshot(3418) if international else None
+        if international:need(international_source_identity()==identity,"international_source_changed_during_baseline")
         old_previous=previous.read_bytes();old_prev_stat=previous.stat()
         made_release=False;switched=False;process=None
         selection_changed=False;catalog_changed=False;timer_paused=False
@@ -595,7 +699,12 @@ def deploy(stage,preview_only=False):
                 run("runuser","-u","ubuntu","--","env","VIVELAVITA_CATALOG_PATH="+str(preview_catalog),node,str(new_ops/"check-vivelavita-health.mjs"))
                 need(collections.Counter(p["categories"][0] for p in loc.catalog["products"])==collections.Counter(r["category"] for r in json.loads(selection_path.read_bytes())),"localized_category_quotas")
             process=subprocess.Popen(["runuser","-u","ubuntu","--","env","PORT=3419","HOSTNAME=127.0.0.1","NODE_ENV=production","NEXT_PUBLIC_LAUNCH=true","SEVELORA_GEO_LANGUAGE_ENABLED=true","VIVELAVITA_CATALOG_PATH="+str(preview_catalog),node,str(release/"app/apps/ecommerce-shop-demo/server.js")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-            ready(3419);direct_listener(3419);validate(3419);validate_titles(3419)
+            ready(3419);direct_listener(3419)
+            if international:
+                validate_international(3419,snapshot)
+                need(international_source_identity()==identity,"international_source_changed_during_preview")
+            else:validate(3419)
+            validate_titles(3419)
             if loc:validate_localized_api(3419,loc.catalog,loc.overlay)
             stop_preview(process);process=None
             if preview_only:
@@ -604,7 +713,10 @@ def deploy(stage,preview_only=False):
                 need(os.readlink(ROOT/"current")=="releases/"+old+"/app" and previous.read_bytes()==old_previous,"preview_changed_release")
                 active()
                 need(geo_identity()==geo and lowcost_identity()==lowcost,"preview_environment_changed")
-                print("LOCALIZATION_RELEASE_PREVIEW=PASS no_public_writes",flush=True)
+                if international:
+                    need(international_source_identity()==identity,"international_source_changed_before_preview_close")
+                    print("INTERNATIONAL_SEO_PREVIEW=PASS no_public_writes",flush=True)
+                else:print("LOCALIZATION_RELEASE_PREVIEW=PASS no_public_writes",flush=True)
                 return
             if selection_only:
                 run("systemctl","stop",sync_timer);timer_paused=True
@@ -631,10 +743,17 @@ def deploy(stage,preview_only=False):
                 run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
             if loc:
                 pause_daily();loc.pause();loc.install(new_ops,old)
+            if international:need(international_source_identity()==identity,"international_source_changed_before_switch")
             atomic_link(ROOT/"current","releases/"+target+"/app");switched=True
             run("systemctl","restart",UNIT);ready(3418);direct_listener(3418)
-            geo_environment();validate(3418);validate_titles(3418)
-            validate(3418,public=True);validate_titles(3418,public=True)
+            geo_environment()
+            if international:
+                validate_international(3418,snapshot)
+                validate_international(3418,snapshot,public=True)
+                need(international_source_identity()==identity,"international_source_changed_during_publish")
+            else:
+                validate(3418);validate(3418,public=True)
+            validate_titles(3418);validate_titles(3418,public=True)
             if loc:
                 validate_localized_api(3418,loc.catalog,loc.overlay,public=True)
                 need(all((ROOT/"scripts"/n).read_bytes()==(new_ops/n).read_bytes() for n in loc.ops),"localized_runtime_readback")
@@ -665,6 +784,10 @@ def deploy(stage,preview_only=False):
                 urls=[e.text for e in ET.fromstring(fetch(3418,"/sitemap.xml",public=True)[1]).iter() if e.tag.endswith("loc")]
                 need(sum(u.startswith(BASE+"/produto/") for u in urls)==300,"public_catalog_not_300")
                 print("SEVELORA_PT_REPLACEMENT_LIVE=PASS products=300 categories=9",flush=True)
+            if international:
+                need(international_source_identity()==identity,"international_source_changed_before_commit")
+                run("systemctl","is-active","--quiet","sexshop-google-localization-retry.timer")
+                print("INTERNATIONAL_TRANSLATIONS_PRESERVED=PASS catalogue_and_overlay_unchanged",flush=True)
             atomic_write(previous,("releases/"+old+"/app\n").encode(),stat.S_IMODE(old_prev_stat.st_mode),(old_prev_stat.st_uid,old_prev_stat.st_gid))
         except BaseException:
             if process:stop_preview(process)
