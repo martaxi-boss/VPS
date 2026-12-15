@@ -78,12 +78,25 @@ assert summary["languages"]["fr"]["reason_numeric"]>=1
 assert summary["languages"]["fr"]["review_pairs"]>=1
 print("PASS segmentation, partial resume, cache lock, atomic save, full structural audit; no semantic approval")
 
-# Verify the read-only inline SSH payload is identical to the reviewed modules.
+# The live audit now reads the installed production runtime rather than
+# embedding and copying the superseded pilot payload. Bind every imported
+# module to the reviewed Git blob and parse the exact remote Python script.
 import ast
+import hashlib
+import textwrap
 wf=(Path(__file__).resolve().parents[1]/".github/workflows/sevelora-google-cache-audit.yml").read_text()
-line=next(x.strip() for x in wf.splitlines() if x.strip().startswith("SOURCES="))
-assert ast.literal_eval(line.split("=",1)[1])=={n:Path(__file__).with_name(n).read_text() for n in ("sevelora-google-pilot.py","sevelora-google-cache-audit.py","sevelora-translation-integrity.py")}
-print("PASS remote read-only audit payload mirrors exact reviewed source")
+payload=wf.split("<<'PY'\n",1)[1].rsplit("\n          PY",1)[0]
+ast.parse(textwrap.dedent(payload))
+line=next(x.strip() for x in payload.splitlines() if x.strip().startswith("EXPECTED_RUNTIME="))
+expected=ast.literal_eval(line.split("=",1)[1])
+assert set(expected)==set(["sevelora-google-daily.py","sevelora-google-pilot.py","sevelora-google-promote.py","sevelora-google-review-proposals.py","sevelora-translation-integrity.py","sevelora_google_core/__init__.py","sevelora_google_core/content_localization.py","sevelora_google_core/language_policy.py"])
+for n,want in expected.items():
+    raw=(Path(__file__).parent/n).read_bytes()
+    assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want,n
+assert ".private/google-localization" in payload and ".private/google-candidates.json" not in payload
+assert "assert expected==overlay" in payload and "assert before==" in payload
+assert "daily.refresh(" not in payload and "m.publish(" not in payload and "pilot.run(" not in payload
+print("PASS read-only production audit syntax, exact installed runtime binding and current cache")
 
 # The historical bulk translation workflow has been retired. Keep this CI
 # path free of live credentials, provider requests and remote writes.
