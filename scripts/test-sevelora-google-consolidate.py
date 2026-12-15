@@ -93,6 +93,11 @@ for row in package["records"]:
 raw_before=m.pilot.encode(catalog);cache_before=m.pilot.encode(cache)
 r=c.validate_source_preview(catalog,cache,package,preview)
 assert all(x["preview_pass"]==1 for x in r["languages"].values())
+draft=c.stage_editorial_review(catalog,cache,package,preview)
+assert draft["production_authorized"] is False and draft["semantic_approvals"]==0
+assert len(draft["proposedApprovals"])==4
+assert draft["sourceCorrections"][p["id"]]["source"]==corrected
+assert all(row["decision"]=="review_pending" and row["reviewedFields"]==[] for row in draft["proposedApprovals"])
 assert r["source_changes_adopted"] is False and r["production_authorized"] is False and r["semantic_approvals"]==0
 assert r["factual_confirmation_pending"]==[p["id"]] and all(x["decision"]=="review_pending" for x in r["records"])
 assert m.pilot.encode(catalog)==raw_before and m.pilot.encode(cache)==cache_before
