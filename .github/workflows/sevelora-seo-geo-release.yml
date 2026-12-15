@@ -52,6 +52,12 @@ jobs:
           assert all(type(a[k]) is int and a[k]>0 for k in ('source_pr','source_ci_run','browser_ci_run','benchmark_ci_run'))
           assert a['paths']==sorted(set(a['paths'])) and a['paths']
           ast.parse(pathlib.Path('qa/sevelora/deploy-seo-geo.py').read_text())
+          import textwrap
+          for name in ('sevelora-vivelavita-verify.yml','sevelora-core-seo.yml'):
+              script=pathlib.Path('.github/workflows',name).read_text()
+              blocks=re.findall(r"(?ms)^ +python3? - <<'PY'\n(.*?)^ +PY$",script)
+              assert blocks, name
+              for block in blocks:ast.parse(textwrap.dedent(block))
           if 'localization' in a:
               assert set(a['localization'])=={'catalog_sha256','candidate_sha256','review_zip_sha256'}
               assert all(re.fullmatch(r'[0-9a-f]{64}',v) for v in a['localization'].values())
