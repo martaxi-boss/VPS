@@ -18,8 +18,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       source_commit: ${{ steps.release.outputs.sha }}
-      localization: ${{ steps.release.outputs.localization }}
-      international: ${{ steps.release.outputs.international }}
       preview_needed: ${{ steps.release.outputs.preview_needed }}
     steps:
       - uses: actions/checkout@v5.1.0
@@ -41,35 +39,34 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/.seo-core
         run: |
           set -euo pipefail
+          a=qa/sevelora/release-approval.json
+          # A maintenance PR may inspect the existing approval but must not
+          # replay a completed release. Any new approval must use schema 3.
+          preview_needed=false
+          if test "$GITHUB_EVENT_NAME" = "pull_request"; then
+            [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$PR_BASE_SHA^{commit}"
+            if ! git diff --quiet "$PR_BASE_SHA" HEAD -- "$a"; then
+              preview_needed=true
+            fi
+          fi
+          export PREVIEW_NEEDED="$preview_needed"
           python3 - <<'PY'
-          import ast,json,pathlib,re
+          import ast,json,pathlib,re,os,runpy,textwrap
           from growth_engine.profiles import load_config
           a=json.loads(pathlib.Path('qa/sevelora/release-approval.json').read_text())
-          assert a['schema']==2 and a['geo_mode']=='preserve'
-          assert a['source_repository']=='martaxi-boss/Sexshop'
-          assert all(re.fullmatch(r'[0-9a-f]{40}',a[k]) for k in ('source_commit','source_pr_head','previous_active','previous_rollback'))
-          assert len({a[k] for k in ('source_commit','previous_active','previous_rollback')})==3
-          assert all(type(a[k]) is int and a[k]>0 for k in ('source_pr','source_ci_run','browser_ci_run','benchmark_ci_run'))
-          assert a['paths']==sorted(set(a['paths'])) and a['paths']
-          ast.parse(pathlib.Path('qa/sevelora/deploy-seo-geo.py').read_text())
-          import textwrap
+          release=runpy.run_path('qa/sevelora/deploy-seo-geo.py',run_name='sevelora_release_certification')
+          historical=os.environ['GITHUB_EVENT_NAME']=='pull_request' and os.environ['PREVIEW_NEEDED']=='false'
+          release['validate_release_manifest'](a,allow_historical=historical)
           for name in ('sevelora-vivelavita-verify.yml','sevelora-core-seo.yml'):
               script=pathlib.Path('.github/workflows',name).read_text()
               blocks=re.findall(r"(?ms)^ +python3? - <<'PY'\n(.*?)^ +PY$",script)
               assert blocks, name
               for block in blocks:ast.parse(textwrap.dedent(block))
-          if 'localization' in a:
-              assert set(a['localization'])=={'catalog_sha256','candidate_sha256','review_zip_sha256'}
-              assert all(re.fullmatch(r'[0-9a-f]{64}',v) for v in a['localization'].values())
-          if 'international_seo' in a:
-              assert a['international_seo'] is True and 'localization' not in a
-              assert a['previous_active']=='4a0d538a41944f3700067551fcc7f13dc636078f'
-              assert a['previous_rollback']=='47432e448c1cb6916303cdda7653cafd16fed8c8'
-              assert a['source_pr']==14
-              assert all(not p.startswith(('infra/','scripts/sync-','scripts/vivelavita-','packages/')) for p in a['paths'])
           sites=load_config('qa/sevelora/seo-site.json')
           assert sites[0]['editorial_path_prefixes']==['/pt/'] and sites[0]['gsc_country']=='prt'
           print('SEVELORA_PORTUGAL_PROFILE=PASS')
+          print('REUSABLE_INTERNATIONAL_APPROVAL=PASS schema='+str(a['schema']))
           PY
           python3 -m unittest discover -s .seo-core/tests -p 'test_*.py'
           python3 -m unittest discover -s qa/sevelora -p 'test_localization_release.py'
@@ -85,38 +82,64 @@ jobs:
             gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$sha" --arg name "$name" '.name==$name and .head_sha==$sha and .head_branch=="main" and .event=="push" and .status=="completed" and .conclusion=="success"'
           done
           run=$(jq -er .benchmark_ci_run "$a")
-          if jq -e --argjson scope '["BOOTSTRAP.md","docs/vivelavita-migration.md","infra/sexshop-vivelavita-sync.timer","scripts/check-vivelavita-health.mjs","scripts/sync-vivelavita.mjs","scripts/vivelavita-catalog-test.mjs","scripts/vivelavita-selection-policy.mjs"]' '.paths==$scope' "$a" >/dev/null; then
-            # Supplier-only change: exact reviewed scope, no new application code.
-            prev=$(jq -er .previous_active "$a")
-            test "$prev" = "53db7ab378190b4fec743abb15a63099d0dee680"
-            test "$run" = "49164038957"
-            gh api "repos/martaxi-boss/Sexshop/compare/$prev...$sha" | jq -e --argjson expected "$(jq -c .paths "$a")" '([.files[].filename]|sort)==$expected'
-            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "694df5a953679ef9e2111badb4b9a807be979d98" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
-          elif jq -e '.paths==["scripts/vivelavita-selection.json"]' "$a" >/dev/null; then
-            # Data-only update: no changed app code. Require prior approved benchmark.
-            prev=$(jq -er .previous_active "$a")
-            gh api "repos/martaxi-boss/Sexshop/compare/$prev...$sha" | jq -e '.files|length==1 and .[0].filename=="scripts/vivelavita-selection.json"'
-            test "$prev" = "cf0dd346ad465cf20a4f9ed7fc9a9a18db12a4d5"
-            test "$run" = "49164038957"
-            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "694df5a953679ef9e2111badb4b9a807be979d98" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
-          else
-            gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$head" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+          gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$head" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+          # A new production publish must be tied to the exact successful
+          # preview of the infrastructure PR that supplied this merge commit.
+          if test "$GITHUB_EVENT_NAME" = "push"; then
+            read -r merge merge_base merge_head extra <<< "$(git rev-list --parents -n1 "$GITHUB_SHA")"
+            test "$merge" = "$GITHUB_SHA" && [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && [[ "$merge_head" =~ ^[0-9a-f]{40}$ ]] && test -z "$extra"
+            prs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100" --jq '.[]' | jq -s --arg sha "$GITHUB_SHA" --arg head "$merge_head" --arg repo "$GITHUB_REPOSITORY" '[.[] | select(.merged_at!=null and .merge_commit_sha==$sha and .base.ref=="main" and .head.repo.full_name==$repo and .head.sha==$head)]')
+            test "$(jq length <<< "$prs")" = 1
+            infra_pr=$(jq -er '.[0].number' <<< "$prs")
+            preview_runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/sevelora-seo-geo-release.yml/runs?event=pull_request&head_sha=$merge_head&per_page=100" --jq '.workflow_runs[]' | jq -s --arg head "$merge_head" --arg base "$merge_base" --argjson pr "$infra_pr" '[.[]|select(.head_sha==$head and .event=="pull_request" and .status=="completed" and .conclusion=="success" and any(.pull_requests[]?; .number==$pr and .head.sha==$head and .base.sha==$base))]|sort_by(.id)|reverse')
+            preview_id=$(jq -er '.[0].id' <<< "$preview_runs")
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$preview_id/jobs?filter=latest&per_page=100" | jq -e 'any(.jobs[]; .name=="certify" and .conclusion=="success") and any(.jobs[]; .name=="deploy" and .conclusion=="success" and any(.steps[]; .name=="Transfer exact release and run scoped deployment or isolated preview" and .conclusion=="success"))' >/dev/null
+            echo "EXACT_MERGED_PREVIEW_CERTIFIED=PASS run=$preview_id"
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "localization=$(jq -r 'has("localization")' "$a")" >> "$GITHUB_OUTPUT"
-          echo "international=$(jq -r '.international_seo == true' "$a")" >> "$GITHUB_OUTPUT"
-          # An already-deployed approval cannot trigger a second VPS preview.
-          preview_needed=false
-          if test "$GITHUB_EVENT_NAME" = "pull_request"; then
-            [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-            git cat-file -e "$PR_BASE_SHA^{commit}"
-            if ! git diff --quiet "$PR_BASE_SHA" HEAD -- "$a"; then
-              preview_needed=true
-            fi
-          fi
           echo "preview_needed=$preview_needed" >> "$GITHUB_OUTPUT"
+  verify-live-baseline:
+    if: github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && needs.certify.outputs.preview_needed == 'false'
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+      - name: Verify pinned VPS host
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Verify the reusable current international baseline without deploying
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          if ! command -v sshpass >/dev/null 2>&1; then
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 update -qq
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 install -y -qq sshpass >/dev/null
+          fi
+          python3 - <<'PY' > "$RUNNER_TEMP/baseline-audit.py"
+          import pathlib,json
+          approval=json.loads(pathlib.Path("qa/sevelora/release-approval.json").read_text())
+          payload=pathlib.Path("qa/sevelora/deploy-seo-geo.py").read_text()
+          print("namespace={'__name__':'sevelora_readonly_baseline'}")
+          print("exec(compile("+repr(payload)+",'<reviewed-release-validator>','exec'),namespace)")
+          print("namespace['inspect_installed_release']("+repr(approval['source_commit'])+","+repr(approval['previous_active'])+")")
+          PY
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
+            -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+            ubuntu@146.59.145.3 'sudo -n python3 -' < "$RUNNER_TEMP/baseline-audit.py"
   deploy:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && (needs.certify.outputs.localization == 'true' || needs.certify.outputs.international == 'true') && needs.certify.outputs.preview_needed == 'true')
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && needs.certify.outputs.preview_needed == 'true')
     needs: certify
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -149,6 +172,8 @@ jobs:
           python3 - <<'PY'
           import json,subprocess
           a=json.load(open('qa/sevelora/release-approval.json'))
+          subprocess.run(['git','-C','source','merge-base','--is-ancestor',a['previous_active'],a['source_commit']],check=True)
+          subprocess.run(['git','-C','source','merge-base','--is-ancestor',a['previous_rollback'],a['previous_active']],check=True)
           actual=subprocess.check_output(['git','-C','source','diff','--name-only',a['previous_active'],'HEAD'],text=True).splitlines()
           assert sorted(actual)==a['paths']
           assert subprocess.check_output(['git','-C','source','rev-parse','HEAD'],text=True).strip()==a['source_commit']
@@ -187,8 +212,11 @@ jobs:
             test "$PREVIEW_ONLY" = "true" && test "$GITHUB_EVENT_NAME" = "pull_request"
           fi
           test "$(gh api repos/martaxi-boss/Sexshop/branches/main --jq 'select(.protected) | .commit.sha')" = "$(jq -er .source_commit qa/sevelora/release-approval.json)"
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq sshpass >/dev/null
+          if ! command -v sshpass >/dev/null 2>&1; then
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 update -qq
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 install -y -qq sshpass >/dev/null
+          fi
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15)
@@ -214,12 +242,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for branch in fix/sevelora-final-20261213 fix/sevelora-catalogue-pt-20261214 fix/sevelora-daily-midnight-20261214 audit/sevelora-google-actions-20261214 feat/sevelora-international-seo-release-20261215; do
-            head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
-            if test -z "$head"; then continue; fi
-            gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=martaxi-boss:$branch&per_page=100" | jq -e --arg head "$head" '[.[] | select(.merged_at!=null and .head.sha==$head and .base.ref=="main")] | length==1' >/dev/null
-            git fetch origin "refs/heads/$branch"
-            git merge-base --is-ancestor "$head" HEAD
-            git push --force-with-lease="refs/heads/$branch:$head" origin ":refs/heads/$branch"
-          done
+          # Only the exact infrastructure PR merged by this deployment may be retired.
+          prs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100" --jq '.[]' | jq -s --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '[.[] | select(.merged_at!=null and .merge_commit_sha==$sha and .base.ref=="main" and .head.repo.full_name==$repo)]')
+          count=$(jq length <<< "$prs")
+          test "$count" -le 1
+          if test "$count" = 0; then echo NO_EXACT_RELEASE_BRANCH_TO_RETIRE; exit 0; fi
+          branch=$(jq -er '.[0].head.ref' <<< "$prs")
+          head=$(jq -er '.[0].head.sha' <<< "$prs")
+          test "$branch" != main
+          git check-ref-format "refs/heads/$branch"
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]]
+          actual=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+          if test -z "$actual"; then echo SEVELORA_INFRA_RELEASE_REF_ALREADY_ABSENT=PASS; exit 0; fi
+          test "$actual" = "$head"
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha==$sha' >/dev/null
+          gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "head=martaxi-boss:$branch" -f per_page=100 | jq -e 'length==0' >/dev/null
+          git fetch origin "refs/heads/$branch"
+          git merge-base --is-ancestor "$head" HEAD
+          git push --force-with-lease="refs/heads/$branch:$head" origin ":refs/heads/$branch"
+          test -z "$(git ls-remote origin "refs/heads/$branch")"
           echo SEVELORA_INFRA_RELEASE_REFS_RETIRED=PASS
