@@ -82,6 +82,96 @@ def editorial_index(catalog,cache,package):
     if seen!=set(expected):raise ValueError("incomplete_editorial_package")
     return alternatives
 
+def validate_source_preview(catalog,cache,editorial,preview):
+    """Recalculate a separate, unapproved review preview; never adopt source changes."""
+    if editorial is None:
+        raise ValueError("editorial_draft_required")
+    editorial_index(catalog,cache,editorial)
+    if (not isinstance(preview,dict) or type(preview.get("schema")) is not int
+            or preview["schema"]!=1 or preview.get("mode")!="private-source-correction-preview-v1"
+            or preview.get("production_authorized") is not False
+            or type(preview.get("semantic_approvals")) is not int or preview["semantic_approvals"]!=0
+            or "approvals" in preview
+            or preview.get("originalCacheSha256")!=editorial["originalCacheSha256"]
+            or not isinstance(preview.get("sourceWorkbookSha256"),str)
+            or not re.fullmatch(r"[0-9a-f]{64}",preview["sourceWorkbookSha256"])
+            or preview["sourceWorkbookSha256"]!=editorial.get("sourceWorkbookSha256")
+            or not isinstance(preview.get("source_records"),list)
+            or not isinstance(preview.get("records"),list)
+            or not isinstance(preview.get("factual_publication_blockers"),list)):
+        raise ValueError("invalid_source_preview")
+    products={p["id"]:p for p in catalog["products"]}
+    if len(products)!=len(catalog["products"]):
+        raise ValueError("duplicate_source")
+    expected={(i,l) for i in products for l in m.pilot.LANGS}
+    original={(r["id"],r["language"]):r for r in editorial["records"]}
+    if len(preview["source_records"])>len(products) or len(preview["records"])>len(expected):
+        raise ValueError("preview_size")
+    sources={}
+    for row in preview["source_records"]:
+        if not isinstance(row,dict) or not isinstance(row.get("id"),str):
+            raise ValueError("invalid_preview_source")
+        pid=row["id"]
+        if pid not in products or pid in sources:
+            raise ValueError("unexpected_preview_source")
+        p=products[pid];q=row.get("proposedSource")
+        if (not isinstance(q,dict) or set(q)!={"id","name","description","brand"}
+                or q["id"]!=pid or q["brand"]!=p["brand"]
+                or not all(isinstance(q[f],str) and q[f].strip()
+                           and m.pilot.units(q[f])<=(500 if f=="name" else 12000)
+                           for f in m.pilot.FIELDS)
+                or row.get("rawSourceHash")!=m.guard.source_hash(p)
+                or row.get("proposedSourceHash")!=m.guard.source_hash(q)
+                or row["rawSourceHash"]==row["proposedSourceHash"]):
+            raise ValueError("stale_or_invalid_preview_source")
+        m.core.source_hash(m.PROFILE,m.project(q))
+        sources[pid]=dict(q)
+    replacements={}
+    for row in preview["records"]:
+        if (not isinstance(row,dict) or not isinstance(row.get("id"),str)
+                or row.get("language") not in m.pilot.LANGS or row.get("decision")!="review_pending"):
+            raise ValueError("invalid_preview_pair")
+        key=(row["id"],row["language"])
+        if key not in expected or key in replacements:
+            raise ValueError("unexpected_preview_pair")
+        p=products[key[0]];q=sources.get(key[0],p);base=original[key]
+        target=row.get("proposedText")
+        if (row.get("rawSourceHash")!=base["sourceHash"]
+                or row.get("rawCandidateHash")!=base["candidateHash"]
+                or row.get("proposedSourceHash")!=m.guard.source_hash(q)
+                or not isinstance(target,dict) or set(target)!=set(m.pilot.FIELDS)
+                or not all(isinstance(target[f],str) and target[f].strip()
+                           and m.pilot.units(target[f])<=(500 if f=="name" else 12000)
+                           and not re.search(r"[\x00-\x1f\x7f<>]",target[f]) for f in m.pilot.FIELDS)
+                or row.get("proposedTargetHash")!=m.pair_hash(target)):
+            raise ValueError("stale_or_invalid_preview_pair")
+        replacements[key]=dict(target)
+    if not {(i,l) for i in sources for l in m.pilot.LANGS}<=set(replacements):
+        raise ValueError("missing_corrected_source_language")
+    unresolved=set()
+    for row in preview["factual_publication_blockers"]:
+        if (not isinstance(row,dict) or not isinstance(row.get("id"),str)
+                or row["id"] not in products or row["id"] in unresolved
+                or row.get("status") not in ("supplier_confirmation_required","withheld_pending_supplier_confirmation")):
+            raise ValueError("invalid_factual_blocker")
+        unresolved.add(row["id"])
+    results=[];counts={l:collections.Counter() for l in m.pilot.LANGS}
+    for key in sorted(expected):
+        pid,lang=key;p=products[pid];q=sources.get(pid,p);base=original[key]
+        target=replacements.get(key,base["proposedText"])
+        raw_ok=not failure_reasons(p,base["proposedText"],lang)
+        reasons=failure_reasons(q,target,lang);ok=not reasons
+        counts[lang]["raw_pass" if raw_ok else "raw_pending"]+=1
+        counts[lang]["preview_pass" if ok else "preview_pending"]+=1
+        results.append({"id":pid,"language":lang,"rawSourceHash":base["sourceHash"],
+                        "previewSourceHash":m.guard.source_hash(q),"candidateHash":base["candidateHash"],
+                        "previewTargetHash":m.pair_hash(target),"previewPass":ok,"reasons":reasons,
+                        "factual_confirmation_pending":pid in unresolved,"decision":"review_pending"})
+    return {"schema":1,"mode":"private-source-preview-validation-v1","production_authorized":False,
+            "semantic_approvals":0,"semantic_review":"not_performed","source_changes_adopted":False,
+            "corrected_source_products":len(sources),"factual_confirmation_pending":sorted(unresolved),
+            "records":results,"languages":{l:dict(c) for l,c in counts.items()}}
+
 def consolidate(catalog,cache,repair,editorial=None):
     if (cache.get("schema")!=1 or cache.get("mode")!=m.pilot.MODE
             or cache.get("sourceLanguage")!="pt-PT" or cache.get("production_authorized") is not False
@@ -166,6 +256,7 @@ def main():
     ap.add_argument("source",type=Path);ap.add_argument("cache",type=Path)
     ap.add_argument("repair",type=Path);ap.add_argument("private_dir",type=Path)
     ap.add_argument("--editorial-proposals",type=Path,help="Optional private hash-bound review draft; no approval")
+    ap.add_argument("--source-preview",type=Path,help="Validate a separate unapproved source correction preview")
     a=ap.parse_args()
     # Read the current source, not a stale assumption. Protect the original
     # evidence by checking identities, source hashes and post-read digests.
@@ -189,15 +280,31 @@ def main():
         editorial=json.loads(editorial_raw)
         if not isinstance(editorial,dict) or editorial.get("originalCacheSha256")!=cache_sha:
             raise ValueError("editorial_cache_mismatch")
+    preview=None;preview_raw=None;preview_sha=None
+    if a.source_preview is not None:
+        pp=a.source_preview
+        if editorial is None or (pp.is_symlink() or not pp.is_file() or pp.resolve()!=pp.absolute()
+                or pp.stat().st_size>32*1024*1024 or pp.stat().st_mode & 0o077
+                or pp.resolve() in (a.source.resolve(),a.cache.resolve(),a.repair.resolve(),a.editorial_proposals.resolve())):
+            raise ValueError("unsafe_source_preview_input")
+        preview_raw=pp.read_bytes();preview_sha=hashlib.sha256(preview_raw).hexdigest()
+        preview=json.loads(preview_raw)
+        if not isinstance(preview,dict) or preview.get("originalCacheSha256")!=cache_sha:
+            raise ValueError("preview_cache_mismatch")
     suffix=("-"+editorial_sha[:16]) if editorial_sha else ""
+    if preview_sha:suffix+="-"+preview_sha[:16]
     output=a.private_dir/("google-consolidated-review-"+sha[:16]+"-"+cache_sha[:16]+"-"+repair_sha[:16]+suffix+".json")
     with m.pilot.exclusive_cache(output):
         report=consolidate(c,cache,repair,editorial)
         if editorial_sha:report["editorialSha256"]=editorial_sha
+        if preview_sha:
+            report["sourcePreviewSha256"]=preview_sha
+            report["sourcePreviewValidation"]=validate_source_preview(c,cache,editorial,preview)
         report.update({"sourceCatalogSha256":sha,"originalCacheSha256":cache_sha,"repairSha256":repair_sha})
         if (sha!=hashlib.sha256(a.source.read_bytes()).hexdigest() or a.cache.read_bytes()!=cache_raw
                 or a.repair.read_bytes()!=repair_raw
-                or (a.editorial_proposals is not None and a.editorial_proposals.read_bytes()!=editorial_raw)):
+                or (a.editorial_proposals is not None and a.editorial_proposals.read_bytes()!=editorial_raw)
+                or (a.source_preview is not None and a.source_preview.read_bytes()!=preview_raw)):
             raise ValueError("source_changed_restart")
         if output.exists():
             if m.read(output)!=report:raise ValueError("existing_evidence_mismatch")
