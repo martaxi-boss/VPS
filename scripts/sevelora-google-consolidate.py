@@ -16,6 +16,45 @@ def load(name,path):
 m=load("promote","sevelora-google-promote.py")
 formatting=load("formatting","sevelora-google-review-proposals.py")
 
+# Deliberately narrow: remove a locale's thousands separator only from a
+# standalone integer followed by the same explicit technical unit as an
+# ungrouped Portuguese integer. No decimals, units, signs, codes or digits
+# are replaced, inferred, reordered or inserted.
+UNITS=r"(?:mAh|kHz|MHz|Hz|rpm|dB|mm|cm|mL|ml|kg|g|W|V)"
+SOURCE_INTEGER=re.compile(r"(?<![\w.,+\-\u2212])([1-9][0-9]{3,8})([ \u00a0\u202f]+)("+UNITS+r")(?!\w)")
+GROUP_SEPARATOR={"en":r",","de":r"\.","es":r"\.","fr":r"[ \u00a0\u202f]"}
+
+def normalize_grouped_integer(source,target,lang):
+    if lang not in GROUP_SEPARATOR:return target
+    source_values=collections.Counter((m.group(1),m.group(3)) for m in SOURCE_INTEGER.finditer(source))
+    if not source_values:return target
+    sep=GROUP_SEPARATOR[lang]
+    grouped=re.compile(r"(?<![\w.,+\-\u2212])([1-9][0-9]{0,2}(?:"+sep+r"[0-9]{3}){1,2})([ \u00a0\u202f]+)("+UNITS+r")(?!\w)")
+    matches=list(grouped.finditer(target))
+    target_values=collections.Counter((m.group(1),m.group(3)) for m in SOURCE_INTEGER.finditer(target))
+    matched_values=collections.Counter()
+    replacements=[]
+    for match in matches:
+        digits=re.sub(sep,"",match.group(1))
+        key=(digits,match.group(3))
+        if key not in source_values:continue
+        matched_values[key]+=1
+        replacements.append((match.start(1),match.end(1),digits))
+    if not replacements:return target
+    # Match the exact count of unit-qualified occurrences, including the
+    # already ungrouped values. Never guess which of repeated values to edit.
+    if any(target_values[key]+n!=source_values[key] for key,n in matched_values.items()):return target
+    result=target
+    for start,end,value in reversed(replacements):
+        result=result[:start]+value+result[end:]
+    if re.sub(r"[^0-9]","",result)!=re.sub(r"[^0-9]","",target):return target
+    # The existing stricter source and Core contracts must both agree;
+    # all other numeric tokens must already match in the same order.
+    if m.guard.number_sequence(source)!=m.guard.number_sequence(result):return target
+    if m.core._numbers(source)!=m.core._numbers(result):return target
+    if m.guard.reference_sequence(target)!=m.guard.reference_sequence(result):return target
+    return result
+
 def failure_reasons(product,pair,lang):
     reasons=set()
     for f in m.pilot.FIELDS:
@@ -68,6 +107,8 @@ def consolidate(catalog,cache,repair):
                 normalized[f]=text
                 options[f]=[(0,value,"original")]
                 if text!=value:options[f].append((1,text,"format_only"))
+                grouped=normalize_grouped_integer(p[f],text,lang)
+                if grouped!=text:options[f].append((2,grouped,"unambiguous_integer_format"))
                 alt=alternatives.get((pid,lang,f))
                 if (alt and alt.get("after_structural") is True
                         and alt.get("sourceHash")==m.pilot.digest([p["brand"],p[f]])
@@ -75,7 +116,9 @@ def consolidate(catalog,cache,repair):
                         and isinstance(alt.get("candidate"),str)):
                     v=alt["candidate"]
                     v,_=formatting.format_only(p,f,lang,v)
-                    if all(o[1]!=v for o in options[f]):options[f].append((2,v,"protected_retry"))
+                    if all(o[1]!=v for o in options[f]):options[f].append((3,v,"protected_retry"))
+                    grouped=normalize_grouped_integer(p[f],v,lang)
+                    if all(o[1]!=grouped for o in options[f]):options[f].append((4,grouped,"protected_retry_integer_format"))
             if m.accepted(p,original,lang):c["original_structural_pass"]+=1
             format_pass=m.accepted(p,normalized,lang)
             if format_pass:c["format_structural_pass"]+=1
@@ -90,7 +133,10 @@ def consolidate(catalog,cache,repair):
             if passing:
                 _,_,pair,methods=min(passing,key=lambda x:(x[0],x[1]))
                 c["consolidated_structural_pass"]+=1
-                if not format_pass:c["recovered_by_existing_alternative"]+=1
+                if not format_pass:
+                    c["recovered_by_existing_alternative"]+=1
+                    if any("integer_format" in method for method in methods.values()):
+                        c["recovered_by_unambiguous_integer_format"]+=1
                 row.update({"status":"structural_pass_semantic_pending","proposedText":pair,
                             "proposedTargetHash":m.pair_hash(pair),"methods":methods})
             else:
@@ -100,7 +146,7 @@ def consolidate(catalog,cache,repair):
                 row.update({"status":"structural_review","reasons":reasons,
                             "formatProposedText":normalized})
             records.append(row)
-    result={"schema":1,"mode":"google-consolidated-review-v1","engine":m.ENGINE,
+    result={"schema":1,"mode":"google-consolidated-review-v2","engine":m.ENGINE,
             "production_authorized":False,"semantic_review":"not_performed",
             "records":records,"summary":{l:dict(c) for l,c in counts.items()}}
     return result
@@ -121,7 +167,7 @@ def main():
     cache_sha=hashlib.sha256(cache_raw).hexdigest();repair_sha=hashlib.sha256(repair_raw).hexdigest()
     if not a.private_dir.is_dir() or a.private_dir.is_symlink() or a.private_dir.resolve()!=a.private_dir.absolute():
         raise ValueError("unsafe_private_directory")
-    output=a.private_dir/("google-consolidated-review-"+sha[:16]+"-"+cache_sha[:16]+"-"+repair_sha[:16]+".json")
+    output=a.private_dir/("google-consolidated-review-v2-"+sha[:16]+"-"+cache_sha[:16]+"-"+repair_sha[:16]+".json")
     with m.pilot.exclusive_cache(output):
         report=consolidate(c,cache,repair)
         report.update({"sourceCatalogSha256":sha,"originalCacheSha256":cache_sha,"repairSha256":repair_sha})

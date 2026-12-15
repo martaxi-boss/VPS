@@ -28,3 +28,24 @@ p["description"]="Marca: medida 50 cm."
 r=c.consolidate(catalog,cache,repair)
 assert all(x["missing_or_stale_pairs"]==1 for x in r["summary"].values())
 print("PASS existing alternatives only, exact candidate binding, combined guards, stale rejection, zero approval and no provider calls")
+
+# Locale-aware grouping fixes only remove separators on proven integers.
+n=c.normalize_grouped_integer
+assert n("Marca: 2000 mAh, 20 cm.","Marca: 2,000 mAh, 20 cm.","en")=="Marca: 2000 mAh, 20 cm."
+assert n("Motor 1200 rpm.","Motor 1.200 rpm.","de")=="Motor 1200 rpm."
+assert n("Motor 1200 rpm.","Moteur 1\u202f200 rpm.","fr")=="Moteur 1200 rpm."
+assert n("Motor 1200 rpm.","Motor 1.200 rpm.","es")=="Motor 1200 rpm."
+for s,t,l in [
+    ("Motor 1200 rpm.","Motor 1,300 rpm.","en"),
+    ("Motor 1,200 rpm.","Motor 1,200 rpm.","en"),
+    ("Medida 1,200 cm.","Size 1,200 cm.","en"),
+    ("Medida 1200 cm.","Size 1.200 cm.","en"),
+    ("Motor 1200 rpm.","Motor 1,200 Hz.","en"),
+    ("Motor 1200 rpm.","Motor -1,200 rpm.","en"),
+    ("Motor 1200 rpm.","Motor 1,200 rpm and 1200 rpm.","en"),
+    ("Motor 1200 rpm, 20 cm.","Motor 1,200 rpm, 30 cm.","en"),
+    ("Motor 1200 rpm.","X1,200 rpm.","en"),
+    ("Ref 01200 rpm.","Ref 1,200 rpm.","en"),
+]:
+    assert n(s,t,l)==t,(s,t,l)
+print("PASS numeric formatting only, strict locale/unit/count/order binding; no digit or semantic change")
