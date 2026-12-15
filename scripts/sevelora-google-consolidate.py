@@ -172,6 +172,37 @@ def validate_source_preview(catalog,cache,editorial,preview):
             "corrected_source_products":len(sources),"factual_confirmation_pending":sorted(unresolved),
             "records":results,"languages":{l:dict(c) for l,c in counts.items()}}
 
+def stage_editorial_review(catalog,cache,editorial,preview):
+    """Turn validated R9 evidence into a private, unapproved review draft."""
+    validation=validate_source_preview(catalog,cache,editorial,preview)
+    if len(validation["records"])!=len(catalog["products"])*len(m.pilot.LANGS):
+        raise ValueError("incomplete_r9_preview")
+    sources={r["id"]:r for r in preview["source_records"]}
+    replacements={(r["id"],r["language"]):r for r in preview["records"]}
+    base={(r["id"],r["language"]):r for r in editorial["records"]}
+    products={p["id"]:p for p in catalog["products"]}
+    corrections={pid:{"rawSourceHash":r["rawSourceHash"],
+                      "proposedSourceHash":r["proposedSourceHash"],
+                      "source":r["proposedSource"]} for pid,r in sources.items()}
+    proposed=[]
+    for result in validation["records"]:
+        key=(result["id"],result["language"]);p=products[key[0]]
+        source=sources.get(key[0],{}).get("proposedSource",p)
+        target=replacements.get(key,base[key])["proposedText"]
+        proposed.append({"id":key[0],"language":key[1],
+                         "rawSourceHash":m.guard.source_hash(p),
+                         "sourceHash":m.guard.source_hash(source),
+                         "candidateHash":base[key]["candidateHash"],
+                         "targetHash":m.pair_hash(target),"text":target,
+                         "reviewedFields":[],"decision":"review_pending",
+                         "structuralPass":result["previewPass"],
+                         "factualConfirmationPending":result["factual_confirmation_pending"]})
+    return {"schema":1,"engine":m.ENGINE,"production_authorized":False,
+            "semantic_review":"not_performed","semantic_approvals":0,
+            "sourceCorrections":corrections,"proposedApprovals":proposed,
+            "sourceCatalogSha256":cache["sourceCatalogSha256"],
+            "originalCacheSha256":hashlib.sha256(m.pilot.encode(cache)).hexdigest()}
+
 def consolidate(catalog,cache,repair,editorial=None):
     if (cache.get("schema")!=1 or cache.get("mode")!=m.pilot.MODE
             or cache.get("sourceLanguage")!="pt-PT" or cache.get("production_authorized") is not False
