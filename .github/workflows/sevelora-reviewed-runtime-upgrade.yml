@@ -1,0 +1,224 @@
+name: Sevelora - atualizar dois scripts privados revistos
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-reviewed-runtime-upgrade.yml']
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-private-runtime-upgrade
+  cancel-in-progress: false
+jobs:
+  upgrade-reviewed-runtime:
+    if: github.actor == 'martaxi-boss' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify final review and update only the two obsolete private runtime scripts
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -' <<'PY'
+          import collections, hashlib, importlib.util, io, json, os, pathlib, stat, sys, zipfile
+          root=pathlib.Path('/srv/projects/Sexshop')
+          private=root/'.private'
+          stage=private/'google-localization-stage/eligibility-3296a78042dac65b14ca1b50ff4954b93690191a539a36bc54174eb7d96a4120'
+          expected={'catalog.json':'3296a78042dac65b14ca1b50ff4954b93690191a539a36bc54174eb7d96a4120','candidates.json':'874ba2ea2bedd900d9c7ceb11f5a49235f3349c2f5b9cf7858fa0eb3158b8165'}
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          def safe_read(p,limit=32*1024*1024):
+              assert p.resolve()==p and p.is_file() and not p.is_symlink() and p.stat().st_size<=limit
+              return p.read_bytes()
+          assert stage.resolve()==stage and stage.is_dir() and not (stage.stat().st_mode & 0o077)
+          data={k:safe_read(stage/k) for k in expected}
+          assert all(sha(data[k])==v for k,v in expected.items()),'staged_source_changed'
+          source=json.loads(data['catalog.json']);cache=json.loads(data['candidates.json'])
+          assert len(source['products'])==300 and len({p['categories'][0] for p in source['products']})==9
+          assert len({p['id'] for p in source['products']})==300
+          assert not set('9008402 9011346 9022590 9023637 9024627 9025670 9025754 9030854 9030958 9031143 9036448 9036449'.split()).intersection(p['id'] for p in source['products'])
+          runtime=private/'google-localization-stage/3ba7244c039f8d9661aafbbb6f7ab770015f01c1/scripts'
+          assert runtime.resolve()==runtime and runtime.is_dir()
+          sys.path.insert(0,str(runtime))
+          sys.dont_write_bytecode=True
+          spec=importlib.util.spec_from_file_location('sevelora_final_gate',runtime/'sevelora-google-promote.py')
+          promote=importlib.util.module_from_spec(spec);spec.loader.exec_module(promote)
+          assert all(promote.candidate(p,cache,l) is not None for p in source['products'] for l in promote.pilot.LANGS)
+          current=os.readlink(root/'current')
+          rollback=(root/'infra/previous-release.txt').read_text().strip()
+          assert current.startswith('releases/') and rollback.startswith('releases/')
+          print('FINAL_EDITORIAL_STAGE=PASS products=300 categories=9 candidates=1200',flush=True)
+          print('ACTIVE_RELEASE='+current,flush=True)
+          print('ROLLBACK_RELEASE='+rollback,flush=True)
+          package=pathlib.Path('/home/ubuntu/sevelora_revisao_final_privada_1200.zip')
+          if not package.exists():
+              print('FINAL_EDITORIAL_PRIVATE_GATE=BLOCKED private_zip_not_transferred',flush=True)
+              raise SystemExit('private_zip_required')
+          raw=safe_read(package,2*1024*1024)
+          assert sha(raw)=='9ba6a431f5bf70ec0848bcf0c889d06288a1794c9ac36abc68d09558a5c4159e','private_zip_digest_mismatch'
+          with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+              assert sorted(archive.namelist())==['manifest.json','review.json']
+              assert all(x.file_size<=8*1024*1024 for x in archive.infolist())
+              manifest=json.loads(archive.read('manifest.json'))
+              review_bytes=archive.read('review.json')
+          assert manifest['stage']==stage.name and manifest['source_commit']=='ae0d0d1dd2f262253ad4ee5c8e2d474e85125a48'
+          assert manifest['production_authorized'] is False and manifest['sourceCatalogSha256']==expected['catalog.json'] and manifest['candidateCacheSha256']==expected['candidates.json']
+          assert manifest['approved_pairs']==1200 and manifest['remaining_pairs']==0 and sha(review_bytes)==manifest['reviewSha256']
+          review=json.loads(review_bytes)
+          assert review['production_authorized'] is False and review['sourceCatalogSha256']==expected['catalog.json'] and review['candidateCacheSha256']==expected['candidates.json']
+          assert len(review['approvals'])==1200
+          assert collections.Counter(x['language'] for x in review['approvals'])=={l:300 for l in promote.pilot.LANGS}
+          assert len({(x['id'],x['language']) for x in review['approvals']})==1200
+          # Exercise the unchanged release validator using a transient in-memory
+          # authorization flag. The package and production authorization remain
+          # unchanged; no overlay is saved or copied into the public data tree.
+          overlay,report=promote.build(source,cache,{**review,'production_authorized':True},require_complete=True)
+          assert report['approved_pairs']==1200 and report['pending_pairs']==0 and report['products']==300
+          # Validate the installed daily worker against this exact review in an
+          # isolated temporary root. The live catalogue, cache, service and
+          # activation marker are never changed by this preflight.
+          import tempfile, subprocess
+          installed=private/'google-localization-runtime'
+          import fcntl, shutil, tempfile, time
+          reviewed=runtime
+          expected_runtime={
+              'sevelora-google-daily.py':('e06c773329662bd0b60b5b3d1f2a0b27888750d8','43f2c4ca895afccfcdc5500ca83475f37783298d'),
+              'sevelora-google-promote.py':('e8ecc047f77423ddf169d04edf0cb52817808e3a','68cf0a3712e6e7e05759d96294becc85928a9e1f'),
+              'sevelora-google-pilot.py':('83dce1b8a0dc5ae1402958e363c3923191336731',)*2,
+              'sevelora-google-review-proposals.py':('ae1951219ff912fb92af55e57c234bab754e9a7a',)*2,
+              'sevelora-translation-integrity.py':('3b4a8e645f355005fbc13e9e194e3a1374817e52',)*2,
+              'sevelora_google_core/__init__.py':('aa67cbbaa558632066d57a4cd3d3ba48b60e3838',)*2,
+              'sevelora_google_core/content_localization.py':('d91675b3c7c37a33d74b4599b94b8dcc0805145d',)*2,
+              'sevelora_google_core/language_policy.py':('1e5bef1c413543bcc9552cd3d788232775558ae2',)*2,
+          }
+          def blob(data):
+              return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          def runtime_bytes(base,name):
+              p=base/name
+              assert p.resolve()==p and p.is_file() and p.stat().st_uid==0 and not (p.stat().st_mode&0o022)
+              return p.read_bytes()
+          actual={name:runtime_bytes(installed,name) for name in expected_runtime}
+          wanted={name:runtime_bytes(reviewed,name) for name in expected_runtime}
+          assert all(blob(wanted[n])==v[1] and blob(actual[n]) in v for n,v in expected_runtime.items()),'runtime_drift'
+          changed=[n for n in expected_runtime if actual[n]!=wanted[n]]
+          assert set(changed)<=set(('sevelora-google-daily.py','sevelora-google-promote.py'))
+          print('REVIEWED_RUNTIME_DELTA='+json.dumps(changed),flush=True)
+          assert installed.resolve()==installed and installed.is_dir() and installed.stat().st_uid==0
+          files=('sevelora-google-daily.py','sevelora-google-promote.py','sevelora-google-pilot.py','sevelora-translation-integrity.py')
+          assert all((installed/name).is_file() and not (installed/name).is_symlink() and (installed/name).stat().st_uid==0 and not ((installed/name).stat().st_mode & 0o022) for name in files)
+          with tempfile.TemporaryDirectory(prefix='sevelora-approved-preview-') as tmp:
+              temp=pathlib.Path(tmp)
+              work=temp/'.private/google-localization'
+              out=temp/'data/localization/vivelavita-catalog.json.translations.json'
+              work.mkdir(parents=True,mode=0o700)
+              out.parent.mkdir(parents=True,mode=0o700)
+              def dump(path,value):
+                  path.write_text(json.dumps(value,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
+                  path.chmod(0o600)
+              (temp/'data/vivelavita-catalog.json').write_bytes(data['catalog.json'])
+              dump(work/'candidates.json',cache)
+              dump(work/'review.json',{**review,'production_authorized':True})
+              dump(work/'activation.json',{'schema':1,'engine':promote.ENGINE,'enabled':True})
+              dump(out,overlay)
+              # A subprocess imports only the installed runtime, not the
+              # earlier R9 staging modules already loaded in this interpreter.
+              program="""import importlib.util,json,pathlib,sys
+          root=pathlib.Path(sys.argv[1])
+          runtime=pathlib.Path(sys.argv[2])
+          sys.path.insert(0,str(runtime))
+          spec=importlib.util.spec_from_file_location('daily',runtime/'sevelora-google-daily.py')
+          daily=importlib.util.module_from_spec(spec);spec.loader.exec_module(daily)
+          def refuse_provider(*args,**kwargs):
+              raise RuntimeError('unexpected_provider_call')
+          c,sha=daily.fresh_catalog(root/'data/vivelavita-catalog.json')
+          _,jobs,_=daily.m.pilot.make_plan(c,daily.m.read(root/'.private/google-localization/candidates.json'))
+          assert not jobs
+          result=daily.refresh(root,root/'nonexistent-credentials',invoke=refuse_provider)
+          assert result['approved_pairs']==1200 and result['pending_pairs']==0
+          queue=daily.m.read(root/'.private/google-localization/review-queue.json')
+          assert not queue['records']
+          assert all(queue['counts'][l]['approved']==300 for l in daily.m.pilot.LANGS)
+          print('INSTALLED_LOCALIZATION_INCREMENTAL=PASS approved_pairs=1200 pending=0 provider_calls=0')
+          """
+              result=subprocess.run([sys.executable,'-B','-c',program,str(temp),str(reviewed)],capture_output=True,text=True,timeout=90)
+              assert result.returncode==0,'reviewed_localization_preview_failed'
+              assert 'INSTALLED_LOCALIZATION_INCREMENTAL=PASS' in result.stdout
+              assert json.loads(out.read_bytes())==overlay
+              print('REVIEWED_LOCALIZATION_INCREMENTAL=PASS approved_pairs=1200 pending=0 provider_calls=0',flush=True)
+          # The reviewed runtime passed in isolation. Upgrade only the
+          # root-owned files whose exact Git blob hashes differ, while both
+          # scheduled writers are stopped and the private activation is intact.
+          work=private/'google-localization'
+          activation=work/'activation.json'
+          baseline=activation.read_bytes()
+          assert json.loads(baseline)=={'schema':1,'engine':promote.ENGINE,'enabled':True,'mode':'candidate_only'}
+          live=root/'data/vivelavita-catalog.json'
+          overlay_path=root/'data/localization/vivelavita-catalog.json.translations.json'
+          assert not os.path.lexists(overlay_path)
+          def command(*args,timeout=90):
+              p=subprocess.run(args,capture_output=True,timeout=timeout)
+              assert p.returncode==0,'command_failed_'+args[0]
+              return p.stdout
+          def replace_exact(path,content,mode,uid,gid):
+              assert path.parent.resolve()==path.parent and not path.is_symlink()
+              fd,tmp=tempfile.mkstemp(prefix='.runtime-update-',dir=path.parent)
+              try:
+                  with os.fdopen(fd,'wb') as stream:
+                      stream.write(content);stream.flush();os.fsync(stream.fileno())
+                      os.fchown(stream.fileno(),uid,gid);os.fchmod(stream.fileno(),mode)
+                  os.replace(tmp,path)
+              finally:
+                  if os.path.exists(tmp):os.unlink(tmp)
+          timers=('sexshop-vivelavita-sync.timer','sexshop-google-localization-retry.timer')
+          services=('sexshop-vivelavita-sync.service','sexshop-google-localization.service')
+          for timer in timers:command('systemctl','is-active','--quiet',timer)
+          if changed:
+              backup=private/'google-localization-stage'/'runtime-rollback-0b9a66d269fb42c5a762c3e3210a30d2972f9d07'
+              assert not os.path.lexists(backup),'runtime_backup_already_exists'
+              stopped=[];written=[]
+              original_stat={}
+              try:
+                  for timer in timers:
+                      stopped.append(timer);command('systemctl','stop',timer)
+                  deadline=time.monotonic()+120
+                  while any(command('systemctl','show',service,'-p','ActiveState','--value').strip() not in (b'inactive',b'failed') for service in services):
+                      assert time.monotonic()<deadline,'runtime_worker_busy'
+                      time.sleep(1)
+                  before=live.read_bytes()
+                  cache_before=(work/'candidates.json').read_bytes()
+                  queue_before=(work/'review-queue.json').read_bytes()
+                  assert activation.read_bytes()==baseline and not os.path.lexists(overlay_path)
+                  assert all(runtime_bytes(installed,n)==actual[n] for n in expected_runtime)
+                  backup.mkdir(mode=0o700)
+                  for name in changed:
+                      target=installed/name
+                      st=target.stat();original_stat[name]=(stat.S_IMODE(st.st_mode),st.st_uid,st.st_gid)
+                      replace_exact(backup/name,actual[name],0o600,0,0)
+                  for name in changed:
+                      written.append(name)
+                      replace_exact(installed/name,wanted[name],*original_stat[name])
+                  assert all(blob(runtime_bytes(installed,n))==v[1] for n,v in expected_runtime.items())
+                  # Check both updated modules import from the installed path.
+                  import_check="import importlib.util,pathlib,sys; p=pathlib.Path(sys.argv[1]);sys.path.insert(0,str(p));s=importlib.util.spec_from_file_location('daily',p/'sevelora-google-daily.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);assert hasattr(m.m,'editorial_source')"
+                  command(sys.executable,'-B','-c',import_check,str(installed))
+                  assert live.read_bytes()==before and activation.read_bytes()==baseline and not os.path.lexists(overlay_path)
+                  assert (work/'candidates.json').read_bytes()==cache_before and (work/'review-queue.json').read_bytes()==queue_before
+              except BaseException:
+                  for name in reversed(written):replace_exact(installed/name,actual[name],*original_stat[name])
+                  raise
+              finally:
+                  for timer in reversed(stopped):command('systemctl','start',timer)
+          assert all(blob(runtime_bytes(installed,n))==v[1] for n,v in expected_runtime.items())
+          for timer in timers:command('systemctl','is-active','--quiet',timer)
+          assert activation.read_bytes()==baseline and not os.path.lexists(overlay_path)
+          print('PRIVATE_RUNTIME_UPGRADE=PASS updated='+str(len(changed))+' production_authorized=false',flush=True)
+          assert all(sha(safe_read(stage/k))==v for k,v in expected.items())
+          assert sha(safe_read(package,2*1024*1024))==sha(raw)
+          print('FINAL_EDITORIAL_PRIVATE_GATE=PASS validated_pairs=1200 pending=0 production_authorized=false',flush=True)
+          PY
