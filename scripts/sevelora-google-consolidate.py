@@ -37,7 +37,52 @@ def failure_reasons(product,pair,lang):
     if not reasons and not m.accepted(product,pair,lang):reasons.add("combined_guard")
     return sorted(reasons)
 
-def consolidate(catalog,cache,repair):
+def editorial_index(catalog,cache,package):
+    """Validate a private review draft. Never trust its pass labels or approve it."""
+    if package is None:return {}
+    if (not isinstance(package,dict) or type(package.get("schema")) is not int
+            or package["schema"]!=1 or package.get("mode")!="google-editorial-review-draft-v1"
+            or package.get("engine")!=m.ENGINE or package.get("production_authorized") is not False
+            or package.get("semantic_review")!="partial_not_complete"
+            or type(package.get("semantic_approvals")) is not int or package["semantic_approvals"]!=0
+            or "approvals" in package
+            or not isinstance(package.get("sourceCatalogSha256"),str)
+            or not re.fullmatch(r"[0-9a-f]{64}",package["sourceCatalogSha256"])
+            or package["sourceCatalogSha256"]!=cache.get("sourceCatalogSha256")
+            or package.get("originalCacheSha256")!=hashlib.sha256(m.pilot.encode(cache)).hexdigest()
+            or not isinstance(package.get("records"),list)):
+        raise ValueError("invalid_editorial_package")
+    expected={(p["id"],lang):p for p in catalog["products"] for lang in m.pilot.LANGS}
+    if len(package["records"])!=len(expected):raise ValueError("incomplete_editorial_package")
+    seen=set();alternatives={}
+    for row in package["records"]:
+        if (not isinstance(row,dict) or not isinstance(row.get("id"),str)
+                or row.get("language") not in m.pilot.LANGS or row.get("decision")!="review_pending"):
+            raise ValueError("invalid_editorial_record")
+        key=(row["id"],row["language"])
+        if key in seen or key not in expected:raise ValueError("unexpected_editorial_key")
+        seen.add(key);p=expected[key]
+        original=m.candidate(p,cache,key[1]);proposed=row.get("proposedText")
+        if (original is None or row.get("sourceHash")!=m.guard.source_hash(p)
+                or row.get("candidateHash")!=m.pair_hash(original)
+                or not isinstance(proposed,dict) or set(proposed)!=set(m.pilot.FIELDS)
+                or not all(isinstance(proposed[f],str) and proposed[f].strip()
+                           and m.pilot.units(proposed[f])<=(500 if f=="name" else 12000)
+                           for f in m.pilot.FIELDS)
+                or row.get("proposedTargetHash")!=m.pair_hash(proposed)):
+            raise ValueError("stale_or_invalid_editorial_record")
+        changed=[f for f in m.pilot.FIELDS if original[f]!=proposed[f]]
+        if changed:
+            if any(re.search(r"[\x00-\x1f\x7f<>]",proposed[f]) for f in changed):
+                raise ValueError("unsafe_editorial_text")
+            ok=m.accepted(p,proposed,key[1])
+            alternatives[key]={"text":dict(proposed),"targetHash":m.pair_hash(proposed),
+                               "changedFields":changed,"combinedGuardPass":ok,
+                               "reasons":[] if ok else failure_reasons(p,proposed,key[1])}
+    if seen!=set(expected):raise ValueError("incomplete_editorial_package")
+    return alternatives
+
+def consolidate(catalog,cache,repair,editorial=None):
     if (cache.get("schema")!=1 or cache.get("mode")!=m.pilot.MODE
             or cache.get("sourceLanguage")!="pt-PT" or cache.get("production_authorized") is not False
             or not isinstance(cache.get("entries"),dict)):raise ValueError("invalid_candidate_cache")
@@ -49,6 +94,7 @@ def consolidate(catalog,cache,repair):
         key=(row["id"],row["language"],row["field"])
         if key in alternatives:raise ValueError("duplicate_repair_record")
         alternatives[key]=row
+    editorial_options=editorial_index(catalog,cache,editorial)
     records=[];counts={l:collections.Counter() for l in m.pilot.LANGS}
     for p in catalog["products"]:
         pid=p["id"]
@@ -99,6 +145,16 @@ def consolidate(catalog,cache,repair):
                 for reason in reasons:c["reason_"+reason]+=1
                 row.update({"status":"structural_review","reasons":reasons,
                             "formatProposedText":normalized})
+            option=editorial_options.get((pid,lang))
+            if option is not None:
+                row["editorialAlternative"]=option
+                c["editorial_changed_pairs"]+=1
+                c["editorial_changed_fields"]+=len(option["changedFields"])
+                if option["combinedGuardPass"]:
+                    c["editorial_structural_pass"]+=1
+                    if row["status"]=="structural_review":c["editorial_additional_review_option"]+=1
+                # Preserve the consolidated choice and all approval gates.
+                # A reviewer may choose this alternative; it is not an approval.
             records.append(row)
     result={"schema":1,"mode":"google-consolidated-review-v1","engine":m.ENGINE,
             "production_authorized":False,"semantic_review":"not_performed",
@@ -109,6 +165,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("source",type=Path);ap.add_argument("cache",type=Path)
     ap.add_argument("repair",type=Path);ap.add_argument("private_dir",type=Path)
+    ap.add_argument("--editorial-proposals",type=Path,help="Optional private hash-bound review draft; no approval")
     a=ap.parse_args()
     # Read the current source, not a stale assumption. Protect the original
     # evidence by checking identities, source hashes and post-read digests.
@@ -121,12 +178,27 @@ def main():
     cache_sha=hashlib.sha256(cache_raw).hexdigest();repair_sha=hashlib.sha256(repair_raw).hexdigest()
     if not a.private_dir.is_dir() or a.private_dir.is_symlink() or a.private_dir.resolve()!=a.private_dir.absolute():
         raise ValueError("unsafe_private_directory")
-    output=a.private_dir/("google-consolidated-review-"+sha[:16]+"-"+cache_sha[:16]+"-"+repair_sha[:16]+".json")
+    editorial=None;editorial_raw=None;editorial_sha=None
+    if a.editorial_proposals is not None:
+        ep=a.editorial_proposals
+        if (ep.is_symlink() or not ep.is_file() or ep.resolve()!=ep.absolute()
+                or ep.stat().st_size>32*1024*1024 or ep.stat().st_mode & 0o077
+                or ep.resolve() in (a.source.resolve(),a.cache.resolve(),a.repair.resolve())):
+            raise ValueError("unsafe_editorial_input")
+        editorial_raw=ep.read_bytes();editorial_sha=hashlib.sha256(editorial_raw).hexdigest()
+        editorial=json.loads(editorial_raw)
+        if not isinstance(editorial,dict) or editorial.get("originalCacheSha256")!=cache_sha:
+            raise ValueError("editorial_cache_mismatch")
+    suffix=("-"+editorial_sha[:16]) if editorial_sha else ""
+    output=a.private_dir/("google-consolidated-review-"+sha[:16]+"-"+cache_sha[:16]+"-"+repair_sha[:16]+suffix+".json")
     with m.pilot.exclusive_cache(output):
-        report=consolidate(c,cache,repair)
+        report=consolidate(c,cache,repair,editorial)
+        if editorial_sha:report["editorialSha256"]=editorial_sha
         report.update({"sourceCatalogSha256":sha,"originalCacheSha256":cache_sha,"repairSha256":repair_sha})
         if (sha!=hashlib.sha256(a.source.read_bytes()).hexdigest() or a.cache.read_bytes()!=cache_raw
-                or a.repair.read_bytes()!=repair_raw):raise ValueError("source_changed_restart")
+                or a.repair.read_bytes()!=repair_raw
+                or (a.editorial_proposals is not None and a.editorial_proposals.read_bytes()!=editorial_raw)):
+            raise ValueError("source_changed_restart")
         if output.exists():
             if m.read(output)!=report:raise ValueError("existing_evidence_mismatch")
         else:m.pilot.save(output,report)

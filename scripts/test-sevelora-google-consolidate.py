@@ -28,3 +28,50 @@ p["description"]="Marca: medida 50 cm."
 r=c.consolidate(catalog,cache,repair)
 assert all(x["missing_or_stale_pairs"]==1 for x in r["summary"].values())
 print("PASS existing alternatives only, exact candidate binding, combined guards, stale rejection, zero approval and no provider calls")
+
+# A private editorial draft is an additional review option, never a shortcut
+# around source, candidate, final text or editorial approval checks.
+import copy
+import hashlib
+p["description"]="Marca: medida 20 cm."
+cache["sourceCatalogSha256"]="1"*64
+package={"schema":1,"mode":"google-editorial-review-draft-v1","engine":m.ENGINE,
+         "sourceCatalogSha256":cache["sourceCatalogSha256"],
+         "originalCacheSha256":hashlib.sha256(m.pilot.encode(cache)).hexdigest(),
+         "production_authorized":False,"semantic_review":"partial_not_complete",
+         "semantic_approvals":0,"records":[]}
+for lang in m.pilot.LANGS:
+    original=m.candidate(p,cache,lang)
+    proposed=dict(original)
+    if lang=="en":proposed["description"]="Marca: length 20 cm."
+    package["records"].append({"id":p["id"],"language":lang,"sourceHash":m.guard.source_hash(p),
+        "candidateHash":m.pair_hash(original),"proposedTargetHash":m.pair_hash(proposed),
+        "proposedText":proposed,"decision":"review_pending"})
+r=c.consolidate(catalog,cache,repair,package)
+en=next(x for x in r["records"] if x["language"]=="en")
+assert en["status"]=="structural_review"
+assert en["editorialAlternative"]["combinedGuardPass"] is True
+assert en["editorialAlternative"]["changedFields"]==["description"]
+assert r["summary"]["en"]["editorial_additional_review_option"]==1
+assert r["production_authorized"] is False
+assert value["text"]=="Other: length 40 cm."
+def rejects(change):
+    bad=copy.deepcopy(package);change(bad)
+    try:c.consolidate(catalog,cache,repair,bad)
+    except ValueError:return
+    raise AssertionError("invalid editorial package accepted")
+rejects(lambda d:d.update(production_authorized=True))
+rejects(lambda d:d.update(semantic_approvals=1))
+rejects(lambda d:d.update(sourceCatalogSha256="2"*64))
+rejects(lambda d:d.update(originalCacheSha256="0"*64))
+rejects(lambda d:d["records"].pop())
+rejects(lambda d:d["records"].__setitem__(1,dict(d["records"][0])))
+rejects(lambda d:d["records"][0].update(sourceHash="0"*64))
+rejects(lambda d:d["records"][0].update(candidateHash="0"*64))
+rejects(lambda d:d["records"][0].update(proposedTargetHash="0"*64))
+rejects(lambda d:d["records"][0].update(decision="approved"))
+def markup(d):
+    row=d["records"][0];row["proposedText"]["description"]="<script>invalid</script>"
+    row["proposedTargetHash"]=m.pair_hash(row["proposedText"])
+rejects(markup)
+print("PASS private editorial draft identity, tamper rejection, separate review option, zero approval")
