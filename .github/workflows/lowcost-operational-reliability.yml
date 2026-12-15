@@ -1,0 +1,131 @@
+name: Low Cost Europa - fiabilidade e seguranca operacional
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-operational-reliability.yml','qa/lowcost/operational-reliability.sh']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-operational-reliability.yml','qa/lowcost/operational-reliability.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-operational-reliability
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate scoped deployment script syntax
+        run: bash -n qa/lowcost/operational-reliability.sh
+  deploy:
+    needs: offline
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require exact protected main CI and source browser QA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for n in $(seq 1 120); do
+            pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/316)"
+            test "$(jq -r '.head.sha' <<< "$pr")" = 0c8c8bf8abf7d24d1856ed0abce938d2023d1b88
+            if jq -e '.merged==true' <<< "$pr" >/dev/null; then
+              target="$(jq -r '.merge_commit_sha' <<< "$pr")"
+              [[ "$target" =~ ^[0-9a-f]{40}$ ]]
+              jq -e '.base.ref=="main" and .head.repo.full_name=="martaxi-boss/lowcost-europa"' <<< "$pr" >/dev/null
+              gh api repos/martaxi-boss/lowcost-europa/branches/main | jq -e --arg sha "$target" '.protected and .commit.sha==$sha' >/dev/null
+              runs="$(gh api "repos/martaxi-boss/lowcost-europa/actions/runs?head_sha=$target&event=push&per_page=50")"
+              if jq -e '[.workflow_runs[]|select(.name=="CI" and .conclusion=="success")]|length>0' <<< "$runs" >/dev/null &&
+                 jq -e '[.workflow_runs[]|select(.name=="Final audit evidence" and .conclusion=="success")]|length>0' <<< "$runs" >/dev/null &&
+                 jq -e '[.workflow_runs[]|select(.name=="Source storefront browser QA" and .conclusion=="success")]|length>0' <<< "$runs" >/dev/null; then
+                echo "TARGET=$target" >> "$GITHUB_ENV"
+                echo "EXACT_PROTECTED_MAIN_AND_BROWSER_CI=PASS $target"
+                exit 0
+              fi
+              if jq -e '[.workflow_runs[]|select((.name=="CI" or .name=="Final audit evidence" or .name=="Source storefront browser QA") and .conclusion=="failure")]|length>0' <<< "$runs" >/dev/null; then exit 8; fi
+            elif jq -e '.state=="closed"' <<< "$pr" >/dev/null; then
+              echo 'PR_CLOSED_WITHOUT_MERGE'; exit 9
+            fi
+            sleep 10
+          done
+          echo 'PROTECTED_MERGE_OR_CI_NOT_CONFIRMED'; exit 10
+      - name: Deploy approved security and local-report timer with rollback
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
+          test -n "$SSHPASS"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15 ubuntu@146.59.145.3 "sudo -n bash -s -- $TARGET" < qa/lowcost/operational-reliability.sh
+      - name: Independent public Core audit at the reviewed revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          core_sha=13b2410f8d3f5639f0b0a816728c88a63bea0e53
+          core_dir="$RUNNER_TEMP/lowcost-reviewed-core"
+          git init -q "$core_dir"
+          git -C "$core_dir" fetch --quiet --depth=1 --no-tags https://github.com/martaxi-boss/Core-sites.git "$core_sha"
+          git -C "$core_dir" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$core_dir" rev-parse HEAD)" = "$core_sha"
+          gh api "repos/martaxi-boss/lowcost-europa/contents/docs/operations/seo-market-profile.json?ref=$TARGET" --jq .content | base64 -d > "$RUNNER_TEMP/lowcost-profile.json"
+          cd "$core_dir"
+          PYTHONDONTWRITEBYTECODE=1 python3 -m growth_engine.live_seo_qa --config "$RUNNER_TEMP/lowcost-profile.json" --out "$RUNNER_TEMP/lowcost-core-report"
+          python3 - "$RUNNER_TEMP/lowcost-core-report/lowcost-europa.live-seo.json" <<'PY'
+          import json,sys
+          from pathlib import Path
+          r=json.loads(Path(sys.argv[1]).read_text())
+          assert r["status"]=="pass" and r["public_pages_fetched"]==r["sitemap_urls"]==23
+          assert all(p["response_headers"]["headers"]["content-security-policy"]=="present"
+                     and p["response_headers"]["headers"]["permissions-policy"]=="present"
+                     for p in r["public"])
+          print("LOWCOST_REVIEWED_CORE_LIVE_HEADERS_AND_SEO=PASS pages=23")
+          PY
+  retire-release-branch:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Retire only this fully integrated release ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = martaxi-boss/VPS
+          branch='ops/lowcost-operational-reliability-20261215'
+          matches="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=closed -f base=main -f "head=${GITHUB_REPOSITORY_OWNER}:$branch")"
+          pr="$(jq -ce --arg sha "$GITHUB_SHA" '[.[]|select(.merged_at!=null and .merge_commit_sha==$sha)] | if length==1 then .[0] else error("Expected one exact merged release PR") end' <<< "$matches")"
+          jq -e --arg branch "$branch" --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '.merged_at!=null and .base.ref=="main" and .head.ref==$branch and .head.repo.full_name==$repo and .merge_commit_sha==$sha' <<< "$pr" >/dev/null
+          reviewed="$(jq -r '.head.sha' <<< "$pr")"
+          [[ "$reviewed" =~ ^[0-9a-f]{40}$ ]]
+          git fetch origin main
+          git merge-base --is-ancestor "$reviewed" "$GITHUB_SHA"
+          actual="$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1)"
+          if test -z "$actual"; then echo LOWCOST_RELEASE_REF_ALREADY_RETIRED=PASS; exit 0; fi
+          test "$actual" = "$reviewed"
+          open_prs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:$branch" --jq length)"
+          test "$open_prs" = 0
+          git push --force-with-lease="refs/heads/$branch:$reviewed" origin ":refs/heads/$branch"
+          test -z "$(git ls-remote --heads origin "refs/heads/$branch")"
+          echo LOWCOST_RELEASE_REF_RETIRED=PASS
