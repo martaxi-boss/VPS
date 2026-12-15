@@ -106,7 +106,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: martaxi-boss/Sexshop
-          ref: 7bac3e3130fdf13606fc2f94081ca527e7ccf1fb
+          ref: ae0d0d1dd2f262253ad4ee5c8e2d474e85125a48
           path: source
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -170,8 +170,12 @@ jobs:
           mkdir -p "$stage/root/data" "$stage/root/.private/google-localization" "$stage/credentials"
           private="$stage/root/.private/google-localization"
           original="$live/data/vivelavita-catalog.json"
-          sudo -n install -m 0600 -o ubuntu -g ubuntu "$original" "$stage/original.json"
-          sudo -n install -m 0600 -o ubuntu -g ubuntu "$live/.private/google-candidates.json" "$stage/original-candidates.json"
+          sudo -n install -m 0600 -o ubuntu -g ubuntu "$original" "$stage/live-original.json"
+          sudo -n install -m 0600 -o ubuntu -g ubuntu "$live/.private/google-candidates.json" "$stage/live-original-candidates.json"
+          prior="$live/.private/google-localization-stage/eligibility-d565834ce4ed53148e53a0eac774bf4ea3147d9bfbabac185acf8c6bec30a673"
+          sudo -n install -m 0600 -o ubuntu -g ubuntu "$prior/catalog.json" "$stage/original.json"
+          sudo -n install -m 0600 -o ubuntu -g ubuntu "$prior/candidates.json" "$stage/original-candidates.json"
+          test "$(sha256sum "$stage/original.json" | awk '{print $1}')" = d565834ce4ed53148e53a0eac774bf4ea3147d9bfbabac185acf8c6bec30a673
           install -m 0600 "$stage/original.json" "$stage/root/data/vivelavita-catalog.json"
           install -m 0600 "$stage/original-candidates.json" "$private/candidates.json"
           sudo -n install -m 0600 -o ubuntu -g ubuntu "$live/.private/google-localization/activation.json" "$private/activation.json"
@@ -182,7 +186,7 @@ jobs:
           before=json.loads((stage/'original.json').read_bytes())
           source=stage/'root/data/vivelavita-catalog.json'
           after=json.loads(source.read_bytes())
-          held=set('9030854 9030958 9031143 9036448 9036449 9022590 9024627 9025670 9025754'.split())
+          held=set('9030854 9030958 9031143 9036448 9036449 9022590 9024627 9025670 9025754 9011346 9008402 9023637'.split())
           old={p['id']:p for p in before['products']}
           new={p['id']:p for p in after['products']}
           quotas=lambda rows:collections.Counter(p['categories'][0] for p in rows)
@@ -198,7 +202,7 @@ jobs:
           changed={pid for pid,p in new.items() if pid not in old or daily.m.guard.source_hash(p)!=daily.m.guard.source_hash(old[pid])}
           report={'products':len(new),'categories':len(quotas(after['products'])),'removed':len(set(old)-set(new)),'added':len(set(new)-set(old)),'changed_source_products':len(changed),'pending_fields_or_segments':len(jobs),'reused_fields':reused,'production_authorized':False}
           print('ELIGIBILITY_REAL_STAGE='+json.dumps(report,sort_keys=True),flush=True)
-          assert len(changed)<=30 and len(jobs)<=240
+          assert len(changed)<=8 and len(jobs)<=64
           (stage/'plan.json').write_text(json.dumps(report),encoding='utf-8')
           PY
           # Copy existing credentials only to the isolated mode-0700 directory;
@@ -238,14 +242,14 @@ jobs:
                   if prior is None or h!=daily.m.pair_hash(prior):changed=True
               evidence.append({'id':pid,'rawSourceHash':raw_hash,'candidateHashes':hashes})
               if changed:delta.append({'source':{k:p[k] for k in ('id','name','description','brand')},'rawSourceHash':raw_hash,'candidates':candidates})
-          assert len(delta)<=30
+          assert len(delta)<=8
           report={'schema':1,'mode':'private-replacement-review-v1','production_authorized':False,'sourceCatalogSha256':sha,'candidateCacheSha256':hashlib.sha256((private/'candidates.json').read_bytes()).hexdigest(),'products':len(evidence),'delta_products':len(delta),'evidence':evidence,'delta':delta}
           (stage/'review-delta.json').write_text(json.dumps(report,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
           assert not (root/'data/localization').exists()
           print('PRIVATE_REPLACEMENT_REVIEW='+json.dumps({'products':len(evidence),'delta_products':len(delta),'candidate_pairs':len(evidence)*4,'semantic_approvals':0,'source_sha256':sha,'production_authorized':False},sort_keys=True),flush=True)
           PY
-          sudo -n cmp -s "$original" "$stage/original.json"
-          sudo -n cmp -s "$live/.private/google-candidates.json" "$stage/original-candidates.json"
+          sudo -n cmp -s "$original" "$stage/live-original.json"
+          sudo -n cmp -s "$live/.private/google-candidates.json" "$stage/live-original-candidates.json"
           openssl cms -encrypt -binary -outform DER -aes-256-gcm -in "$stage/review-delta.json" -out "$stage/review-delta.cms" "$stage/recipient.pem"
           digest=$(sha256sum "$stage/root/data/vivelavita-catalog.json" | awk '{print $1}')
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
