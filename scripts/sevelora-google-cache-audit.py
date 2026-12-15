@@ -25,6 +25,7 @@ def audit(catalog, cache):
     entries=cache["entries"]
     counts={lang:collections.Counter() for lang in pilot.LANGS}
     issues=[]
+    field_hashes={"matched":0,"mismatched":0,"missing":0}
     for p in catalog["products"]:
         pid=p["id"]
         e=entries.get(pid,{})
@@ -35,7 +36,10 @@ def audit(catalog, cache):
                 value=e.get("translations",{}).get(lang,{}).get(field,{})
                 source=p[field]
                 text=value.get("text")
-                if value.get("sourceHash")!=pilot.digest([p["brand"],source]) or not isinstance(text,str) or not text.strip():
+                expected_hash=pilot.digest([p["brand"],source])
+                observed_hash=value.get("sourceHash")
+                field_hashes["matched" if observed_hash==expected_hash else "missing" if observed_hash is None else "mismatched"]+=1
+                if observed_hash!=expected_hash or not isinstance(text,str) or not text.strip():
                     counts[lang]["missing_or_stale_fields"]+=1
                     flags.append(field+":missing_or_stale")
                     continue
@@ -66,6 +70,7 @@ def audit(catalog, cache):
                 counts[lang]["review_pairs"]+=1
                 issues.append({"id":pid,"language":lang,"sourceHash":guard.source_hash(p),"reasons":flags or ["pair_guard"]})
     return {"products":len(ids),"expected_fields":len(ids)*8,
+            "source_field_hash_comparison":field_hashes,
             "stale_or_retired_entries":len(set(entries)-ids),
             "languages":{k:dict(v) for k,v in counts.items()},
             "semantic_review":"not_performed","production_authorized":False}, issues
@@ -80,6 +85,11 @@ def main():
     raw=args.cache.read_bytes();cache=json.loads(raw)
     result,issues=audit(c,cache)
     result["source_snapshot_matches"]=cache.get("sourceCatalogSha256")==sha
+    hashes=result["source_field_hash_comparison"]
+    result["global_hash_mismatch_classification"]=(
+        "identical_snapshot" if result["source_snapshot_matches"] else
+        "non_text_or_metadata_change" if hashes["matched"]==result["expected_fields"] else
+        "source_text_changed_or_missing")
     result["cache_sha256"]=hashlib.sha256(raw).hexdigest()
     result["source_sha256"]=sha
     if args.private_report:pilot.save(args.private_report,{"summary":result,"issues":issues})
