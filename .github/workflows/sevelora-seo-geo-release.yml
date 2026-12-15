@@ -83,6 +83,19 @@ jobs:
           done
           run=$(jq -er .benchmark_ci_run "$a")
           gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$head" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
+          # A new production publish must be tied to the exact successful
+          # preview of the infrastructure PR that supplied this merge commit.
+          if test "$GITHUB_EVENT_NAME" = "push"; then
+            read -r merge merge_base merge_head extra <<< "$(git rev-list --parents -n1 "$GITHUB_SHA")"
+            test "$merge" = "$GITHUB_SHA" && [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && [[ "$merge_head" =~ ^[0-9a-f]{40}$ ]] && test -z "$extra"
+            prs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100" --jq '.[]' | jq -s --arg sha "$GITHUB_SHA" --arg head "$merge_head" --arg repo "$GITHUB_REPOSITORY" '[.[] | select(.merged_at!=null and .merge_commit_sha==$sha and .base.ref=="main" and .head.repo.full_name==$repo and .head.sha==$head)]')
+            test "$(jq length <<< "$prs")" = 1
+            infra_pr=$(jq -er '.[0].number' <<< "$prs")
+            preview_runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/sevelora-seo-geo-release.yml/runs?event=pull_request&head_sha=$merge_head&per_page=100" --jq '.workflow_runs[]' | jq -s --arg head "$merge_head" --arg base "$merge_base" --argjson pr "$infra_pr" '[.[]|select(.head_sha==$head and .event=="pull_request" and .status=="completed" and .conclusion=="success" and any(.pull_requests[]?; .number==$pr and .head.sha==$head and .base.sha==$base))]|sort_by(.id)|reverse')
+            preview_id=$(jq -er '.[0].id' <<< "$preview_runs")
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$preview_id/jobs?filter=latest&per_page=100" | jq -e 'any(.jobs[]; .name=="certify" and .conclusion=="success") and any(.jobs[]; .name=="deploy" and .conclusion=="success" and any(.steps[]; .name=="Transfer exact release and run scoped deployment or isolated preview" and .conclusion=="success"))' >/dev/null
+            echo "EXACT_MERGED_PREVIEW_CERTIFIED=PASS run=$preview_id"
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "preview_needed=$preview_needed" >> "$GITHUB_OUTPUT"
   verify-live-baseline:

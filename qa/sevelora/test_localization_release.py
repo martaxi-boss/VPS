@@ -1,8 +1,10 @@
 import importlib.util
 import json
 import pathlib
-import copy
 import tempfile
+import contextlib
+import hashlib
+import shutil
 import unittest
 from unittest.mock import patch
 
@@ -79,7 +81,7 @@ class TestReusableReleaseManifest(unittest.TestCase):
         a.update(source_commit="1"*40,source_pr_head="2"*40,previous_active="3"*40,previous_rollback="4"*40,source_pr=1004)
         self.assertEqual(release.validate_release_manifest(a),a)
     def test_historical_only_for_unchanged_inspection(self):
-        a=json.loads(pathlib.Path(__file__).with_name("release-approval.json").read_text())
+        a={**self.manifest(),"schema":2}
         self.assertEqual(a["schema"],2)
         self.assertEqual(release.validate_release_manifest(a,allow_historical=True),a)
         with self.assertRaisesRegex(RuntimeError,"historical_approval_not_deployable"):
@@ -92,7 +94,7 @@ class TestReusableReleaseManifest(unittest.TestCase):
             with self.subTest(changed=changed),self.assertRaises(RuntimeError):
                 release.validate_release_manifest({**self.manifest(),**changed})
     def test_historical_manifest_cannot_execute_deploy(self):
-        a=json.loads(pathlib.Path(__file__).with_name("release-approval.json").read_text())
+        a={**self.manifest(),"schema":2}
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d);stage=root/".incoming/seo-geo-1";stage.mkdir(parents=True)
             (stage/"manifest.json").write_text(json.dumps(a))
@@ -132,6 +134,82 @@ class TestInternationalBaseline(unittest.TestCase):
                 self.assertEqual(release.read_release_pointers(),revisions)
                 (root/"releases"/("c"*40)).mkdir()
                 with self.assertRaisesRegex(RuntimeError,"unexpected_releases"):release.read_release_pointers()
+
+
+class TestApplicationReleaseTransaction(TestReusableReleaseManifest):
+    def exercise(self,mode):
+        a=self.manifest()
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d);(root/"infra").mkdir();(root/".private").mkdir()
+            (root/".private/vivelavita-feed-url").touch()
+            (root/"data").mkdir()
+            (root/"data/vivelavita-catalog.json").write_text("current synthetic source")
+            source=root/"data/vivelavita-catalog.json"
+            target,old,retired=(a[k] for k in ("source_commit","previous_active","previous_rollback"))
+            for sha in (old,retired):(root/"releases"/sha/"app").mkdir(parents=True)
+            (root/"current").symlink_to("releases/"+old+"/app")
+            previous=root/"infra/previous-release.txt"
+            previous.write_text("releases/"+retired+"/app\n")
+            stage=root/".incoming/seo-geo-1";stage.mkdir(parents=True)
+            (root/".incoming/metrics").mkdir()
+            (stage/"manifest.json").write_text(json.dumps(a))
+            payload=b"synthetic release archive"
+            (stage/"release.tgz").write_bytes(payload)
+            (stage/"release.sha256").write_text(hashlib.sha256(payload).hexdigest()+" release.tgz\n")
+            def cmd(*args,**kw):
+                if args[0]=="runuser":return target.encode()
+                if args[0]=="tar":
+                    (root/"releases"/target/"app").mkdir()
+                return b""
+            def cleanup(path):
+                self.assertTrue(path.is_relative_to(root))
+                shutil.rmtree(path)
+            def identity():
+                return (source.read_text(),"approved synthetic overlay")
+            calls=[]
+            def baseline():
+                calls.append(identity())
+                return identity(),{"snapshot":"synthetic"}
+            def validate(port,snapshot,public=False):
+                if mode=="rollback" and port==3418 and (root/"current").readlink().parts[1]==target:
+                    source.write_text("refreshed synthetic source")
+                    raise RuntimeError("simulated_candidate_failure")
+                if mode=="concurrent" and port==3419:
+                    source.write_text("refreshed synthetic source")
+            with contextlib.ExitStack() as stack:
+                def mock(name,**kwargs):return stack.enter_context(patch.object(release,name,**kwargs))
+                mock("ROOT",new=root);run=mock("run",side_effect=cmd)
+                for name in ("active","direct_listener","geo_environment","ready","verify_release_ops",
+                             "validate_geo_routes","validate_titles","stop_preview"):mock(name)
+                mock("lowcost_identity",return_value=("unchanged",))
+                mock("geo_identity",return_value=("unchanged",))
+                mock("validate_existing_international",side_effect=baseline)
+                mock("international_source_identity",side_effect=identity)
+                mock("validate_international",side_effect=validate)
+                mock("no_consumers",return_value=True)
+                mock("clean_exact",side_effect=cleanup)
+                stack.enter_context(patch.object(release.subprocess,"Popen"))
+                if mode in ("rollback","concurrent"):
+                    error="simulated_candidate_failure" if mode=="rollback" else "international_source_changed_during_preview"
+                    with self.assertRaisesRegex(RuntimeError,error):release.deploy(stage)
+                    self.assertEqual(release.read_release_pointers(),(old,retired))
+                    self.assertEqual(source.read_text(),"refreshed synthetic source")
+                    self.assertEqual(calls[-1][0],"refreshed synthetic source")
+                elif mode=="preview":
+                    release.deploy(stage,preview_only=True)
+                    self.assertEqual(release.read_release_pointers(),(old,retired))
+                    self.assertFalse(stage.exists())
+                else:
+                    release.deploy(stage)
+                    self.assertEqual(release.read_release_pointers(),(target,old))
+                    self.assertFalse(stage.exists())
+                restarts=[x for x in run.call_args_list if x.args[:2]==("systemctl","restart")]
+                self.assertEqual(len(restarts),{"preview":0,"publish":1,"rollback":2,"concurrent":0}[mode])
+                self.assertFalse((root/"releases"/target).exists() if mode!="publish" else (root/"releases"/retired).exists())
+    def test_isolated_preview_never_switches_production(self):self.exercise("preview")
+    def test_successful_application_release_keeps_prior_active(self):self.exercise("publish")
+    def test_failed_candidate_restores_app_not_new_catalogue(self):self.exercise("rollback")
+    def test_changed_source_refuses_switch(self):self.exercise("concurrent")
 
 
 if __name__=="__main__":unittest.main()
