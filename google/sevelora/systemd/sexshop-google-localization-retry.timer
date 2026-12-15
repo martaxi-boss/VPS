@@ -1,5 +1,5 @@
 [Unit]
-Description=Retry pending Sevelora translations without altering PT midnight timer
+Description=Retry pending Sevelora private candidates
 ConditionPathExists=/srv/projects/Sexshop/.private/google-localization/activation.json
 
 [Timer]
