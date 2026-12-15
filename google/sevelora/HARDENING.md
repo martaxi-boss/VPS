@@ -1,11 +1,12 @@
-# Sevelora / Google LanguageApp hardening (draft)
-The private cache from run 49413918058 is retained. 2,400 fields saved is coverage, not editorial approval.
-- PR checks are offline and the separate read-only audit reads a private temporary snapshot. No translation on PR changes; no plaintext artifacts.
-- The completed initial remote pilot is retired from the active workflow. Offline checks never access credentials, SSH or the provider. The staged VPS-local refresh remains gated; it uses a separate working cache and must not overwrite the original private evidence.
-- Local worker serializes cache changes, validates schema and source hashes, fsyncs atomic writes, and splits long future fields only on sentence boundaries. Unsafe long sentences remain pending. A segmented field is never approved automatically.
-- Integrity uses the existing stricter source validator isolated from model code. Audit reports coverage, numeric/model/reference/brand/trademark and possible truncation issues, never semantic equivalence.
-- The Apps Script draft rejects invalid quota state. Updating GitHub does not redeploy the Apps Script web app; redeploy the exact reviewed script separately before relying on that check.
-- The Google quota is per user, rolling 24-hour window. The project cap of 4,000 reserves headroom but cannot guarantee availability; unauthenticated calls may still consume Apps Script execution resources, not translation calls.
-- Retain the current PT midnight job, product selections, IP routing and prior evidence. No automatic promotion, no model installation, no public catalogue exports.
-- Before activation: reconcile Sexshop with current main, bind reviewed pairs to exact hashes, implement durable production runner, validate actual texts, run browser/integration tests and certify nightly updates.
+# Sevelora Google LanguageApp hardening
+
+The approved Google production integration is active. See PRODUCTION_GATE.md for the authoritative paths and release evidence.
+
+- The signed Apps Script endpoint validates timestamp, nonce, authentication and quota state. Updating GitHub alone does not redeploy the Apps Script web app.
+- The existing systemd worker uses isolated credentials, strict filesystem permissions, a private lock and bounded resources. The Portuguese source is read-only to the localization worker.
+- Cache changes are serialized, schema- and source-hash checked, and atomically persisted. Unchanged text is reused. Provider interruption retains checkpoints and cannot authorize new translations.
+- Structural checks are not editorial approval. Changed source, candidate or final text invalidates the relevant approval; the active review queue and approved overlay are authoritative.
+- The production read-only audit validates the actual approved overlay, review queue, runtime and timers without calling Google or writing files. Never read or log secret values or private texts.
+- Preserve the current source, final R9 approval package, production runtime, approved overlay and verified rollback. Historical offline model experiments and one-time initial stages are not runtime dependencies.
+
 Official references: https://developers.google.com/apps-script/guides/services/quotas ; https://developers.google.com/apps-script/guides/content ; https://developers.google.com/apps-script/reference/language/language-app .

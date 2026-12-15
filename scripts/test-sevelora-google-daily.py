@@ -10,6 +10,8 @@ from types import SimpleNamespace
 s=importlib.util.spec_from_file_location("daily",Path(__file__).with_name("sevelora-google-daily.py"))
 d=importlib.util.module_from_spec(s);s.loader.exec_module(d)
 m=d.m
+a=importlib.util.spec_from_file_location("production_audit",Path(__file__).with_name("sevelora-google-production-audit.py"))
+audit=importlib.util.module_from_spec(a);a.loader.exec_module(audit)
 now=datetime.now(timezone.utc)
 with tempfile.TemporaryDirectory() as name:
     root=Path(name);private=root/".private/google-localization";private.mkdir(parents=True)
@@ -40,6 +42,15 @@ with tempfile.TemporaryDirectory() as name:
     report=d.refresh(root,creds,invoke=forbidden,now=now)
     assert report["approved_pairs"]==1200 and report["pending_pairs"]==0
     assert not m.read(private/"review-queue.json")["records"]
+    report=audit.inspect(root,d,now)
+    assert report["status"]=="complete" and report["approved_pairs"]==1200 and report["writes"]==0
+    original=output.read_bytes()
+    damaged=json.loads(original)
+    damaged["entries"][products[0]["id"]]["translations"]["en"]["name"]="Wrong content"
+    m.pilot.save(output,damaged)
+    try:audit.inspect(root,d,now);raise AssertionError("tampered public overlay accepted")
+    except ValueError:pass
+    output.write_bytes(original)
     catalog["products"][0]["price"]=30
     m.pilot.save(source,catalog)
     report=d.refresh(root,creds,invoke=forbidden,now=now)
@@ -79,6 +90,8 @@ with tempfile.TemporaryDirectory() as name:
     assert len(queue["records"])==4
     assert {row["id"] for row in queue["records"]}=={products[0]["id"]}
     assert sum(x["approved"] for x in queue["counts"].values())==1192
+    report=audit.inspect(root,d,now)
+    assert report["status"]=="review_required" and report["approved_pairs"]==1192 and report["pending_pairs"]==4
     assert "SEVELORA_SECRET" not in os.environ
     # Stale and undersized authoritative sources cannot trigger Google.
     catalog["updatedAt"]=(now-timedelta(hours=37)).isoformat()
