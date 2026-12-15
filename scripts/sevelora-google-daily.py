@@ -40,17 +40,18 @@ def review_queue(catalog,cache,approved):
     rows=[];counts={l:{"approved":0,"missing":0,"structural_review":0,"structurally_clean":0} for l in m.pilot.LANGS}
     blocked={tuple(x) for x in approved.get("reviewRequired",[])}
     for p in catalog["products"]:
+        q=m.editorial_source(p,approved.get("editorialReview",{})) if isinstance(approved,dict) else p
         for lang in m.pilot.LANGS:
             row={"id":p["id"],"language":lang,"sourceHash":m.guard.source_hash(p)}
             existing=approved.get("entries",{}).get(p["id"],{})
             try:
-                current_hash=m.core.source_hash(m.PROFILE,m.project(p))
+                current_hash=m.core.source_hash(m.PROFILE,m.project(q))
             except ValueError:
                 current_hash=None
             if ((p["id"],lang) not in blocked and current_hash is not None
                     and existing.get("rawSourceHash")==row["sourceHash"]
                     and existing.get("sourceHash")==current_hash
-                    and m.accepted(p,existing.get("translations",{}).get(lang),lang)):
+                    and m.accepted(q,existing.get("translations",{}).get(lang),lang)):
                 counts[lang]["approved"]+=1
                 continue
             pair=m.candidate(p,cache,lang)
@@ -61,7 +62,7 @@ def review_queue(catalog,cache,approved):
             for f in m.pilot.FIELDS:
                 corrected[f],edits=proposals.format_only(p,f,lang,pair[f])
                 if edits:changes[f]=edits
-            ok=m.accepted(p,corrected,lang)
+            ok=m.accepted(q,corrected,lang)
             status="structurally_clean" if ok else "structural_review"
             counts[lang][status]+=1
             row.update({"status":status,"candidateHash":m.pair_hash(pair),"proposedTargetHash":m.pair_hash(corrected),
@@ -128,7 +129,7 @@ def refresh(root,credentials,*,invoke=None,now=None):
         else:
             report=m.publish(source,cache,review,output,False)
             c,sha=fresh_catalog(source,now)
-            staged=review_queue(c,m.read(cache),m.read(output))
+            staged=review_queue(c,m.read(cache),{**m.read(output),"editorialReview":m.read(review,True)})
         staged["sourceCatalogSha256"]=sha
         if sha!=hashlib.sha256(source.read_bytes()).hexdigest():
             raise ValueError("source_changed_restart")
