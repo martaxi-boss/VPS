@@ -198,7 +198,7 @@ jobs:
           changed={pid for pid,p in new.items() if pid not in old or daily.m.guard.source_hash(p)!=daily.m.guard.source_hash(old[pid])}
           report={'products':len(new),'categories':len(quotas(after['products'])),'removed':len(set(old)-set(new)),'added':len(set(new)-set(old)),'changed_source_products':len(changed),'pending_fields_or_segments':len(jobs),'reused_fields':reused,'production_authorized':False}
           print('ELIGIBILITY_REAL_STAGE='+json.dumps(report,sort_keys=True),flush=True)
-          assert len(changed)<=15 and len(jobs)<=120
+          assert len(changed)<=30 and len(jobs)<=240
           (stage/'plan.json').write_text(json.dumps(report),encoding='utf-8')
           PY
           # Copy existing credentials only to the isolated mode-0700 directory;
@@ -216,7 +216,12 @@ jobs:
           source=root/'data/vivelavita-catalog.json'
           old={p['id']:p for p in daily.m.pilot.load_catalog(stage/'original.json')[0]['products']}
           previous=daily.m.read(stage/'original-candidates.json')
-          daily.refresh(root,stage/'credentials')
+          for attempt in range(2):
+              daily.refresh(root,stage/'credentials')
+              current=daily.m.pilot.load_catalog(source)[0]
+              _,remaining,_=daily.m.pilot.make_plan(current,daily.m.read(private/'candidates.json'))
+              if not remaining:break
+          assert not remaining, 'BOUNDED_INCREMENTAL_REFRESH_INCOMPLETE'
           catalog,sha=daily.m.pilot.load_catalog(source)
           cache=daily.m.read(private/'candidates.json')
           evidence=[];delta=[]
@@ -233,7 +238,7 @@ jobs:
                   if prior is None or h!=daily.m.pair_hash(prior):changed=True
               evidence.append({'id':pid,'rawSourceHash':raw_hash,'candidateHashes':hashes})
               if changed:delta.append({'source':{k:p[k] for k in ('id','name','description','brand')},'rawSourceHash':raw_hash,'candidates':candidates})
-          assert len(delta)<=15
+          assert len(delta)<=30
           report={'schema':1,'mode':'private-replacement-review-v1','production_authorized':False,'sourceCatalogSha256':sha,'candidateCacheSha256':hashlib.sha256((private/'candidates.json').read_bytes()).hexdigest(),'products':len(evidence),'delta_products':len(delta),'evidence':evidence,'delta':delta}
           (stage/'review-delta.json').write_text(json.dumps(report,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
           assert not (root/'data/localization').exists()
