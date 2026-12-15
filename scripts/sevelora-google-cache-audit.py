@@ -75,6 +75,11 @@ def audit(catalog, cache):
             "languages":{k:dict(v) for k,v in counts.items()},
             "semantic_review":"not_performed","production_authorized":False}, issues
 
+def classify_snapshot(snapshot_matches, comparison, expected_fields):
+    if snapshot_matches:return "identical_snapshot"
+    if comparison["matched"]==expected_fields:return "non_text_or_metadata_change"
+    return "source_text_changed_or_missing"
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("catalog",type=Path);ap.add_argument("cache",type=Path)
@@ -86,10 +91,8 @@ def main():
     result,issues=audit(c,cache)
     result["source_snapshot_matches"]=cache.get("sourceCatalogSha256")==sha
     hashes=result["source_field_hash_comparison"]
-    result["global_hash_mismatch_classification"]=(
-        "identical_snapshot" if result["source_snapshot_matches"] else
-        "non_text_or_metadata_change" if hashes["matched"]==result["expected_fields"] else
-        "source_text_changed_or_missing")
+    result["global_hash_mismatch_classification"]=classify_snapshot(
+        result["source_snapshot_matches"],hashes,result["expected_fields"])
     result["cache_sha256"]=hashlib.sha256(raw).hexdigest()
     result["source_sha256"]=sha
     if args.private_report:pilot.save(args.private_report,{"summary":result,"issues":issues})
