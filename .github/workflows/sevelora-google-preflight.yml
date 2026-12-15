@@ -166,6 +166,53 @@ jobs:
           # unchanged; no overlay is saved or copied into the public data tree.
           overlay,report=promote.build(source,cache,{**review,'production_authorized':True},require_complete=True)
           assert report['approved_pairs']==1200 and report['pending_pairs']==0 and report['products']==300
+          # Validate the installed daily worker against this exact review in an
+          # isolated temporary root. The live catalogue, cache, service and
+          # activation marker are never changed by this preflight.
+          import tempfile, subprocess
+          installed=private/'google-localization-runtime'
+          assert installed.resolve()==installed and installed.is_dir() and installed.stat().st_uid==0
+          files=('sevelora-google-daily.py','sevelora-google-promote.py','sevelora-google-pilot.py','sevelora-translation-integrity.py')
+          assert all((installed/name).is_file() and not (installed/name).is_symlink() and (installed/name).stat().st_uid==0 and not ((installed/name).stat().st_mode & 0o022) for name in files)
+          with tempfile.TemporaryDirectory(prefix='sevelora-approved-preview-') as tmp:
+              temp=pathlib.Path(tmp)
+              work=temp/'.private/google-localization'
+              out=temp/'data/localization/vivelavita-catalog.json.translations.json'
+              work.mkdir(parents=True,mode=0o700)
+              out.parent.mkdir(parents=True,mode=0o700)
+              def dump(path,value):
+                  path.write_text(json.dumps(value,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
+                  path.chmod(0o600)
+              (temp/'data/vivelavita-catalog.json').write_bytes(data['catalog.json'])
+              dump(work/'candidates.json',cache)
+              dump(work/'review.json',{**review,'production_authorized':True})
+              dump(work/'activation.json',{'schema':1,'engine':promote.ENGINE,'enabled':True})
+              dump(out,overlay)
+              # A subprocess imports only the installed runtime, not the
+              # earlier R9 staging modules already loaded in this interpreter.
+              program="""import importlib.util,json,pathlib,sys
+          root=pathlib.Path(sys.argv[1])
+          runtime=pathlib.Path(sys.argv[2])
+          sys.path.insert(0,str(runtime))
+          spec=importlib.util.spec_from_file_location('daily',runtime/'sevelora-google-daily.py')
+          daily=importlib.util.module_from_spec(spec);spec.loader.exec_module(daily)
+          def refuse_provider(*args,**kwargs):
+              raise RuntimeError('unexpected_provider_call')
+          c,sha=daily.fresh_catalog(root/'data/vivelavita-catalog.json')
+          _,jobs,_=daily.m.pilot.make_plan(c,daily.m.read(root/'.private/google-localization/candidates.json'))
+          assert not jobs
+          result=daily.refresh(root,root/'nonexistent-credentials',invoke=refuse_provider)
+          assert result['approved_pairs']==1200 and result['pending_pairs']==0
+          queue=daily.m.read(root/'.private/google-localization/review-queue.json')
+          assert not queue['records']
+          assert all(queue['counts'][l]['approved']==300 for l in daily.m.pilot.LANGS)
+          print('INSTALLED_LOCALIZATION_INCREMENTAL=PASS approved_pairs=1200 pending=0 provider_calls=0')
+          """
+              result=subprocess.run([sys.executable,'-B','-c',program,str(temp),str(installed)],capture_output=True,text=True,timeout=90)
+              assert result.returncode==0,'installed_localization_preview_failed'
+              assert 'INSTALLED_LOCALIZATION_INCREMENTAL=PASS' in result.stdout
+              assert json.loads(out.read_bytes())==overlay
+              print('INSTALLED_LOCALIZATION_INCREMENTAL=PASS approved_pairs=1200 pending=0 provider_calls=0',flush=True)
           assert all(sha(safe_read(stage/k))==v for k,v in expected.items())
           assert sha(safe_read(package,2*1024*1024))==sha(raw)
           print('FINAL_EDITORIAL_PRIVATE_GATE=PASS validated_pairs=1200 pending=0 production_authorized=false',flush=True)
