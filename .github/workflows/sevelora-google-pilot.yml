@@ -26,6 +26,7 @@ jobs:
       - run: |
           python3 -m py_compile scripts/sevelora-google-*.py scripts/sevelora-translation-integrity.py scripts/sevelora_google_core/*.py
           node scripts/sevelora-google-protocol-test.cjs
+          python3 scripts/test-sevelora-google-cache-audit.py
           python3 scripts/test-sevelora-google-pilot.py
           python3 scripts/test-sevelora-google-promote.py
           python3 scripts/test-sevelora-google-protected-repair.py
