@@ -32,7 +32,10 @@ function webdriverRequest(endpoint,method,path,body,deadlineMs){
         try{json=JSON.parse(Buffer.concat(chunks).toString('utf8'))}
         catch{reject(Error('WebDriver invalid response: '+res.statusCode));return}
         if(!json||typeof json!=='object'||res.statusCode<200||res.statusCode>=300||json.value?.error){
-          reject(Error('WebDriver '+path+' '+(json?.value?.message||res.statusCode)));return;
+          // Some Apple driver errors have a W3C error code but no message
+          // even when the transport returns HTTP 200. Preserve the code.
+          const detail=[json?.value?.error,json?.value?.message].filter(v=>typeof v==='string'&&v).join(': ').slice(0,1000);
+          reject(Error('WebDriver '+path+' HTTP '+res.statusCode+(detail?' '+detail:'')));return;
         }
         resolve(json);
       });

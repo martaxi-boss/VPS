@@ -2,7 +2,7 @@ name: Sevelora - publicar versao validada
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/sevelora-seo-geo-release.yml', 'qa/sevelora/**']
+    paths: ['.github/workflows/sevelora-seo-geo-release.yml', 'qa/sevelora/release-approval.json', 'qa/sevelora/deploy-seo-geo.py', 'qa/sevelora/test_localization_release.py', 'qa/sevelora/seo-site.json']
   push:
     branches: [main]
     paths: ['qa/sevelora/release-approval.json']
@@ -19,10 +19,12 @@ jobs:
     outputs:
       source_commit: ${{ steps.release.outputs.sha }}
       localization: ${{ steps.release.outputs.localization }}
+      preview_needed: ${{ steps.release.outputs.preview_needed }}
     steps:
       - uses: actions/checkout@v5.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/checkout@v5.1.0
         with:
           repository: martaxi-boss/Core-sites
@@ -33,6 +35,7 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PYTHONDONTWRITEBYTECODE: '1'
           PYTHONPATH: ${{ github.workspace }}/.seo-core
         run: |
@@ -88,8 +91,18 @@ jobs:
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "localization=$(jq -r 'has("localization")' "$a")" >> "$GITHUB_OUTPUT"
+          # An already-deployed approval cannot trigger a second VPS preview.
+          preview_needed=false
+          if test "$GITHUB_EVENT_NAME" = "pull_request"; then
+            [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$PR_BASE_SHA^{commit}"
+            if ! git diff --quiet "$PR_BASE_SHA" HEAD -- "$a"; then
+              preview_needed=true
+            fi
+          fi
+          echo "preview_needed=$preview_needed" >> "$GITHUB_OUTPUT"
   deploy:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && needs.certify.outputs.localization == 'true')
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && needs.certify.outputs.localization == 'true' && needs.certify.outputs.preview_needed == 'true')
     needs: certify
     runs-on: ubuntu-24.04
     timeout-minutes: 35
