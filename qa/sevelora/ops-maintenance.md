@@ -21,3 +21,26 @@ projects.
 The optional Core language profile documents consumer configuration; runtime
 adoption requires its own separate validation. The SEO audit uses the exact
 approved Core revision.
+
+## Reusable international application releases
+
+The previously published schema-2 approval stays unchanged as historical evidence.
+It cannot be executed again. A new approved application release must use schema 3
+and international_seo: true, with the exact source PR/CI evidence, sorted source
+delta, actual previous active and actual previous rollback commits. No fixed
+historical PR number or release identities are accepted as a substitute for the
+VPS pointers. Supplier/runtime changes require a separate reviewed procedure.
+
+A maintenance PR with the unchanged approval certifies the code and inspects
+the installed international baseline without deploying. A new approval must
+pass the isolated preview before the protected main publication. The release
+uses the current catalogue and approved overlay, checks the dynamic sitemap,
+five language APIs, geo behavior, titles, supplier scripts and timers, and
+preserves the source and overlay. The initial R9 import is retired; it is not
+a prerequisite for any subsequent application release. Existing systemd
+services and credentials are not reinstalled.
+
+A concurrent source update invalidates the release snapshot. On rollback
+restore only the previous application pointer, not an earlier supplier
+catalogue. Validate the restored release against its current data. Preserve
+one verified rollback and existing exact-path cleanup safeguards.
