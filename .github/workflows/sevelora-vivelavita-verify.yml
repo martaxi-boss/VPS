@@ -14,7 +14,7 @@ jobs:
   verify:
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5.1.0
         with:
@@ -45,8 +45,8 @@ jobs:
           assert status==200 and 'ViveLaVita' in home
           sitemap,status=get('/sitemap.xml')
           urls=[e.text for e in ET.fromstring(sitemap).iter() if e.tag.endswith('loc')]
-          ids=[u for u in urls if '/produto/' in u]
-          assert status==200 and 200<=len(ids)<=300 and all(u.startswith(base+'/produto/') for u in ids)
+          ids=[u for u in urls if u.startswith(base+'/produto/')]
+          assert status==200 and 200<=len(ids)<=300 and len(set(ids))==len(ids)
           product,status=get(ids[0][len(base):])
           assert status==200 and 'af=WBOCBOLI' in product and 'rel="sponsored nofollow noopener"' in product
           try: get('/produto/999999999999')
@@ -88,20 +88,54 @@ jobs:
           import json, time
           category_count=sum(u.startswith(base+'/categoria/') for u in urls)
           assert 1<=category_count<=9
-          assert len(urls)==len(set(urls))==len(ids)+category_count+5+2*(category_count+2)
-          for locale in ('pt','es'):
-              expected={base+'/'+locale+'/inicio',base+'/'+locale+'/catalogo'}|{base+'/'+locale+u[len(base):] for u in urls if u.startswith(base+'/categoria/')}
-              assert {u for u in urls if u.startswith(base+'/'+locale+'/')}==expected
+          international=base+'/en/inicio' in urls
+          locales={'pt':('pt-PT','pt-pt'),'es':('es','es-es'),'fr':('fr','fr'),'de':('de','de'),'en':('en','en')}
+          expected_clusters={}
+          api_snapshot={}
+          def norm(u):
+              return u.rstrip('/') if u in (base,base+'/') else u
+          if international:
+              all_ids={urlsplit(u).path.rsplit('/',1)[1] for u in ids}
+              for prefix,(lang,code) in locales.items():
+                  body,status=get('/api/catalogo?lang='+lang)
+                  rows=json.loads(body)['products']
+                  assert status==200 and len(rows)==len(all_ids) and {p['id'] for p in rows}==all_ids
+                  assert all(p.get('contentLanguage','pt-PT') in ('pt-PT',lang) for p in rows)
+                  api_snapshot[lang]={p['id']:p for p in rows}
+              original={norm(base),base+'/catalogo',base+'/guias',base+'/sobre',base+'/afiliacao'}|set(ids)|{u for u in urls if u.startswith(base+'/categoria/')}
+              expected_urls=set(original)
+              editorial=original-set(ids)-{base+'/guias'}
+              for u in sorted(editorial|set(ids)):
+                  path=u[len(base):] or '/'
+                  labels={'x-default':norm(u)}
+                  for prefix,(lang,code) in locales.items():
+                      if u in ids and prefix!='pt' and api_snapshot[lang][path.rsplit('/',1)[1]].get('contentLanguage','pt-PT')!=lang:
+                          continue
+                      dest=base+'/'+prefix+('/inicio' if path=='/' else path)
+                      labels[code]=dest
+                      expected_urls.add(dest)
+                  for dest in labels.values():expected_clusters[dest]=labels
+              assert len(urls)==len(set(urls))==len(expected_urls) and {norm(u) for u in urls}==expected_urls,'International sitemap differs from actual approved language coverage'
+          else:
+              assert len(urls)==len(set(urls))==len(ids)+category_count+5+2*(category_count+2)
+              for locale in ('pt','es'):
+                  expected={base+'/'+locale+'/inicio',base+'/'+locale+'/catalogo'}|{base+'/'+locale+u[len(base):] for u in urls if u.startswith(base+'/categoria/')}
+                  assert {u for u in urls if u.startswith(base+'/'+locale+'/')}==expected
           assert all(urlsplit(u).scheme=='https' and urlsplit(u).netloc=='sevelora.eu' and not urlsplit(u).query for u in urls)
           class Audit(HTMLParser):
               def __init__(self):
-                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0;self.in_ld=False;self.ld_text='';self.schemas=[];self.invalid_ld=0
+                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0;self.in_ld=False;self.ld_text='';self.schemas=[];self.invalid_ld=0;self.alts={};self.duplicate_alts=0;self.lang='';self.affiliate=[]
               def handle_starttag(self,tag,attrs):
                   a=dict(attrs)
                   if tag=='meta':
                       key=a.get('name') or a.get('property')
                       if key:self.meta[key.lower()]=a.get('content','')
+                  elif tag=='html':self.lang=a.get('lang','')
                   elif tag=='link' and a.get('rel')=='canonical':self.canon.append(a.get('href',''))
+                  elif tag=='link' and a.get('rel')=='alternate' and a.get('hreflang'):
+                      label=a['hreflang'].lower();self.duplicate_alts+=int(label in self.alts);self.alts[label]=norm(a.get('href',''))
+                  elif tag=='a' and (urlsplit(a.get('href','')).hostname=='www.vivelavita.com' or 'sponsored' in a.get('rel','').split()):
+                      self.affiliate.append((a.get('href',''),a.get('rel','')))
                   elif tag=='h1':self.h1+=1
                   elif tag=='title':self.in_title=True
                   elif tag=='script' and a.get('type')=='application/ld+json':self.ld+=1;self.in_ld=True;self.ld_text=''
@@ -114,8 +148,10 @@ jobs:
               def handle_data(self,data):
                   if self.in_title:self.title+=data
                   if self.in_ld:self.ld_text+=data
-          def norm(u):
-              return u.rstrip('/') if u in (base,base+'/') else u
+          from urllib.parse import parse_qs
+          def valid_link(href,rel):
+              a=urlsplit(href);q=parse_qs(a.query,keep_blank_values=True)
+              return (a.scheme=='https' and a.netloc=='www.vivelavita.com' and a.path.startswith('/pt/') and len(a.path)>4 and q.get('af')==['WBOCBOLI'] and q.get('utm_source')==['afiliado'] and q.get('utm_campaign')==['feed'] and 'sponsored' in rel.split())
           def check(u):
               try:
                   time.sleep(0.10)
@@ -124,7 +160,13 @@ jobs:
                       a=Audit();a.feed(r.read().decode('utf-8'));code=r.status;final=r.geturl()
                       hdr=r.headers.get('X-Robots-Tag','')
                       hsts='max-age=31536000' in r.headers.get('Strict-Transport-Security','')
-                  return {'url':u,'http':code,'redirect':norm(final)!=norm(u),'canonical':len(a.canon)==1 and norm(a.canon[0])==norm(u),'noindex':'noindex' in (a.meta.get('robots','')+' '+hdr).lower(),'title':a.title.strip(),'description':a.meta.get('description','').strip(),'h1':a.h1,'ld':a.ld,'og_image':a.meta.get('og:image')==base+'/share-image','og_url':norm(a.meta.get('og:url',''))==norm(u),'hsts':hsts,'invalid_ld':a.invalid_ld,'breadcrumb':any(isinstance(d,dict) and d.get('@type')=='BreadcrumbList' for d in a.schemas),'product_schema':sum(isinstance(d,dict) and d.get('@type')=='Product' for d in a.schemas),'invalid_product':sum(isinstance(d,dict) and d.get('@type')=='Product' and (d.get('hasAdultConsideration')!='https://schema.org/SexualContentConsideration' or d.get('offers',{}).get('seller',{}).get('name')!='ViveLaVita' or d.get('offers',{}).get('priceCurrency')!='EUR') for d in a.schemas)}
+                  cluster=expected_clusters.get(norm(u))
+                  prefix=urlsplit(u).path.split('/')[1] if urlsplit(u).path else ''
+                  language_ok=prefix not in locales or a.lang==locales[prefix][0]
+                  href_ok=not a.duplicate_alts and (not international or a.alts==(cluster or {}))
+                  product_url_ok=all(norm(d.get('url',''))==norm(u) for d in a.schemas if isinstance(d,dict) and d.get('@type')=='Product')
+                  product_links_ok='/produto/' not in u or (bool(a.affiliate) and all(valid_link(h,r) for h,r in a.affiliate))
+                  return {'url':u,'http':code,'language_ok':language_ok,'hreflang_ok':href_ok,'product_url_ok':product_url_ok,'product_links_ok':product_links_ok,'redirect':norm(final)!=norm(u),'canonical':len(a.canon)==1 and norm(a.canon[0])==norm(u),'noindex':'noindex' in (a.meta.get('robots','')+' '+hdr).lower(),'title':a.title.strip(),'description':a.meta.get('description','').strip(),'h1':a.h1,'ld':a.ld,'og_image':a.meta.get('og:image')==base+'/share-image','og_url':norm(a.meta.get('og:url',''))==norm(u),'hsts':hsts,'invalid_ld':a.invalid_ld,'breadcrumb':any(isinstance(d,dict) and d.get('@type')=='BreadcrumbList' for d in a.schemas),'product_schema':sum(isinstance(d,dict) and d.get('@type')=='Product' for d in a.schemas),'invalid_product':sum(isinstance(d,dict) and d.get('@type')=='Product' and (d.get('hasAdultConsideration')!='https://schema.org/SexualContentConsideration' or d.get('offers',{}).get('seller',{}).get('name')!='ViveLaVita' or d.get('offers',{}).get('priceCurrency')!='EUR') for d in a.schemas)}
               except Exception as e:
                   return {'url':u,'error':type(e).__name__}
           independent='/categoria/vitalidade-sexual'
@@ -141,7 +183,7 @@ jobs:
           print('INDEPENDENT_CATEGORY_PUBLIC=PASS noindex, no offers, excluded from sitemap, verified image')
           with ThreadPoolExecutor(max_workers=3) as pool:
               result=list(pool.map(check,urls))
-          errors=[x for x in result if 'error' in x or x.get('http')!=200 or x.get('redirect') or not x.get('canonical') or x.get('noindex') or not x.get('title')]
+          errors=[x for x in result if 'error' in x or x.get('http')!=200 or x.get('redirect') or not x.get('canonical') or x.get('noindex') or not x.get('title') or not all(x.get(k) for k in ('language_ok','hreflang_ok','product_url_ok','product_links_ok'))]
           ok=[x for x in result if 'error' not in x]
           titles=Counter(x['title'] for x in ok if x.get('title'))
           descriptions=Counter(x['description'] for x in ok if x.get('description'))
@@ -158,7 +200,7 @@ jobs:
           # metadata in the same language. Never allow duplicates across different content.
           def content_group(u):
               path=urlsplit(u).path
-              for prefix in ('/pt/','/es/'):
+              for prefix in ('/pt/','/es/','/fr/','/de/','/en/'):
                   if path.startswith(prefix):path='/'+path[len(prefix):];break
               return '/' if path=='/inicio' else path
           for field in ('title','description'):
@@ -167,10 +209,18 @@ jobs:
               assert all(len(v)==1 for v in groups.values()),'Duplicate metadata across unrelated content: '+field
           # Adaptive unprefixed URLs may share their current language with a
           # localized URL. Explicit PT and ES landing pages must be distinct.
-          localized=[x for x in ok if urlsplit(x['url']).path.startswith(('/pt/','/es/'))]
-          assert len({x['title'] for x in localized})==len(localized),'Duplicate explicit localized title'
-          print('LOCALIZED_PUBLIC_TITLES=PASS unique='+str(len(localized)))
-          assert all(x['breadcrumb'] for x in ok if norm(x['url']) not in {norm(base),base+'/pt/inicio',base+'/es/inicio'})
+          localized=[x for x in ok if any(urlsplit(x['url']).path.startswith('/'+p+'/') for p in locales)]
+          for prefix in locales:
+              rows=[x for x in localized if urlsplit(x['url']).path.startswith('/'+prefix+'/')]
+              assert len({x['title'] for x in rows})==len(rows),'Duplicate title within language '+prefix
+          print('LOCALIZED_PUBLIC_TITLES=PASS pages='+str(len(localized)))
+          assert all(x['breadcrumb'] for x in ok if norm(x['url']) not in {norm(base)}|{base+'/'+p+'/inicio' for p in locales})
+          if international:
+              assert all(x['product_schema']==1 for x in ok if '/produto/' in x['url'])
+              for lang,rows in api_snapshot.items():
+                  body,status=get('/api/catalogo?lang='+lang)
+                  assert status==200 and {p['id']:p for p in json.loads(body)['products']}==rows,'Catalogue changed during the complete public audit'
+              print('INTERNATIONAL_PUBLIC_HREFLANG=PASS pages='+str(len(ok))+' product_variants='+str(sum('/produto/' in x['url'] for x in ok)))
           import struct
           with urllib.request.urlopen(base+'/share-image',timeout=30) as r:
               assert r.status==200 and r.headers.get('Content-Type','').startswith('image/png')

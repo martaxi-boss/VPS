@@ -19,6 +19,7 @@ jobs:
     outputs:
       source_commit: ${{ steps.release.outputs.sha }}
       localization: ${{ steps.release.outputs.localization }}
+      international: ${{ steps.release.outputs.international }}
       preview_needed: ${{ steps.release.outputs.preview_needed }}
     steps:
       - uses: actions/checkout@v5.1.0
@@ -28,7 +29,7 @@ jobs:
       - uses: actions/checkout@v5.1.0
         with:
           repository: martaxi-boss/Core-sites
-          ref: d4c86fda565360ae6592b4b7f4fb5716b4700d4f
+          ref: 8b84ff9c23689ca48abf89695ab75fbdec6633f9
           path: .seo-core
           persist-credentials: false
       - name: Validate exact release approval, Python syntax and Portugal-only core profile
@@ -51,9 +52,21 @@ jobs:
           assert all(type(a[k]) is int and a[k]>0 for k in ('source_pr','source_ci_run','browser_ci_run','benchmark_ci_run'))
           assert a['paths']==sorted(set(a['paths'])) and a['paths']
           ast.parse(pathlib.Path('qa/sevelora/deploy-seo-geo.py').read_text())
+          import textwrap
+          for name in ('sevelora-vivelavita-verify.yml','sevelora-core-seo.yml'):
+              script=pathlib.Path('.github/workflows',name).read_text()
+              blocks=re.findall(r"(?ms)^ +python3? - <<'PY'\n(.*?)^ +PY$",script)
+              assert blocks, name
+              for block in blocks:ast.parse(textwrap.dedent(block))
           if 'localization' in a:
               assert set(a['localization'])=={'catalog_sha256','candidate_sha256','review_zip_sha256'}
               assert all(re.fullmatch(r'[0-9a-f]{64}',v) for v in a['localization'].values())
+          if 'international_seo' in a:
+              assert a['international_seo'] is True and 'localization' not in a
+              assert a['previous_active']=='4a0d538a41944f3700067551fcc7f13dc636078f'
+              assert a['previous_rollback']=='47432e448c1cb6916303cdda7653cafd16fed8c8'
+              assert a['source_pr']==14
+              assert all(not p.startswith(('infra/','scripts/sync-','scripts/vivelavita-','packages/')) for p in a['paths'])
           sites=load_config('qa/sevelora/seo-site.json')
           assert sites[0]['editorial_path_prefixes']==['/pt/'] and sites[0]['gsc_country']=='prt'
           print('SEVELORA_PORTUGAL_PROFILE=PASS')
@@ -91,6 +104,7 @@ jobs:
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "localization=$(jq -r 'has("localization")' "$a")" >> "$GITHUB_OUTPUT"
+          echo "international=$(jq -r '.international_seo == true' "$a")" >> "$GITHUB_OUTPUT"
           # An already-deployed approval cannot trigger a second VPS preview.
           preview_needed=false
           if test "$GITHUB_EVENT_NAME" = "pull_request"; then
@@ -102,7 +116,7 @@ jobs:
           fi
           echo "preview_needed=$preview_needed" >> "$GITHUB_OUTPUT"
   deploy:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && needs.certify.outputs.localization == 'true' && needs.certify.outputs.preview_needed == 'true')
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && (needs.certify.outputs.localization == 'true' || needs.certify.outputs.international == 'true') && needs.certify.outputs.preview_needed == 'true')
     needs: certify
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -200,7 +214,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for branch in fix/sevelora-final-20261213 fix/sevelora-catalogue-pt-20261214 fix/sevelora-daily-midnight-20261214 audit/sevelora-google-actions-20261214; do
+          for branch in fix/sevelora-final-20261213 fix/sevelora-catalogue-pt-20261214 fix/sevelora-daily-midnight-20261214 audit/sevelora-google-actions-20261214 feat/sevelora-international-seo-release-20261215; do
             head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
             if test -z "$head"; then continue; fi
             gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=martaxi-boss:$branch&per_page=100" | jq -e --arg head "$head" '[.[] | select(.merged_at!=null and .head.sha==$head and .base.ref=="main")] | length==1' >/dev/null

@@ -5,9 +5,6 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/sevelora-core-seo.yml', 'qa/sevelora/seo-site.json']
   schedule:
     - cron: '37 6 * * 1'
 permissions:
@@ -19,7 +16,7 @@ jobs:
   audit:
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -27,7 +24,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: martaxi-boss/Core-sites
-          ref: d4c86fda565360ae6592b4b7f4fb5716b4700d4f
+          ref: 8b84ff9c23689ca48abf89695ab75fbdec6633f9
           path: .seo-core
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -35,7 +32,7 @@ jobs:
           python-version: '3.12'
       - name: Validate approved core and external site configuration
         env:
-          CORE_SHA: d4c86fda565360ae6592b4b7f4fb5716b4700d4f
+          CORE_SHA: 8b84ff9c23689ca48abf89695ab75fbdec6633f9
           PYTHONPATH: ${{ github.workspace }}/.seo-core
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
@@ -93,9 +90,11 @@ jobs:
               raise SystemExit('Incomplete public sitemap or pagination evidence')
           if severity['critical']:
               raise SystemExit('Public SEO critical findings require resolution')
-          explicit=[p for p in report['page_signals'] if __import__('urllib.parse',fromlist=['urlsplit']).urlsplit(p['url']).path.startswith(('/pt/','/es/'))]
-          if len({p['title'] for p in explicit})!=len(explicit):
-              raise SystemExit('Duplicate explicit localized title')
+          from urllib.parse import urlsplit
+          for prefix in ('pt','es','fr','de','en'):
+              explicit=[p for p in report['page_signals'] if urlsplit(p['url']).path.startswith('/'+prefix+'/')]
+              if len({p['title'] for p in explicit})!=len(explicit):
+                  raise SystemExit('Duplicate title within explicit language '+prefix)
           if severity['important']:
               print('::warning::Public SEO audit contains important findings; inspect the report before declaring the audit closed')
           PY
