@@ -54,6 +54,22 @@ jobs:
           test "$APPUSER" = le001_1789265592
           test -d "$ROOT/.local-metrics" && test ! -L "$ROOT/.local-metrics"
           cd "$ROOT"
+          # When the local timer is active, CI is an independent freshness canary.
+          # Do not run a duplicate aggregator or disclose the private counts.
+          if systemctl is-active --quiet lowcost-europa-search-referrers.timer; then
+            runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PYFRESH'
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+          from apps.catalog.services.search_referral_metrics import read_private_report
+          now=datetime.now(timezone.utc)
+          report=read_private_report(Path('/srv/projects/lowcost-europa/.local-metrics/search-referrers.json'),now=now)
+          assert report is not None
+          assert timedelta(0) <= now-report["checked_at"] <= timedelta(hours=2)
+          print("LOWCOST_LOCAL_HOURLY_FRESHNESS=PASS")
+          PYFRESH
+            echo LOCAL_SEO_REFERRER_HOURLY_CANARY=PASS
+            exit 0
+          fi
           python3 -m apps.catalog.services.search_referral_metrics --log-dir /var/log/nginx --output "$REPORT" >/dev/null
           echo LOWCOST_REFERRER_SUMMARY=PASS
           chown "$APPUSER:$APPUSER" "$REPORT"
