@@ -1,0 +1,35 @@
+name: Sevelora - validacao offline da localizacao Google
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sevelora-google-pilot.yml'
+      - 'scripts/sevelora-google-*.py'
+      - 'scripts/test-sevelora-google-*.py'
+      - 'scripts/sevelora-translation-integrity.py'
+      - 'scripts/sevelora_google_core/**'
+      - 'google/sevelora/**'
+      - 'scripts/sevelora-google-protocol-test.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-google-offline-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m py_compile scripts/sevelora-google-*.py scripts/sevelora-translation-integrity.py scripts/sevelora_google_core/*.py
+          node scripts/sevelora-google-protocol-test.cjs
+          python3 scripts/test-sevelora-google-cache-audit.py
+          python3 scripts/test-sevelora-google-pilot.py
+          python3 scripts/test-sevelora-google-promote.py
+          python3 scripts/test-sevelora-google-protected-repair.py
+          python3 scripts/test-sevelora-google-review-proposals.py
+          python3 scripts/test-sevelora-google-daily.py
+          python3 scripts/test-sevelora-google-consolidate.py

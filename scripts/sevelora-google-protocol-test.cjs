@@ -1,0 +1,10 @@
+// Offline test of the Apps Script endpoint using service stubs. No Google calls.
+const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');const crypto=require('node:crypto');
+const secret='a'.repeat(64), props={SEVELORA_SECRET:secret};let calls=0;
+const p={getProperty:k=>props[k]??null,setProperties:o=>Object.assign(props,o)};
+const ctx={PropertiesService:{getScriptProperties:()=>p},ContentService:{MimeType:{JSON:'json'},createTextOutput:t=>({setMimeType:()=>JSON.parse(t)})},Utilities:{Charset:{UTF_8:'UTF-8'},computeHmacSha256Signature:(a,b)=>Array.from(crypto.createHmac('sha256',b).update(a,'utf8').digest())},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},LanguageApp:{translate:t=>{calls++;return 'Mock '+t}},console};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync(__dirname+'/../google/sevelora/Code.gs','utf8'),ctx);
+const make=(ts,key=secret,lang='fr')=>{const payload=JSON.stringify({timestamp:ts,items:[{id:'b'.repeat(64),lang,text:'Texto de teste 10 cm.'}]});return {postData:{contents:JSON.stringify({payload,signature:crypto.createHmac('sha256',key).update(payload).digest('hex')})}}};
+let now=Date.now();assert.equal(ctx.doPost(make(now,'c'.repeat(64))).ok,false);assert.equal(calls,0);assert.equal(ctx.doPost(make(now,secret,'xx')).ok,false);assert.equal(calls,0);assert.equal(ctx.doPost(make(now)).ok,true);assert.equal(calls,1);assert.equal(ctx.doPost(make(now)).error,'REPLAY_OR_CLOCK');assert.equal(calls,1);props.QUOTA_USED='4000';assert.equal(ctx.doPost(make(now+1)).error,'LOCAL_QUOTA_LIMIT');assert.equal(calls,1);console.log('PASS signed request, invalid secret, language restriction, replay and quota cap');
+
+props.QUOTA_USED='0.5';assert.equal(ctx.doPost(make(now+2)).error,'INVALID_QUOTA_STATE');assert.equal(calls,1);props.QUOTA_USED='0';props.QUOTA_SINCE=String(now+100000);assert.equal(ctx.doPost(make(now+3)).error,'INVALID_QUOTA_STATE');assert.equal(calls,1);console.log('PASS invalid quota state fails closed');

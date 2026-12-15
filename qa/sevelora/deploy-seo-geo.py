@@ -3,6 +3,11 @@
 Run only from the reviewed protected infrastructure workflow.
 """
 import contextlib
+import collections
+import importlib.util
+import io
+import pwd
+import zipfile
 import fcntl
 import hashlib
 import json
@@ -272,7 +277,196 @@ def validate_titles(port,public=False):
     print("LOCALIZED_SEO_TITLES=PASS scope="+("tls" if public else "backend")+" unique="+str(len(titles)),flush=True)
 
 
-def deploy(stage):
+
+def private_localization_snapshot(manifest):
+    """Validate the transferred private package with the exact installed runtime."""
+    approval=manifest["localization"]
+    need(set(approval)=={"catalog_sha256","candidate_sha256","review_zip_sha256"},"localization_approval_keys")
+    need(all(isinstance(v,str) and re.fullmatch(r"[0-9a-f]{64}",v) for v in approval.values()),"localization_approval_hash")
+    private=ROOT/".private"
+    stage=private/"google-localization-stage"/("eligibility-"+approval["catalog_sha256"])
+    runtime=private/"google-localization-runtime"
+    package=Path("/home/ubuntu/sevelora_revisao_final_privada_1200.zip")
+    digest=lambda b:hashlib.sha256(b).hexdigest()
+    def read_exact(path,limit):
+        need(path.resolve()==path and path.is_file() and not path.is_symlink() and path.stat().st_size<=limit,"unsafe_localization_input")
+        return path.read_bytes()
+    need(stage.resolve()==stage and stage.is_dir() and stage.stat().st_uid==0 and not (stage.stat().st_mode&0o077),"unsafe_localization_stage")
+    need(runtime.resolve()==runtime and runtime.is_dir() and runtime.stat().st_uid==0 and not (runtime.stat().st_mode&0o022),"unsafe_localization_runtime")
+    raw=read_exact(stage/"catalog.json",32*1024*1024)
+    cached=read_exact(stage/"candidates.json",32*1024*1024)
+    zipped=read_exact(package,2*1024*1024)
+    need(digest(raw)==approval["catalog_sha256"] and digest(cached)==approval["candidate_sha256"] and digest(zipped)==approval["review_zip_sha256"],"localization_digest_mismatch")
+    with zipfile.ZipFile(io.BytesIO(zipped)) as z:
+        need(sorted(z.namelist())==["manifest.json","review.json"] and all(i.file_size<=8*1024*1024 for i in z.infolist()),"unsafe_review_zip")
+        m=json.loads(z.read("manifest.json"));review_bytes=z.read("review.json")
+    need(m["stage"]==stage.name and m["source_commit"]==manifest["source_pr_head"] and m["production_authorized"] is False
+         and m["sourceCatalogSha256"]==approval["catalog_sha256"] and m["candidateCacheSha256"]==approval["candidate_sha256"]
+         and m["approved_pairs"]==1200 and m["remaining_pairs"]==0 and digest(review_bytes)==m["reviewSha256"],"review_manifest_mismatch")
+    review=json.loads(review_bytes);catalog=json.loads(raw);cache=json.loads(cached)
+    need(review["production_authorized"] is False and review["sourceCatalogSha256"]==approval["catalog_sha256"]
+         and review["candidateCacheSha256"]==approval["candidate_sha256"],"review_binding_mismatch")
+    products=catalog["products"]
+    need(len(products)==len({p["id"] for p in products})==300 and len({p["categories"][0] for p in products})==9,"localization_catalog_size")
+    need(len(review["approvals"])==len({(r["id"],r["language"]) for r in review["approvals"]})==1200
+         and collections.Counter(r["language"] for r in review["approvals"])=={l:300 for l in ("es","en","fr","de")},"review_incomplete")
+    expected_runtime={
+        "sevelora-google-daily.py":"43f2c4ca895afccfcdc5500ca83475f37783298d",
+        "sevelora-google-promote.py":"68cf0a3712e6e7e05759d96294becc85928a9e1f",
+        "sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731",
+        "sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a",
+        "sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52",
+        "sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838",
+        "sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d",
+        "sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2",
+    }
+    for name,want in expected_runtime.items():
+        p=runtime/name
+        need(p.resolve()==p and p.is_file() and p.stat().st_uid==0 and not (p.stat().st_mode&0o022),"unsafe_installed_localization_script")
+        data=p.read_bytes()
+        need(hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()==want,"installed_runtime_drift")
+    sys.path.insert(0,str(runtime));sys.dont_write_bytecode=True
+    spec=importlib.util.spec_from_file_location("sevelora_release_daily",runtime/"sevelora-google-daily.py")
+    daily=importlib.util.module_from_spec(spec);spec.loader.exec_module(daily)
+    review={**review,"production_authorized":True}
+    overlay,report=daily.m.build(catalog,cache,review,require_complete=True)
+    need(report["products"]==300 and report["approved_pairs"]==1200 and report["pending_pairs"]==0,"installed_runtime_rejected_review")
+    _,jobs,_=daily.m.pilot.make_plan(catalog,cache)
+    need(not jobs,"unexpected_translation_requests")
+    print("LOCALIZATION_RELEASE_INPUTS=PASS products=300 approved_pairs=1200",flush=True)
+    return raw,cache,review,overlay,daily
+
+
+def validate_localized_api(port,catalog,overlay,public=False):
+    """Check all 1,200 translations and all commercial data against the review."""
+    originals={p["id"]:p for p in catalog["products"]}
+    need(len(originals)==300,"localized_api_source_count")
+    for lang in ("pt-PT","es","en","fr","de"):
+        headers,body=fetch(port,"/api/catalogo?lang="+lang,public=public)
+        need(headers.get("content-language")==lang and "no-store" in headers.get("cache-control",""),"localized_api_headers")
+        result=json.loads(body);rows=result["products"]
+        need(len(rows)==300 and {p["id"] for p in rows}==set(originals),"localized_api_identity")
+        for p in rows:
+            src=originals[p["id"]];entry=overlay["entries"][p["id"]]
+            expected=entry.get("editorialSource",src) if lang=="pt-PT" else entry["translations"][lang]
+            need(all(p.get(k)==expected[k] for k in ("name","description")),"localized_api_text")
+            need(all(p.get(k)==v for k,v in src.items() if k not in ("name","description","contentLanguage")),"localized_api_offer")
+            need(p.get("contentLanguage","pt-PT")==lang,"localized_api_fallback")
+    print("LOCALIZATION_REAL_API=PASS scope="+("tls" if public else "preview")+" products=300 translated_pairs=1200",flush=True)
+
+
+def json_bytes(data):
+    return json.dumps(data,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+
+
+class LocalizationTransaction:
+    """Snapshot and change only the affected files, preserving the existing timers."""
+    def __init__(self,manifest,stage):
+        self.raw,self.cache,self.review,self.overlay,self.daily=private_localization_snapshot(manifest)
+        self.catalog=json.loads(self.raw)
+        user=pwd.getpwnam("ubuntu");self.owner=(user.pw_uid,user.pw_gid)
+        self.stage=stage;self.private=ROOT/".private/google-localization"
+        self.catalog_path=ROOT/"data/vivelavita-catalog.json"
+        self.directory=ROOT/"data/localization"
+        self.output=self.directory/(self.catalog_path.name+".translations.json")
+        self.dropdir=Path("/etc/systemd/system/sexshop-google-localization.service.d")
+        self.drop=self.dropdir/"50-approved-overlay.conf"
+        self.retry="sexshop-google-localization-retry.timer"
+        self.service="sexshop-google-localization.service"
+        self.saved={};self.created_dirs=[];self.paused=False;self.changed=False
+        self.ops=("sync-vivelavita.mjs","check-vivelavita-health.mjs","vivelavita-selection-policy.mjs")
+    def preview(self):
+        path=self.stage/"candidate-catalog.json"
+        atomic_write(path,self.raw,0o600,self.owner)
+        directory=self.stage/"localization"
+        need(not os.path.lexists(directory),"preview_overlay_exists")
+        directory.mkdir(mode=0o700);os.chown(directory,*self.owner)
+        atomic_write(directory/(path.name+".translations.json"),json_bytes(self.overlay),0o600,self.owner)
+        return path
+    def pause(self):
+        run("systemctl","is-active","--quiet",self.retry)
+        self.paused=True
+        run("systemctl","stop",self.retry)
+        deadline=time.monotonic()+120
+        while run("systemctl","show",self.service,"-p","ActiveState","--value").strip() not in (b"inactive",b"failed"):
+            need(time.monotonic()<deadline,"localization_worker_busy")
+            time.sleep(1)
+    def remember(self,path,required=True):
+        if not os.path.lexists(path):
+            need(not required,"localization_baseline_missing")
+            self.saved[path]=None;return
+        need(path.resolve()==path and path.is_file() and not path.is_symlink(),"unsafe_localization_baseline")
+        st=path.stat()
+        self.saved[path]=(path.read_bytes(),stat.S_IMODE(st.st_mode),(st.st_uid,st.st_gid))
+    def mkdir(self,path,mode,owner):
+        if path.exists():
+            need(path.resolve()==path and path.is_dir() and not path.is_symlink(),"unsafe_localization_directory")
+            return
+        need(not os.path.lexists(path) and path.parent.resolve()==path.parent,"unsafe_localization_directory")
+        path.mkdir(mode=mode);self.created_dirs.append(path);os.chown(path,*owner)
+    def install(self,new_ops,old):
+        need(self.paused,"localization_not_paused")
+        need(self.private.resolve()==self.private and self.private.is_dir() and not (self.private.stat().st_mode&0o077),"unsafe_private_working_directory")
+        for path in (self.catalog_path,*(ROOT/"scripts"/n for n in self.ops),self.private/"candidates.json",self.private/"activation.json",self.private/"review-queue.json"):
+            self.remember(path)
+        lock=self.output.with_name(self.output.name+".lock")
+        for path in (self.private/"review.json",self.output,self.drop,lock):
+            self.remember(path,False)
+        need(self.saved[self.output] is None and self.saved[self.drop] is None,"localization_already_public")
+        activation=json.loads(self.saved[self.private/"activation.json"][0])
+        need(activation=={"schema":1,"engine":self.daily.m.ENGINE,"enabled":True,"mode":"candidate_only"},"candidate_only_baseline_changed")
+        backup=ROOT/".private/google-localization-stage"/("rollback-"+old+"-"+self.stage.name)
+        need(not os.path.lexists(backup),"localization_rollback_snapshot_exists")
+        backup.mkdir(mode=0o700)
+        index=[]
+        for i,(path,saved) in enumerate(self.saved.items()):
+            row={"path":str(path),"present":saved is not None}
+            if saved is not None:
+                data,mode,owner=saved
+                name="file-"+str(i);atomic_write(backup/name,data,0o600,(0,0))
+                row.update({"file":name,"mode":mode,"owner":list(owner),"sha256":hashlib.sha256(data).hexdigest()})
+            index.append(row)
+        atomic_write(backup/"manifest.json",json_bytes(index),0o600,(0,0))
+        self.changed=True
+        self.mkdir(self.directory,0o700,self.owner)
+        need(self.directory.stat().st_uid==self.owner[0] and not (self.directory.stat().st_mode&0o077),"overlay_directory_permissions")
+        self.mkdir(self.dropdir,0o755,(0,0))
+        for name in self.ops:
+            path=ROOT/"scripts"/name
+            atomic_write(path,(new_ops/name).read_bytes(),*self.saved[path][1:])
+        atomic_write(self.catalog_path,self.raw,*self.saved[self.catalog_path][1:])
+        atomic_write(self.private/"candidates.json",json_bytes(self.cache),0o600,self.owner)
+        atomic_write(self.private/"review.json",json_bytes(self.review),0o600,self.owner)
+        atomic_write(self.output,json_bytes(self.overlay),0o600,self.owner)
+        atomic_write(self.drop,("[Service]\nReadWritePaths="+str(self.directory)+"\n").encode(),0o644,(0,0))
+        atomic_write(self.private/"activation.json",json_bytes({"schema":1,"engine":self.daily.m.ENGINE,"enabled":True}),0o600,self.owner)
+        run("systemctl","daemon-reload")
+        need(str(self.directory).encode() in run("systemctl","show",self.service,"-p","ReadWritePaths","--value"),"overlay_write_scope_missing")
+        run("systemctl","start",self.service,timeout=125)
+        live=json.loads(self.output.read_bytes());queue=json.loads((self.private/"review-queue.json").read_bytes())
+        need(live==self.overlay and not queue["records"],"initial_incremental_review_not_empty")
+        need(all(queue["counts"][l]["approved"]==300 for l in ("es","en","fr","de")),"initial_incremental_coverage")
+        print("LOCALIZATION_INITIAL_INCREMENTAL=PASS approved_pairs=1200 pending_pairs=0",flush=True)
+    def resume(self):
+        if self.paused:
+            run("systemctl","start",self.retry);self.paused=False
+    def rollback(self):
+        if self.changed:
+            if not self.paused:self.pause()
+            run("systemctl","stop",self.service,timeout=125)
+            for path,saved in reversed(list(self.saved.items())):
+                if saved is None:
+                    if os.path.lexists(path):
+                        need(path.resolve()==path and path.is_file() and not path.is_symlink(),"unsafe_localization_rollback")
+                        path.unlink()
+                else:atomic_write(path,*saved)
+            for path in reversed(self.created_dirs):path.rmdir()
+            run("systemctl","daemon-reload")
+            self.changed=False
+        self.resume()
+
+
+def deploy(stage,preview_only=False):
     need(ROOT.resolve()==ROOT and stage.parent==ROOT/".incoming" and stage.resolve()==stage,"unsafe_project_stage")
     manifest=json.loads((stage/"manifest.json").read_text())
     need(manifest.get("schema")==2 and manifest.get("geo_mode")=="preserve","invalid_release_mode")
@@ -280,8 +474,11 @@ def deploy(stage):
     need(all(SHA.fullmatch(x) for x in (target,old,retired)) and len({target,old,retired})==3,"invalid_revision")
     need({p.name for p in stage.iterdir()}=={"release.tgz","release.sha256","manifest.json"},"unexpected_stage")
     need(all(p.is_file() and not p.is_symlink() for p in stage.iterdir()),"unsafe_stage_files")
+    localization="localization" in manifest
+    need(not preview_only or localization,"preview_requires_localization")
     selection_only=manifest.get("paths")==["scripts/vivelavita-selection.json"]
     daily_ops=manifest.get("paths")==["BOOTSTRAP.md","docs/vivelavita-migration.md","infra/sexshop-vivelavita-sync.timer","scripts/check-vivelavita-health.mjs","scripts/sync-vivelavita.mjs","scripts/vivelavita-catalog-test.mjs","scripts/vivelavita-selection-policy.mjs"]
+    need(not localization or not (selection_only or daily_ops),"mixed_release_modes")
     daily_names=("sync-vivelavita.mjs","check-vivelavita-health.mjs","vivelavita-selection-policy.mjs")
     timer_path=Path("/etc/systemd/system/sexshop-vivelavita-sync.timer")
     selection_path=ROOT/"scripts/vivelavita-selection.json"
@@ -312,6 +509,7 @@ def deploy(stage):
         made_release=False;switched=False;process=None
         selection_changed=False;catalog_changed=False;timer_paused=False
         changed_ops=[];created_ops=[]
+        loc=LocalizationTransaction(manifest,stage) if localization else None
         saved={}
         def save_state(path):
             need(path.is_file() and not path.is_symlink() and path.resolve()==path,"unsafe_supplier_file")
@@ -347,10 +545,11 @@ def deploy(stage):
             for name in existing:
                 before=(old_ops/name).read_bytes()
                 need((ROOT/"scripts"/name).read_bytes()==before,"supplier_runtime_drift")
-                if not(selection_only and name=="vivelavita-selection.json") and not(daily_ops and name in daily_names[:2]):
+                if not(selection_only and name=="vivelavita-selection.json") and not((daily_ops or localization) and name in daily_names[:2]):
                     need((new_ops/name).read_bytes()==before,"supplier_script_changed")
             if (old_ops/daily_names[2]).is_file():
-                need((ROOT/"scripts"/daily_names[2]).read_bytes()==(old_ops/daily_names[2]).read_bytes()==(new_ops/daily_names[2]).read_bytes(),"supplier_policy_changed")
+                need((ROOT/"scripts"/daily_names[2]).read_bytes()==(old_ops/daily_names[2]).read_bytes(),"supplier_policy_drift")
+                if not localization:need((old_ops/daily_names[2]).read_bytes()==(new_ops/daily_names[2]).read_bytes(),"supplier_policy_changed")
                 need(timer_path.read_bytes()==(old_ops/sync_timer).read_bytes()==(new_ops/sync_timer).read_bytes(),"supplier_timer_changed")
             elif not daily_ops:
                 need(not (new_ops/daily_names[2]).exists(),"unexpected_new_policy")
@@ -391,9 +590,22 @@ def deploy(stage):
                 need(len(candidate["products"])==300 and candidate["missingSlots"]==0 and Counter(p["categories"][0] for p in candidate["products"])==quotas,"daily_candidate_incomplete")
                 need(all(p.get("selectionSlot") and p.get("sourceCategory") for p in candidate["products"]),"daily_candidate_metadata_missing")
                 print("SEVELORA_DAILY_CANDIDATE=PASS products=300 categories=9",flush=True)
+            if loc:
+                preview_catalog=loc.preview()
+                run("runuser","-u","ubuntu","--","env","VIVELAVITA_CATALOG_PATH="+str(preview_catalog),node,str(new_ops/"check-vivelavita-health.mjs"))
+                need(collections.Counter(p["categories"][0] for p in loc.catalog["products"])==collections.Counter(r["category"] for r in json.loads(selection_path.read_bytes())),"localized_category_quotas")
             process=subprocess.Popen(["runuser","-u","ubuntu","--","env","PORT=3419","HOSTNAME=127.0.0.1","NODE_ENV=production","NEXT_PUBLIC_LAUNCH=true","SEVELORA_GEO_LANGUAGE_ENABLED=true","VIVELAVITA_CATALOG_PATH="+str(preview_catalog),node,str(release/"app/apps/ecommerce-shop-demo/server.js")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
             ready(3419);direct_listener(3419);validate(3419);validate_titles(3419)
+            if loc:validate_localized_api(3419,loc.catalog,loc.overlay)
             stop_preview(process);process=None
+            if preview_only:
+                clean_exact(release);made_release=False
+                clean_exact(stage)
+                need(os.readlink(ROOT/"current")=="releases/"+old+"/app" and previous.read_bytes()==old_previous,"preview_changed_release")
+                active()
+                need(geo_identity()==geo and lowcost_identity()==lowcost,"preview_environment_changed")
+                print("LOCALIZATION_RELEASE_PREVIEW=PASS no_public_writes",flush=True)
+                return
             if selection_only:
                 run("systemctl","stop",sync_timer);timer_paused=True
                 need(run("systemctl","show",sync_service,"-p","ActiveState","--value").strip()==b"inactive","sync_in_progress")
@@ -417,10 +629,16 @@ def deploy(stage):
                 catalog_changed=True
                 atomic_write(catalog_path,preview_catalog.read_bytes(),*saved[catalog_path][1:])
                 run(node,str(ROOT/"scripts/check-vivelavita-health.mjs"))
+            if loc:
+                pause_daily();loc.pause();loc.install(new_ops,old)
             atomic_link(ROOT/"current","releases/"+target+"/app");switched=True
             run("systemctl","restart",UNIT);ready(3418);direct_listener(3418)
             geo_environment();validate(3418);validate_titles(3418)
             validate(3418,public=True);validate_titles(3418,public=True)
+            if loc:
+                validate_localized_api(3418,loc.catalog,loc.overlay,public=True)
+                need(all((ROOT/"scripts"/n).read_bytes()==(new_ops/n).read_bytes() for n in loc.ops),"localized_runtime_readback")
+                loc.resume();run("systemctl","start",sync_timer);timer_paused=False
             if daily_ops:
                 from zoneinfo import ZoneInfo
                 from datetime import datetime
@@ -450,6 +668,9 @@ def deploy(stage):
             atomic_write(previous,("releases/"+old+"/app\n").encode(),stat.S_IMODE(old_prev_stat.st_mode),(old_prev_stat.st_uid,old_prev_stat.st_gid))
         except BaseException:
             if process:stop_preview(process)
+            if loc:
+                if loc.changed and not timer_paused:pause_daily()
+                loc.rollback()
             if daily_ops and (changed_ops or created_ops or catalog_changed):
                 if not timer_paused:pause_daily()
                 for path in reversed(changed_ops):restore(path)
@@ -491,16 +712,20 @@ def deploy(stage):
 
 
 if __name__=="__main__":
-    need(os.geteuid()==0 and len(sys.argv)==2 and re.fullmatch(r"[0-9]+",sys.argv[1]),"invalid_entrypoint")
+    need(os.geteuid()==0 and len(sys.argv) in (2,3) and re.fullmatch(r"[0-9]+",sys.argv[1]) and (len(sys.argv)==2 or sys.argv[2]=="--preview"),"invalid_entrypoint")
     stage=ROOT/".incoming"/("seo-geo-"+sys.argv[1])
     try:
-        deploy(stage)
+        deploy(stage,preview_only=len(sys.argv)==3)
     except BaseException:
         # Never leave transfer files after a safely rejected release. Preserve
         # unexpected paths for investigation rather than recursively guessing.
         if stage.is_dir() and stage.resolve()==stage:
-            allowed={"release.tgz","release.sha256","manifest.json","candidate-catalog.json"}
-            if {p.name for p in stage.iterdir()}<=allowed and all(p.is_file() and not p.is_symlink() for p in stage.iterdir()) and no_consumers(stage):
+            allowed={"release.tgz","release.sha256","manifest.json","candidate-catalog.json","localization"}
+            def safe_entry(p):
+                if p.is_symlink():return False
+                if p.name!="localization":return p.is_file()
+                return p.is_dir() and {x.name for x in p.iterdir()}<={"candidate-catalog.json.translations.json"} and all(x.is_file() and not x.is_symlink() for x in p.iterdir())
+            if {p.name for p in stage.iterdir()}<=allowed and all(safe_entry(p) for p in stage.iterdir()) and no_consumers(stage):
                 clean_exact(stage)
                 print("REJECTED_RELEASE_STAGING_CLEANED=PASS",flush=True)
         raise

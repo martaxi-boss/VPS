@@ -1,0 +1,12 @@
+[Unit]
+Description=Retry pending Sevelora private candidates
+ConditionPathExists=/srv/projects/Sexshop/.private/google-localization/activation.json
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+Unit=sexshop-google-localization.service
+
+[Install]
+WantedBy=timers.target
