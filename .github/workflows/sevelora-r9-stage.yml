@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: e8aee0693f532bfdb80baa1f449737be96a91d6d
+          ref: 3ba7244c039f8d9661aafbbb6f7ab770015f01c1
           persist-credentials: false
       - name: Inspect bounded R9 staging names and installed runtime
         env:
@@ -36,7 +36,7 @@ jobs:
           roots=[p for p in home.glob(".sevelora-r9-*") if p.is_dir() and not p.is_symlink()]
           assert len(roots)==1
           root=roots[0]
-          names=sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and not p.is_symlink())
+          names=sorted(str(p.relative_to(root)) for p in root.glob("r[79]/*.json") if p.is_file() and not p.is_symlink())
           assert len(names)<100
           print("R9_PRIVATE_FILE_NAMES="+json.dumps(names))
           runtime=Path("/srv/projects/Sexshop/.private/google-localization-runtime")
@@ -58,7 +58,7 @@ jobs:
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           SSH=(sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3)
-          stage=/srv/projects/Sexshop/.private/google-localization-stage/e8aee0693f532bfdb80baa1f449737be96a91d6d
+          stage=/srv/projects/Sexshop/.private/google-localization-stage/3ba7244c039f8d9661aafbbb6f7ab770015f01c1
           "${SSH[@]}" "sudo -n install -d -m 0700 '$stage'"
           tar -cf - scripts/sevelora-google-*.py scripts/sevelora-translation-integrity.py scripts/sevelora_google_core/*.py scripts/test-sevelora-google-*.py | "${SSH[@]}" "sudo -n tar -xf - -C '$stage' --no-same-owner"
           "${SSH[@]}" "sudo -n sh -c 'cd $stage && python3 scripts/test-sevelora-google-promote.py && python3 scripts/test-sevelora-google-daily.py && python3 scripts/test-sevelora-google-consolidate.py && python3 scripts/sevelora-google-stage-r9.py'"
