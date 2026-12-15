@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const {webdriverRequest}=require('./webdriver-http.cjs');
+const {nativePageStatus}=require('./webdriver-status.cjs');
 const {snapshot,runSuite,delay}=require('./compatibility-common.cjs');
 const mobile=process.env.QA_IOS==='true';
 const endpoint=process.env.WEBDRIVER_URL||'http://127.0.0.1:4444';
@@ -14,7 +15,6 @@ const req=(method,path,body)=>webdriverRequest(endpoint,method,path,body);
     'appium:isHeadless':false,'appium:showXcodeLog':true,
     'appium:wdaStartupRetries':1,'appium:newCommandTimeout':180,'appium:wdaLaunchTimeout':600000,
     'appium:webviewConnectTimeout':60000,'appium:webviewConnectRetries':60,
-    'appium:enableAsyncExecuteFromHttps':true,
     'appium:safariInitialUrl':'https://sevelora.eu/pt/inicio'}:{browserName:'safari',acceptInsecureCerts:false};
   const started=await req('POST','/session',{capabilities:{alwaysMatch:caps}});
   const id=started.value?.sessionId||started.sessionId;
@@ -27,8 +27,7 @@ const req=(method,path,body)=>webdriverRequest(endpoint,method,path,body);
     const driver={
       open:async url=>{
         await command('POST','/url',{url});
-        for(let i=0;i<20;i++){if(await js('return document.readyState')!=='loading')break;await delay(500);}
-        return await command('POST','/execute/async',{script:"var done=arguments[arguments.length-1];fetch(location.href,{cache:'no-store'}).then(r=>done(r.status)).catch(()=>done(0));",args:[]});
+        return await nativePageStatus(js,url);
       },
       snapshot:()=>js('return ('+snapshot.toString()+')();'),
       screenshot:async name=>fs.writeFile('qa-evidence/'+name+'.png',Buffer.from(await command('GET','/screenshot'),'base64')),

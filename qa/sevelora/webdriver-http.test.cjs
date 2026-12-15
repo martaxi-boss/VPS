@@ -11,6 +11,7 @@ const {webdriverRequest,SESSION_DEADLINE_MS,COMMAND_DEADLINE_MS}=require('./webd
    }else if(req.url==='/slow')setTimeout(()=>res.end('{"value":true}'),150);
    else if(req.url==='/invalid')res.end('not json');
    else if(req.url==='/failure'){res.statusCode=500;res.end('{"value":{"error":"unknown error","message":"fixture failure"}}')}
+   else if(req.url==='/apple-error')res.end('{"value":{"error":"javascript error"}}');
    else res.end('{"value":true}');
   });
  });
@@ -24,6 +25,7 @@ const {webdriverRequest,SESSION_DEADLINE_MS,COMMAND_DEADLINE_MS}=require('./webd
   await assert.rejects(webdriverRequest(origin,'GET','/slow',undefined,25),/deadline exceeded/);
   await assert.rejects(webdriverRequest(origin,'GET','/invalid',undefined,1000),/invalid response/);
   await assert.rejects(webdriverRequest(origin,'GET','/failure',undefined,1000),/fixture failure/);
+  await assert.rejects(webdriverRequest(origin,'GET','/apple-error',undefined,1000),/HTTP 200 javascript error/);
   assert.throws(()=>webdriverRequest('https://example.invalid','GET','/status'),/local test server/);
   console.log('WEBDRIVER_HTTP_CONTRACT=PASS');
  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}
