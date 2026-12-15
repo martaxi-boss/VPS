@@ -1,0 +1,41 @@
+name: Sevelora R9 private staging
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/sevelora-r9-stage.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    if: github.actor == 'martaxi-boss' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Inspect bounded R9 staging names and installed runtime
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          test -n "$SSHPASS"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -' <<'PY'
+          from pathlib import Path
+          import json,subprocess
+          home=Path("/home/ubuntu")
+          roots=[p for p in home.glob(".sevelora-r9-*") if p.is_dir() and not p.is_symlink()]
+          assert len(roots)==1
+          root=roots[0]
+          names=sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and not p.is_symlink())
+          assert len(names)<100
+          print("R9_PRIVATE_FILE_NAMES="+json.dumps(names))
+          runtime=Path("/srv/projects/Sexshop/.private/google-localization-runtime")
+          print("RUNTIME_SCRIPT_NAMES="+json.dumps(sorted(p.name for p in (runtime/"scripts").glob("sevelora-google-*.py")) if (runtime/"scripts").is_dir() else []))
+          for unit in ("sexshop-google-localization.service","sexshop-google-localization-retry.timer"):
+              result=subprocess.run(["systemctl","is-active",unit],capture_output=True,text=True)
+              print(unit+"="+result.stdout.strip())
+          PY
