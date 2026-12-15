@@ -5,9 +5,6 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/sevelora-core-seo.yml', 'qa/sevelora/seo-site.json']
   schedule:
     - cron: '37 6 * * 1'
 permissions:
