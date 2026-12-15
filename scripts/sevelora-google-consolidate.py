@@ -340,6 +340,13 @@ def main():
         if output.exists():
             if m.read(output)!=report:raise ValueError("existing_evidence_mismatch")
         else:m.pilot.save(output,report)
+        if preview is not None:
+            draft=stage_editorial_review(c,cache,editorial,preview)
+            draft_path=a.private_dir/("google-r9-editorial-draft-"+sha[:16]+"-"+preview_sha[:16]+".json")
+            with m.pilot.exclusive_cache(draft_path):
+                if draft_path.exists():
+                    if m.read(draft_path)!=draft:raise ValueError("existing_review_draft_mismatch")
+                else:m.pilot.save(draft_path,draft)
     print("GOOGLE_CONSOLIDATED_REVIEW="+json.dumps({"products":len(c["products"]),
         "pairs":len(report["records"]),"languages":report["summary"],"semantic_approvals":0,
         "source_snapshot_matches":cache.get("sourceCatalogSha256")==sha,
