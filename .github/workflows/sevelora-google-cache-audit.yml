@@ -50,4 +50,14 @@ jobs:
           assert source_before==hashlib.sha256(catalog.read_bytes()).hexdigest()
           assert cache_before==hashlib.sha256(cache.read_bytes()).hexdigest()
           print("GOOGLE_PRIVATE_CACHE_READ_ONLY_AUDIT=PASS",flush=True)
+          evidence=pathlib.Path("/home/ubuntu")
+          expected={"sevelora_revisao_privada_r7.zip":"0afa1b6a268e500635e5d8b7ef0b776265863dbf36a336d51dce0bd7f2cb4404",
+                    "sevelora_revisao_privada_r9_delta.zip":"23a5fc99d2449df6604554c535a0161424ce6a65ebd7b8ad2c0b7e20b3ef07a6"}
+          checked={}
+          for filename,want in expected.items():
+              p=evidence/filename
+              checked[filename]={"present":p.is_file() and not p.is_symlink(),
+                                 "sha256_matches":p.is_file() and not p.is_symlink() and hashlib.sha256(p.read_bytes()).hexdigest()==want}
+          checked["private_r9_directories"]=sum(p.is_dir() and not p.is_symlink() for p in evidence.glob(".sevelora-r9-*"))
+          print("SEVELORA_PRIVATE_EVIDENCE="+__import__("json").dumps(checked,sort_keys=True),flush=True)
           PY
