@@ -4,7 +4,7 @@ on:
     branches: [main]
     paths: ['qa/lowcost/webdriver.cjs']
   workflow_run:
-    workflows: ['Low Cost Europa - publicar correcao de fotografias', 'Low Cost Europa - evolucao SEO semanal']
+    workflows: ['Low Cost Europa - publicar correcao de fotografias', 'Low Cost Europa - evolucao SEO semanal', 'Low Cost Europa - publicacao dos guias PT 317']
     types: [completed]
     branches: [main]
   workflow_dispatch:
