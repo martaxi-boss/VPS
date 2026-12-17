@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 umask 022
 TARGET="$1"
-[[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
-BASELINE=88c1eb57552c1822c83b77ee54298c4239a0f038
+test "$TARGET" = 902e56f6a906bf71d58d3f96eb8e01c4e1032cbb
+BASELINE=87e7d1369aceebb1ebfbb3b67c1b618c49ae1881
 ROOT=/srv/projects/lowcost-europa
 ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
 METRICS="$ROOT/.local-metrics"
@@ -17,23 +17,22 @@ exec 9>"$ROOT/private/ops/ptes-deploy.lock"
 flock -w 60 9
 g(){ git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
 BEFORE=$(g rev-parse HEAD)
-test "$BEFORE" = "$BASELINE" || test "$BEFORE" = "$TARGET"
+[[ "$BEFORE" = "$BASELINE" || "$BEFORE" = "$TARGET" ]]
+test "$(g symbolic-ref -q HEAD)" = refs/heads/main
+echo "LOWCOST_ACTIVE_BEFORE=$BEFORE"
 test -z "$(g status --porcelain=v1 --untracked-files=all)"
 test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
-g fetch --quiet --prune --no-tags origin
+g fetch --quiet --no-tags origin refs/heads/main:refs/remotes/origin/main
 test "$(g rev-parse origin/main)" = "$TARGET"
 g merge-base --is-ancestor "$BASELINE" "$TARGET"
-while IFS= read -r path; do
-  case "$path" in
-    apps/integrations/aliexpress/client.py|apps/integrations/tests/test_aliexpress_safety.py|docs/integrations/aliexpress.md|.github/workflows/source-storefront-browser-qa.yml) ;;
-    *) echo "UNEXPECTED_DEPLOY_PATH=$path"; exit 13 ;;
-  esac
-done < <(g diff --name-only "$BASELINE" "$TARGET")
+test "$(g rev-list --count "$BASELINE..$TARGET")" = 1
+expected=$(printf 'M\t%s\n' apps/storefront/seo_editorial.py apps/storefront/templates/storefront/home.html apps/storefront/tests/test_seo_editorial_pt.py)
+test "$(g diff --no-renames --name-status "$BASELINE" "$TARGET")" = "$expected"
 APPUSER="$(systemctl show lowcost-europa.service -p User --value)"
 test "$APPUSER" = le001_1789265592
 APP_PID="$(systemctl show lowcost-europa.service -p MainPID --value)"
 ENV_SHA="$(sha256sum "$ENVFILE" | awk '{print $1}')"
-for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer; do systemctl is-active --quiet "$u"; done
+for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer lowcost-europa-search-referrers.timer; do systemctl is-active --quiet "$u"; done
 # Verify latest database recovery archive without printing its contents.
 python3 - <<'PYBACKUP'
 from pathlib import Path
@@ -63,59 +62,24 @@ verify_ready(){
 rollback(){
   result=$?
   trap - ERR
-  if test "$result" != 0; then
-    echo "SEO_DEPLOY_ROLLBACK_REQUIRED=$result"
+  if test "$result" != 0 && test "$BEFORE" != "$TARGET"; then
+    echo "LOWCOST_PT317_ROLLBACK_REQUIRED=$result"
     if test "$(g rev-parse HEAD)" = "$TARGET" && test -z "$(g status --porcelain=v1 --untracked-files=all)"; then
       g reset --keep "$BEFORE"
     fi
     systemctl reload lowcost-europa.service
     verify_ready
-    echo "SEO_DEPLOY_ROLLBACK_SOURCE=$(g rev-parse HEAD)"
+    echo "LOWCOST_PT317_ROLLBACK_SOURCE=$(g rev-parse HEAD)"
   fi
   exit "$result"
 }
 trap rollback ERR
-g merge --ff-only "$TARGET"
+if test "$BEFORE" != "$TARGET"; then g merge --ff-only "$TARGET"; fi
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py check
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py makemigrations --check --dry-run
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" manage.py migrate --check
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" -m pip check
-# Exercise only synthetic upstream responses and an isolated temporary runtime directory.
-runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PYCOOLDOWN'
-from email.message import Message
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from urllib.error import HTTPError
-from apps.integrations.aliexpress.client import AliExpressClient
-from apps.integrations.aliexpress.config import AliExpressConfig
-from apps.integrations.aliexpress.exceptions import AliExpressRateLimitError
-
-clock={"now":1000.0}
-calls=[]
-def opener(*args,**kwargs):
-    calls.append(1)
-    headers=Message()
-    headers["Retry-After"]="120"
-    raise HTTPError("https://example.invalid",429,"synthetic",headers,None)
-with TemporaryDirectory() as tmp:
-    cfg=AliExpressConfig(app_key="synthetic",app_secret="synthetic",tracking_id="synthetic",
-                         min_interval_seconds=0,max_retry_after_seconds=5)
-    opts=dict(opener=opener,sleeper=lambda _:None,wall_clock=lambda:clock["now"],
-              lock_path=str(Path(tmp)/"lock"),cadence_path=str(Path(tmp)/"cadence"))
-    first=AliExpressClient(cfg,**opts)
-    second=AliExpressClient(cfg,**opts)
-    for client in (first,second):
-        try:
-            client._call("synthetic.method")
-        except AliExpressRateLimitError:
-            pass
-        else:
-            raise AssertionError("Expected explicit provider cooldown")
-    assert len(calls)==1 and second.last_call_metrics.attempts==0
-    assert Path(first._cooldown_path).read_text()=="1120.000000"
-print("LOWCOST_PROVIDER_COOLDOWN_SYNTHETIC=PASS")
-PYCOOLDOWN
-systemctl reload lowcost-europa.service
+if test "$BEFORE" != "$TARGET"; then systemctl reload lowcost-europa.service; fi
 verify_ready
 # Check public content and all original sitemap routes after reloading the application.
 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" - <<'PYSEO'
@@ -129,6 +93,9 @@ def fetch(path):
     with urlopen(base+path,timeout=20) as r:
         assert r.status==200 and r.geturl()==base+path
         assert 'noindex' not in r.headers.get('X-Robots-Tag','').lower()
+        if 'text/html' in r.headers.get('Content-Type','').lower():
+            assert r.headers.get('Content-Security-Policy') == "base-uri 'self'; object-src 'none'; frame-ancestors 'none'", path
+            assert r.headers.get('Permissions-Policy') == 'camera=(), microphone=(), geolocation=()', path
         return r.read(2000000).decode('utf-8')
 class Meta(HTMLParser):
     def __init__(self):
@@ -153,7 +120,12 @@ assert len(urls)==23 and len(set(urls))==23 and urls==fetch('/sitemap.txt').stri
 for url in urls:
     parts=urlsplit(url)
     assert parts.scheme=='https' and parts.netloc=='www.lowcost-europa.eu' and not parts.query
-    parser=Meta();parser.feed(fetch(parts.path))
+    html=fetch(parts.path)
+    parser=Meta();parser.feed(html)
+    if parts.path=="/pt/":
+        assert 'id="guias-portugal"' in html and 'href="/pt/products/hifu/"' in html and 'href="/pt/products/hydrodermoabrasao-aqua-facial-multifuncoes/"' in html
+        assert "preços, cartuchos e assistência" in html and "consumíveis e custo total" in html
+    if parts.path=="/es/": assert 'id="guias-portugal"' not in html
     title=''.join(parser.title_parts).strip()
     assert parser.canonical==[url] and parser.h1==1 and len(parser.desc)==1 and parser.desc[0]
     assert parser.title_count==1 and title,parts.path
@@ -165,13 +137,33 @@ for url in urls:
         assert title=='Equipamentos de Estética Profissional | Lowcost Europa'
         assert parser.desc==['Compare equipamentos de estética profissional em Portugal: HIFU/EMS, cavitação, Aqua Facial, pressoterapia/Tecar e laser. Veja preços no vendedor.']
 print('SEO_PUBLIC_23_URLS_AND_10_LOCALIZED_CATEGORY_METADATA=PASS')
-print('SEO_PT_HOME_COMMERCIAL_METADATA=PASS')
+print('LOWCOST_PT317_PRIORITY_GUIDES_AND_ES_ISOLATION=PASS')
 PYSEO
 test "$(g rev-parse HEAD)" = "$TARGET"
 test "$(g rev-parse origin/main)" = "$TARGET"
 test -z "$(g status --porcelain=v1 --untracked-files=all)"
 test "$(sha256sum "$ENVFILE" | awk '{print $1}')" = "$ENV_SHA"
 test "$(systemctl show lowcost-europa.service -p MainPID --value)" = "$APP_PID"
-for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer; do systemctl is-active --quiet "$u"; done
+for u in lowcost-europa.service nginx postgresql lowcost-europa-cavitation-availability.timer lowcost-europa-search-referrers.timer; do systemctl is-active --quiet "$u"; done
+# Count ignored entries without listing sensitive names or deleting any files.
+python3 - <<'PYHYGIENE'
+import json,subprocess
+from pathlib import Path
+root=Path('/srv/projects/lowcost-europa')
+def git(*args):
+    return subprocess.check_output(['git', '-c', f'safe.directory={root}', '-C',str(root),*args],text=True)
+allowed={'data','private','backups','staticfiles','.venv','venv','.geoip','.legal','.indexnow','.local-metrics','www','bin','.pm2','archive'}
+ignored=git('ls-files','--others','--ignored','--exclude-standard','--directory').splitlines()
+counts={'runtime_or_preserved':0,'generated_cache':0,'other_preserved':0}
+for name in ignored:
+    top=name.split('/',1)[0]
+    if top in allowed or top.startswith('.env'):counts['runtime_or_preserved']+=1
+    elif '__pycache__' in name or name.endswith(('.pyc','.pyo')) or top in {'.ruff_cache','.pytest_cache','node_modules','.cache'}:counts['generated_cache']+=1
+    else:counts['other_preserved']+=1
+print('LOWCOST_IGNORED_RESIDUE_COUNTS='+json.dumps(counts,sort_keys=True))
+PYHYGIENE
+test "$(g rev-parse refs/heads/main)" = "$TARGET"
+test "$(g symbolic-ref -q HEAD)" = refs/heads/main
+test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
 trap - ERR
-echo "LOWCOST_PROVIDER_COOLDOWN_DEPLOY=PASS commit=$TARGET"
+echo "LOWCOST_PT317_DEPLOY=PASS commit=$TARGET"

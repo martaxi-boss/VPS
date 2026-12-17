@@ -1,4 +1,4 @@
-name: Low Cost Europa - evolucao SEO semanal
+name: Low Cost Europa - publicacao dos guias PT 317
 on:
   push:
     branches: [main]
@@ -24,11 +24,11 @@ jobs:
         run: |
           set -euo pipefail
           for n in $(seq 1 120); do
-            pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/315)"
-            test "$(jq -r '.head.sha' <<< "$pr")" = ea564493f44570ef7a2cd0ea2721f62a3a1e69d8
+            pr="$(gh api repos/martaxi-boss/lowcost-europa/pulls/317)"
+            test "$(jq -r '.head.sha' <<< "$pr")" = 386b82dd9cef7defdd7d808919cbedf32006ef25
             if jq -e '.merged==true' <<< "$pr" >/dev/null; then
               target="$(jq -r '.merge_commit_sha' <<< "$pr")"
-              [[ "$target" =~ ^[0-9a-f]{40}$ ]]
+              test "$target" = 902e56f6a906bf71d58d3f96eb8e01c4e1032cbb
               jq -e '.base.ref=="main" and .head.repo.full_name=="martaxi-boss/lowcost-europa"' <<< "$pr" >/dev/null
               gh api repos/martaxi-boss/lowcost-europa/branches/main | jq -e --arg sha "$target" '.protected and .commit.sha==$sha' >/dev/null
               runs="$(gh api "repos/martaxi-boss/lowcost-europa/actions/runs?head_sha=$target&event=push&per_page=50")"
@@ -46,7 +46,7 @@ jobs:
             sleep 10
           done
           echo 'PROTECTED_MERGE_OR_CI_NOT_CONFIRMED'; exit 10
-      - name: Deploy approved AliExpress cooldown with rollback and preserved storefront
+      - name: Publish only the two approved Portuguese guides; verify production or roll back
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
@@ -76,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = martaxi-boss/VPS
-          branch='ops/lowcost-provider-cooldown-20261213'
+          branch='ops/lowcost-pt-guides-317'
           matches="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=closed -f base=main -f "head=${GITHUB_REPOSITORY_OWNER}:$branch")"
           pr="$(jq -ce --arg sha "$GITHUB_SHA" '[.[]|select(.merged_at!=null and .merge_commit_sha==$sha)] | if length==1 then .[0] else error("Expected one exact merged release PR") end' <<< "$matches")"
           jq -e --arg branch "$branch" --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '.merged_at!=null and .base.ref=="main" and .head.ref==$branch and .head.repo.full_name==$repo and .merge_commit_sha==$sha' <<< "$pr" >/dev/null
