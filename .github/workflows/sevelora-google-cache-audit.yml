@@ -71,106 +71,47 @@ jobs:
           print('GOOGLE_PRIVATE_CACHE_READ_ONLY_AUDIT=PASS')
           print('GOOGLE_CURRENT_APPROVALS='+json.dumps({**report,'source_sha256':digest,'overlay_sha256':before[str(output)],'provider_calls':0,'writes':0},sort_keys=True),flush=True)
           PY
-      # One-time read-only review receipt. Remove this step from the draft after
-      # the six current substitutions are reviewed. Never merge its export.
-      - name: Seal six-catalogue-item review receipt on the existing VPS
-        id: private_review_receipt
+      - name: Initialise one-use Sevelora review recipient in VPS tmpfs
         if: always() && github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.number == 583 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'review/sevelora-incremental-translation-status-20261219' && github.base_ref == 'main'
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
           set -euo pipefail
           set +x
-          umask 077
           test -s "$RUNNER_TEMP/kh"
           test -n "$SSHPASS"
-          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -' > "$RUNNER_TEMP/sevelora-private-review.cms" <<'SEALED_REVIEW_PY'
-          import datetime, gzip, hashlib, importlib.util, json, os, pathlib, stat, subprocess, sys
-          KEEP = ("9011094","9014436","9014950-440547","9024752","9026121","9031141")
-          LANGUAGES = ("es","en","fr","de")
-          CERT = "-----BEGIN CERTIFICATE-----\nMIIENTCCAp2gAwIBAgIUN1STzbRlYPi7XuunO+7FkDacpRcwDQYJKoZIhvcNAQEL\nBQAwKjEoMCYGA1UEAwwfU2V2ZWxvcmEtUHJpdmF0ZS1SZXZpZXctUmVjZWlwdDAe\nFw0yNjEyMTkxODUyMzdaFw0yNjEyMjAxODUyMzdaMCoxKDAmBgNVBAMMH1NldmVs\nb3JhLVByaXZhdGUtUmV2aWV3LVJlY2VpcHQwggGiMA0GCSqGSIb3DQEBAQUAA4IB\njwAwggGKAoIBgQCvDcEu1HwNSnI1qBsoymuVWzaOmmD0CKRY5tOWZjWNi/ppUteV\n3Um0Yp7Vq3DhSmZDHHY8apUGM31gtGELVq2VKKDeZc5idY+o78vml1XFZAEoU84Q\ng2suHYeExENV1PPfPsygbvSE0XAiLfi0HHI8kFQktQo9QS8SiP8aewUTPGB636dZ\nMI+I3+5d6OJ0FtGXnQzfnuyzgO2e8d2IoxaknwKNIi3wECTQGH/s8EbLYhyDDLyG\n2KSEPH+ZUWpngw1hYblvVGPRw0S3iDk2AbXiv8HHuU/4XE0axbW2jx5mIHBu0g8i\nKxCqaqAJBC4lwa2NSIfJk58MWLcCZ7P1BDsnpDtJWHrCF0E2bfEI9EU79d3DSvPk\nwRMbgWRLlMgW9nIN3wyMM6JSzQozXh4Yx1Zsn68qsk+r+enwS2z28bxY3jMH5sDc\nGPLQ77ERFjWsr5o40l7HobBjqN2Wl2rewRnjJ2l7VzvkK8NzIHAC6y0gKEhDjZod\nF8G8mrlpM8I7Xn0CAwEAAaNTMFEwHQYDVR0OBBYEFGikshJKQJOGtgsIFWZMXT2i\nT/poMB8GA1UdIwQYMBaAFGikshJKQJOGtgsIFWZMXT2iT/poMA8GA1UdEwEB/wQF\nMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAIs729TgYv+z4adnKW+DA70De/iW66aZ\nkzdHWNodF3BQTpN3X+CyGyZlDQqEZp96hFASGhNs9U/qTCB1GOkx9v+mDXkiVv71\n/n0nJNAviCY2StU6tohTlcEqGtzl6cvCxgIPfyyyMNosVivdz9pL4yUBOISpcWXH\nHgAX5TPm6j1FrHhrcn5+skSnmFHnXQMAz30QcpSoldDvzTVJHUYpJ0A6YG8BPWS3\nmEV662N+aUo6Od1VKwt996x3BU9H7RZPYlW7F2QmUJ9vjMGNmqRujWaQs2JHFWEw\nOLrZqa+eQE2/3DzPQuAQ2SiinR5QAlBE244mXLf6h4RnkNL+gr8VYzBwbvxHq4zv\nkUSuVGhXEnmy3Q2Zg9MiflMFUsuc6rX4iYTQ5+8QmdRBeoN3gqIeCWb80E1iiyrG\nE01HjuLCQ/uRUQlS5PWUSu7/1V0G2dYHrhA1Tz9zGMRqbkZTvp5IPKa1u1m1/p1M\nSURAMjVzWzIHNfsA8FV9vaPGAuz1tHqo4Q==\n-----END CERTIFICATE-----\n"
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -' <<'SEALED_RECEIVER_PY'
+          import base64, datetime, os, pathlib, stat, subprocess
+          parent=pathlib.Path('/run')
+          root=parent/'sevelora-review-20261219-pr583'
+          pem=root/'recipient.pem'
+          cert=root/'recipient.crt'
+          expires=datetime.datetime(2026,12,19,19,30,tzinfo=datetime.timezone.utc)
           def main():
-              until = datetime.datetime(2026,12,19,20,10,tzinfo=datetime.timezone.utc)
-              assert datetime.datetime.now(datetime.timezone.utc) < until
-              sys.dont_write_bytecode=True
-              root=pathlib.Path('/srv/projects/Sexshop')
-              private=root/'.private/google-localization'
-              runtime=root/'.private/google-localization-runtime'
-              source=root/'data/vivelavita-catalog.json'
-              files=(source,private/'candidates.json',private/'review.json',root/'data/localization/vivelavita-catalog.json.translations.json')
-              def read(p):
-                  assert p.resolve()==p and p.is_file() and not p.is_symlink() and p.stat().st_size<=32*1024*1024
-                  return p.read_bytes()
-              before=[read(p) for p in files]
-              assert all(stat.S_IMODE(p.stat().st_mode)==0o600 for p in files[1:])
-              assert runtime.resolve()==runtime and runtime.stat().st_uid==0
-              EXPECTED_RUNTIME={"sevelora-google-daily.py":"43f2c4ca895afccfcdc5500ca83475f37783298d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"68cf0a3712e6e7e05759d96294becc85928a9e1f","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2"}
-              for name,want in EXPECTED_RUNTIME.items():
-                  p=runtime/name
-                  raw=read(p)
-                  assert p.stat().st_uid==0 and not p.stat().st_mode&0o022
-                  assert hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()==want
-              sys.path.insert(0,str(runtime))
-              spec=importlib.util.spec_from_file_location('active_daily',runtime/'sevelora-google-daily.py')
-              daily=importlib.util.module_from_spec(spec);spec.loader.exec_module(daily)
-              m=daily.m
-              cat,digest=daily.fresh_catalog(source)
-              assert digest==hashlib.sha256(before[0]).hexdigest()
-              assert len(cat['products'])==300
-              cache,review,overlay=map(json.loads,before[1:])
-              assert daily.validated_previous(overlay)
-              assert m.pilot.LANGS==LANGUAGES and cache.get('mode')==m.pilot.MODE
-              assert cache.get('schema')==1 and cache.get('production_authorized') is False
-              assert isinstance(cache.get('entries'),dict)
-              m.decisions(review)
-              products={p['id']:p for p in cat['products'] if p['id'] in KEEP}
-              assert set(products)==set(KEEP)
-              body={'scope':'sevelora-six-private-review-20261219','updatedAt':cat['updatedAt'],
-                    'sourceDigest':digest,'candidateSnapshotMatches':cache.get('sourceCatalogSha256')==digest,'products':[]}
-              for sku in KEEP:
-                  p=products[sku]
-                  q=m.editorial_source(p,review)
-                  approved=overlay['entries'].get(sku,{})
-                  raw={'fields':{k:p[k] for k in ('id','name','description','brand')},
-                       'selectionSlot':p.get('selectionSlot'),'rawSourceHash':m.guard.source_hash(p),'pairs':{}}
-                  if q is not p: raw['editorialSource']={k:q[k] for k in ('id','name','description','brand')}
-                  for lang in LANGUAGES:
-                      candidate=m.candidate(p,cache,lang)
-                      current=approved.get('translations',{}).get(lang)
-                      active=bool([sku,lang] not in overlay['reviewRequired'] and
-                                  approved.get('rawSourceHash')==raw['rawSourceHash'] and
-                                  approved.get('sourceHash')==m.core.source_hash(m.PROFILE,m.project(q)) and
-                                  m.accepted(q,current,lang))
-                      raw['pairs'][lang]={'candidate':candidate,'candidateHash':m.pair_hash(candidate) if candidate else None,
-                                          'approvedMatchingSource':active}
-                  body['products'].append(raw)
-              assert before==[read(p) for p in files]
-              payload=json.dumps(body,ensure_ascii=False,separators=(',',':')).encode('utf-8')
-              assert len(payload)<=1024*1024
-              cert_fd=os.memfd_create('private-review-cert',flags=os.MFD_CLOEXEC)
+              assert os.geteuid()==0
+              assert datetime.datetime.now(datetime.timezone.utc) < expires
+              assert subprocess.check_output(['/usr/bin/findmnt','-n','-o','FSTYPE','--target','/run'],text=True).strip()=='tmpfs'
+              os.umask(0o077)
+              root.mkdir(mode=0o700,exist_ok=False)
               try:
-                  os.write(cert_fd,CERT.encode('ascii'))
-                  os.lseek(cert_fd,0,os.SEEK_SET)
-                  sealed=subprocess.run(['/usr/bin/openssl','cms','-encrypt','-binary','-outform','DER','-aes-256-gcm',
-                                         '-recip',f'/proc/self/fd/{cert_fd}','-keyopt','rsa_padding_mode:oaep',
-                                         '-keyopt','rsa_oaep_md:sha256'],input=gzip.compress(payload),pass_fds=(cert_fd,),
-                                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,check=True)
-                  assert sealed.stdout
-                  sys.stdout.buffer.write(sealed.stdout)
-              finally:
-                  os.close(cert_fd)
+                  result=subprocess.run(['/usr/bin/openssl','req','-x509','-newkey','rsa:3072','-nodes','-days','1',
+                                        '-subj','/CN=Sevelora-Review-Import-583','-keyout',str(pem),'-out',str(cert)],
+                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15,check=True)
+                  assert all(p.is_file() and not p.is_symlink() and p.stat().st_uid==0 and stat.S_IMODE(p.stat().st_mode)==0o600 for p in (pem,cert))
+                  remaining=int((expires-datetime.datetime.now(datetime.timezone.utc)).total_seconds())
+                  assert 1 <= remaining <= 2700
+                  cleanup='rm -f -- /run/sevelora-review-20261219-pr583/recipient.pem /run/sevelora-review-20261219-pr583/recipient.crt; rmdir -- /run/sevelora-review-20261219-pr583'
+                  subprocess.run(['/usr/bin/systemd-run','--unit=sevelora-review-receipt-expiry-583',f'--on-active={remaining}s',
+                                  '/bin/sh','-eu','-c',cleanup],
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=True)
+              except Exception:
+                  pem.unlink(missing_ok=True)
+                  cert.unlink(missing_ok=True)
+                  root.rmdir()
+                  raise
+              print('SEVELORA_REVIEW_IMPORT_CERT_B64='+base64.b64encode(cert.read_bytes()).decode('ascii'),flush=True)
           try:
               main()
           except Exception:
-              raise SystemExit('SEVELORA_PRIVATE_REVIEW_EXPORT_REFUSED')
-          SEALED_REVIEW_PY
-          test -s "$RUNNER_TEMP/sevelora-private-review.cms"
-          echo 'sealed=true' >> "$GITHUB_OUTPUT"
-          echo SEVELORA_PRIVATE_REVIEW_EXPORT=SEALED
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: always() && github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.number == 583 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'review/sevelora-incremental-translation-status-20261219' && github.base_ref == 'main' && steps.private_review_receipt.outputs.sealed == 'true'
-        with:
-          name: sevelora-private-review-sealed
-          path: ${{ runner.temp }}/sevelora-private-review.cms
-          retention-days: 1
-          if-no-files-found: error
+              raise SystemExit('SEVELORA_REVIEW_RECIPIENT_REFUSED')
+          SEALED_RECEIVER_PY
