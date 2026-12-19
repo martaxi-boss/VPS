@@ -84,7 +84,7 @@ jobs:
           umask 077
           test -s "$RUNNER_TEMP/kh"
           test -n "$SSHPASS"
-          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -' > "$RUNNER_TEMP/sevelora-private-review.cms" <<'PY'
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -' > "$RUNNER_TEMP/sevelora-private-review.cms" <<'SEALED_REVIEW_PY'
           import datetime, gzip, hashlib, importlib.util, json, os, pathlib, stat, subprocess, sys
           KEEP = ("9011094","9014436","9014950-440547","9024752","9026121","9031141")
           LANGUAGES = ("es","en","fr","de")
@@ -163,7 +163,7 @@ jobs:
               main()
           except Exception:
               raise SystemExit('SEVELORA_PRIVATE_REVIEW_EXPORT_REFUSED')
-          PY
+          SEALED_REVIEW_PY
           test -s "$RUNNER_TEMP/sevelora-private-review.cms"
           echo 'sealed=true' >> "$GITHUB_OUTPUT"
           echo SEVELORA_PRIVATE_REVIEW_EXPORT=SEALED
