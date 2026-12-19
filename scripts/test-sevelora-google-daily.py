@@ -131,3 +131,78 @@ with tempfile.TemporaryDirectory() as name:
     assert sum(x["approved"] for x in q["counts"].values())==0
     assert sum(x["missing"] for x in q["counts"].values())==3
 print("PASS private candidate-only daily mode, no production overlay access, no-change and price-only reuse, partial checkpoint, original activation gate preserved")
+
+
+# Aggregate review inspection: a stocked product can have four different
+# localization outcomes without the audit approving anything or calling Google.
+with tempfile.TemporaryDirectory() as name:
+    import contextlib
+    import io
+    import sys
+    from unittest.mock import patch
+
+    root=Path(name)
+    private=root/".private/google-localization"
+    data=root/"data"
+    (data/"localization").mkdir(parents=True)
+    private.mkdir(parents=True)
+    products=[{"id":str(10000+i),"name":"Marca artigo","description":"Marca: medida 20 cm.",
+               "brand":"Marca","price":20} for i in range(300)]
+    catalog={"version":1,"merchantId":"vivelavita","feedId":"pt-top2000",
+             "updatedAt":now.isoformat(),"products":products}
+    source=data/"vivelavita-catalog.json"
+    m.pilot.save(source,catalog)
+    catalog,sha=m.pilot.load_catalog(source)
+    cache,jobs,_=m.pilot.make_plan(catalog,{})
+    cache["sourceCatalogSha256"]=sha
+    for batch in m.pilot.batches(jobs):
+        m.pilot.apply_result(cache,batch,{"results":[
+            {"id":j["id"],"text":"Marca item" if j["field"]=="name" else "Marca: length 20 cm."}
+            for j in batch]})
+    approvals=[]
+    for p in catalog["products"]:
+        for lang in m.pilot.LANGS:
+            raw=m.candidate(p,cache,lang)
+            approvals.append({"id":p["id"],"language":lang,"sourceHash":m.guard.source_hash(p),
+                "candidateHash":m.pair_hash(raw),"targetHash":m.pair_hash(raw),
+                "decision":"approved","reviewedFields":["name","description"]})
+    review={"schema":1,"engine":m.ENGINE,"production_authorized":True,
+            "reviewedBy":"synthetic fixture only","approvals":approvals}
+    overlay,_=m.build(catalog,cache,review,require_complete=True)
+    output=data/"localization/vivelavita-catalog.json.translations.json"
+    helper=d.load("translation_status","sevelora-google-translation-status.py")
+    p=catalog["products"][0]
+    for lang in ("en","fr","de"):
+        overlay["entries"][p["id"]]["translations"].pop(lang)
+        overlay["reviewRequired"].append([p["id"],lang])
+    cache["entries"][p["id"]]["translations"]["fr"]["description"]["text"]="Marca : mesure 40 cm."
+    cache["entries"][p["id"]]["translations"]["de"].pop("description")
+    paths=(source,private/"candidates.json",private/"review.json",output)
+    for path,document in zip(paths[1:],(cache,review,overlay)):
+        m.pilot.save(path,document)
+    before=tuple(path.read_bytes() for path in paths)
+    report=helper.inspect(root,now=now)
+    assert report["pending_pairs"]==3 and report["status"]=="pending"
+    assert report["totals"]=={
+        "approved":1197,"missing_candidate":1,"needs_structural_review":1,
+        "awaiting_semantic_review":1}
+    assert report["by_language"]["en"]["awaiting_semantic_review"]==1
+    assert report["by_language"]["fr"]["needs_structural_review"]==1
+    assert report["by_language"]["de"]["missing_candidate"]==1
+    assert tuple(path.read_bytes() for path in paths)==before
+    stdout=io.StringIO()
+    with contextlib.redirect_stdout(stdout),patch.object(sys,"argv",["translation-status",str(root)]):
+        assert helper.main()==0
+    assert "Marca" not in stdout.getvalue() and p["id"] not in stdout.getvalue()
+    catalog["products"][0]["price"]+=1
+    m.pilot.save(source,catalog)
+    try:
+        helper.inspect(root,now=now)
+    except helper.AuditError as exc:
+        assert str(exc)=="LOCALIZATION_SNAPSHOT_NOT_CURRENT"
+    else:
+        raise AssertionError("different source snapshot incorrectly classified")
+    _,cache["sourceCatalogSha256"]=m.pilot.load_catalog(source)
+    m.pilot.save(private/"candidates.json",cache)
+    assert helper.inspect(root,now=now)["totals"]==report["totals"]
+print("PASS read-only localization receipt: aggregate classifications, snapshot mismatch and price-only reuse")
