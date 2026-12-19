@@ -169,8 +169,13 @@ jobs:
               root=pathlib.Path('/srv/projects/Sexshop')
               private=root/'.private/google-localization'
               runtime=root/'.private/google-localization-runtime'
-              archive=root/'.private/google-localization-stage'
-              require(archive.resolve()==archive and archive.is_dir() and archive.stat().st_uid==0 and not archive.stat().st_mode&0o077,'UNSAFE_ROLLBACK_ROOT')
+              backup_parent=pathlib.Path('/var/lib')
+              archive=backup_parent/'sevelora-reviewed-text-rollback'
+              require(backup_parent.resolve()==backup_parent and backup_parent.is_dir()
+                      and backup_parent.stat().st_uid==0 and not backup_parent.stat().st_mode&0o022,'UNSAFE_ROLLBACK_PARENT')
+              if os.path.lexists(archive):
+                  require(archive.resolve()==archive and archive.is_dir() and archive.stat().st_uid==0
+                          and stat.S_IMODE(archive.stat().st_mode)==0o700,'UNSAFE_ROLLBACK_ROOT')
               require(runtime.resolve()==runtime and runtime.stat().st_uid==0,'UNSAFE_RUNTIME')
               EXPECTED_RUNTIME={"sevelora-google-daily.py":"43f2c4ca895afccfcdc5500ca83475f37783298d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"68cf0a3712e6e7e05759d96294becc85928a9e1f","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2"}
               for name,want in EXPECTED_RUNTIME.items():
@@ -234,6 +239,11 @@ jobs:
                   print('SEVELORA_REVIEW_CANARY=PASS approved=1200 pending=0 unchanged=1176',flush=True)
                   require(all(read(p)==b for p,b in before.items()),'PREVIEW_INPUT_CHANGED')
                   not_syncing()
+                  if not archive.exists():
+                      archive.mkdir(mode=0o700,exist_ok=False)
+                      syncdir(backup_parent)
+                  require(archive.resolve()==archive and archive.is_dir() and archive.stat().st_uid==0
+                          and stat.S_IMODE(archive.stat().st_mode)==0o700,'UNSAFE_ROLLBACK_ROOT')
                   backup=archive/'rollback-review-583-20261219'
                   backup.mkdir(mode=0o700,exist_ok=False)
                   for p in to_write:write(backup/p.name,before[p],(0,0))
