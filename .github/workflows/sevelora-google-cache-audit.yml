@@ -71,47 +71,193 @@ jobs:
           print('GOOGLE_PRIVATE_CACHE_READ_ONLY_AUDIT=PASS')
           print('GOOGLE_CURRENT_APPROVALS='+json.dumps({**report,'source_sha256':digest,'overlay_sha256':before[str(output)],'provider_calls':0,'writes':0},sort_keys=True),flush=True)
           PY
-      - name: Initialise one-use Sevelora review recipient in VPS tmpfs
-        if: always() && github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.number == 583 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'review/sevelora-incremental-translation-status-20261219' && github.base_ref == 'main'
+      # One-time owner-authorized editorial repair: exact snapshot, IDs, blobs
+      # and retention window. This operational step must never be merged.
+      - name: Validate and atomically promote the six reviewed Sevelora revisions
+        if: success() && github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.number == 583 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'review/sevelora-incremental-translation-status-20261219' && github.base_ref == 'main'
         env:
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           set +x
+          umask 077
           test -s "$RUNNER_TEMP/kh"
           test -n "$SSHPASS"
-          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -' <<'SEALED_RECEIVER_PY'
-          import base64, datetime, os, pathlib, stat, subprocess
-          parent=pathlib.Path('/run')
-          root=parent/'sevelora-review-20261219-pr583'
-          pem=root/'recipient.pem'
-          cert=root/'recipient.crt'
-          expires=datetime.datetime(2026,12,19,19,30,tzinfo=datetime.timezone.utc)
-          def main():
-              assert os.geteuid()==0
-              assert datetime.datetime.now(datetime.timezone.utc) < expires
-              assert subprocess.check_output(['/usr/bin/findmnt','-n','-o','FSTYPE','--target','/run'],text=True).strip()=='tmpfs'
-              os.umask(0o077)
-              root.mkdir(mode=0o700,exist_ok=False)
+          cipher="$(curl --fail --silent --show-error --max-time 15 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" 'https://api.github.com/repos/martaxi-boss/VPS/git/blobs/ad1e310d37429bdbe7bd384a91e8c25fad707899' | python3 -c 'import base64,hashlib,json,sys; j=json.load(sys.stdin); b=base64.b64decode(j["content"]); assert len(b)<=32768 and hashlib.sha256(b).hexdigest()=="428a9286706e12e29d5be8290e67c224a5172b602791babc30fd306c3f02f93f"; print(base64.b64encode(b).decode("ascii"))')"
+          {
+          printf "CIPHERTEXT_B64 = '%s'\n" "$cipher"
+          cat <<'PROMOTE_REVIEWED_24'
+          import base64, contextlib, datetime, fcntl, gzip, hashlib, importlib.util, io, json
+          import os, pathlib, pwd, re, stat, subprocess, sys, tempfile, xml.etree.ElementTree as ET
+          KEEP=("9011094","9014436","9014950-440547","9024752","9026121","9031141")
+          LANGUAGES=("es","en","fr","de")
+          SITE='https://sevelora.eu'
+          EXPIRES=datetime.datetime(2026,12,19,19,30,tzinfo=datetime.timezone.utc)
+          SNAPSHOT="87745c9c56e6a38460b70aa0146044ef5092ccead3326b25c710b5f638509486"
+          STAMP="2026-12-19T00:00:01.254Z"
+          def require(condition,code):
+              if not condition: raise Refused(code)
+          class Refused(Exception):pass
+          def sha(data):return hashlib.sha256(data).hexdigest()
+          def read(p):
+              require(p.resolve()==p and p.is_file() and not p.is_symlink() and p.stat().st_size<=32*1024*1024,'UNSAFE_OR_MISSING_INPUT')
+              return p.read_bytes()
+          def syncdir(p):
+              fd=os.open(p,os.O_DIRECTORY|os.O_NOFOLLOW)
+              try:os.fsync(fd)
+              finally:os.close(fd)
+          def write(p,b,owner):
+              fd,tmp=tempfile.mkstemp(prefix='.sevelora-review-583-',dir=p.parent)
               try:
-                  result=subprocess.run(['/usr/bin/openssl','req','-x509','-newkey','rsa:3072','-nodes','-days','1',
-                                        '-subj','/CN=Sevelora-Review-Import-583','-keyout',str(pem),'-out',str(cert)],
-                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15,check=True)
-                  assert all(p.is_file() and not p.is_symlink() and p.stat().st_uid==0 and stat.S_IMODE(p.stat().st_mode)==0o600 for p in (pem,cert))
-                  remaining=int((expires-datetime.datetime.now(datetime.timezone.utc)).total_seconds())
-                  assert 1 <= remaining <= 2700
-                  cleanup='rm -f -- /run/sevelora-review-20261219-pr583/recipient.pem /run/sevelora-review-20261219-pr583/recipient.crt; rmdir -- /run/sevelora-review-20261219-pr583'
-                  subprocess.run(['/usr/bin/systemd-run','--unit=sevelora-review-receipt-expiry-583',f'--on-active={remaining}s',
-                                  '/bin/sh','-eu','-c',cleanup],
-                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=True)
-              except Exception:
-                  pem.unlink(missing_ok=True)
+                  with os.fdopen(fd,'wb') as f:
+                      os.fchown(f.fileno(),*owner)
+                      os.fchmod(f.fileno(),0o600)
+                      f.write(b);f.flush();os.fsync(f.fileno())
+                  os.replace(tmp,p)
+                  syncdir(p.parent)
+              finally:
+                  if os.path.exists(tmp):os.unlink(tmp)
+          @contextlib.contextmanager
+          def lock(path,uid):
+              require(path.resolve()==path and path.is_file() and not path.is_symlink() and path.stat().st_uid==uid,'UNSAFE_OR_MISSING_LOCK')
+              fd=os.open(path,os.O_RDWR|os.O_NOFOLLOW)
+              try:
+                  fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                  yield
+              finally:os.close(fd)
+          def not_syncing():
+              s=subprocess.run(['/usr/bin/systemctl','show','sexshop-vivelavita-sync.service','-p','ActiveState','--value'],capture_output=True,timeout=10,check=True)
+              require(s.stdout.strip()==b'inactive','CATALOGUE_SYNC_RUNNING')
+          def read_plan():
+              root=pathlib.Path('/run/sevelora-review-20261219-pr583')
+              cert=root/'recipient.crt';key=root/'recipient.pem'
+              require(root.resolve()==root and root.stat().st_uid==0 and stat.S_IMODE(root.stat().st_mode)==0o700,'UNSAFE_RECIPIENT')
+              for p in (cert,key):
+                  read(p)
+                  require(p.stat().st_uid==0 and stat.S_IMODE(p.stat().st_mode)==0o600,'UNSAFE_RECIPIENT')
+              ciphertext=base64.b64decode(CIPHERTEXT_B64,validate=True)
+              require(sha(ciphertext)=='428a9286706e12e29d5be8290e67c224a5172b602791babc30fd306c3f02f93f','CIPHERTEXT_MISMATCH')
+              try:
+                  r=subprocess.run(['/usr/bin/openssl','cms','-decrypt','-binary','-inform','DER','-recip',str(cert),'-inkey',str(key)],
+                                   input=ciphertext,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,check=True)
+              finally:
+                  key.unlink(missing_ok=True)
                   cert.unlink(missing_ok=True)
-                  root.rmdir()
-                  raise
-              print('SEVELORA_REVIEW_IMPORT_CERT_B64='+base64.b64encode(cert.read_bytes()).decode('ascii'),flush=True)
+              with gzip.GzipFile(fileobj=io.BytesIO(r.stdout)) as f:raw=f.read(131073)
+              require(len(raw)<=131072 and sha(raw)=='3ee8e8470984a2b7479f7f9c7c8efbb36b6937cf684f17ada9b8c726a5345513','REVIEW_PLAN_MISMATCH')
+              return json.loads(raw)
+          def check_web(ids,targets):
+              def request(path):
+                  a=subprocess.run(['/usr/bin/curl','--fail','--silent','--max-time','10','--resolve','sevelora.eu:443:127.0.0.1',SITE+path],
+                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=True)
+                  return a.stdout
+              for lang in ('pt-PT',*LANGUAGES):
+                  p=json.loads(request('/api/catalogo?lang='+lang))
+                  require(p['updatedAt']==STAMP and p['stale'] is False
+                          and len(p['products'])==300 and {x['id'] for x in p['products']}==ids,'PUBLIC_CATALOGUE_MISMATCH')
+                  require(all(x.get('contentLanguage','pt-PT')==lang for x in p['products']),'PUBLIC_LANGUAGE_FALLBACK')
+                  for x in p['products']:
+                      if x['id'] in KEEP:
+                          require(all(x[k]==v for k,v in targets[(x['id'],lang)].items()),'PUBLIC_REVIEW_TEXT_MISMATCH')
+              urls={e.text for e in ET.fromstring(request('/sitemap-search.xml')).iter() if e.tag.endswith('}loc')}
+              require(len(urls)==1879 and all(f'{SITE}/{lang}/produto/{sku}' in urls for sku in KEEP for lang in LANGUAGES),'PUBLIC_SITEMAP_MISMATCH')
+          def main():
+              require(os.geteuid()==0 and datetime.datetime.now(datetime.timezone.utc)<EXPIRES,'ONE_USE_WINDOW_EXPIRED')
+              now=datetime.datetime.now(datetime.timezone.utc)
+              require(15 <= (now.hour*60+now.minute) < 23*60+45,'CATALOGUE_SYNC_WINDOW')
+              root=pathlib.Path('/srv/projects/Sexshop')
+              private=root/'.private/google-localization'
+              runtime=root/'.private/google-localization-runtime'
+              archive=root/'.private/google-localization-stage'
+              require(archive.resolve()==archive and archive.is_dir() and archive.stat().st_uid==0 and not archive.stat().st_mode&0o077,'UNSAFE_ROLLBACK_ROOT')
+              require(runtime.resolve()==runtime and runtime.stat().st_uid==0,'UNSAFE_RUNTIME')
+              EXPECTED_RUNTIME={"sevelora-google-daily.py":"43f2c4ca895afccfcdc5500ca83475f37783298d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"68cf0a3712e6e7e05759d96294becc85928a9e1f","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2"}
+              for name,want in EXPECTED_RUNTIME.items():
+                  p=runtime/name;data=read(p)
+                  require(p.stat().st_uid==0 and not p.stat().st_mode&0o022 and
+                          hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==want,'INSTALLED_VALIDATOR_MISMATCH')
+              sys.dont_write_bytecode=True
+              sys.path.insert(0,str(runtime))
+              spec=importlib.util.spec_from_file_location('active_daily',runtime/'sevelora-google-daily.py')
+              daily=importlib.util.module_from_spec(spec);spec.loader.exec_module(daily)
+              m=daily.m
+              source=root/'data/vivelavita-catalog.json'
+              cache_file=private/'candidates.json';review_file=private/'review.json';queue_file=private/'review-queue.json'
+              overlay_file=root/'data/localization/vivelavita-catalog.json.translations.json'
+              targets={}
+              user=pwd.getpwnam('ubuntu');owner=(user.pw_uid,user.pw_gid)
+              locks=(private/'refresh.lock',pathlib.Path(str(cache_file)+'.lock'),pathlib.Path(str(overlay_file)+'.lock'))
+              to_write=(review_file,queue_file,overlay_file)
+              with contextlib.ExitStack() as stack:
+                  for lp in locks:stack.enter_context(lock(lp,owner[0]))
+                  not_syncing()
+                  cat,digest=daily.fresh_catalog(source)
+                  require(digest==SNAPSHOT and cat['updatedAt']==STAMP and len(cat['products'])==300,'CATALOGUE_CHANGED')
+                  before={p:read(p) for p in (source,cache_file,*to_write)}
+                  for p in to_write:
+                      s=p.stat()
+                      require((s.st_uid,s.st_gid)==owner and stat.S_IMODE(s.st_mode)==0o600,'UNSAFE_REVIEW_FILE')
+                  cache=json.loads(before[cache_file]);old=json.loads(before[review_file]);overlay=json.loads(before[overlay_file])
+                  require(cache.get('sourceCatalogSha256')==digest and daily.validated_previous(overlay),'LOCALIZATION_NOT_CURRENT')
+                  require(json.loads(read(private/'activation.json'))=={'schema':1,'engine':m.ENGINE,'enabled':True},'LOCALIZATION_NOT_ACTIVE')
+                  pairs={(i,l) for i in KEEP for l in LANGUAGES}
+                  prior,base=m.build(cat,cache,old,overlay,require_complete=False)
+                  require(prior==overlay and {tuple(p) for p in overlay['reviewRequired']}==pairs and base['approved_pairs']==1176,'BASELINE_NOT_1176_PLUS_24')
+                  plan=read_plan()
+                  require(plan['scope']=='sevelora-six-review-import-20261219-pr583' and plan['sourceDigest']==digest
+                          and plan['catalogueUpdatedAt']==STAMP and isinstance(plan['reviewedBy'],str),'REVIEW_PLAN_SCOPE_MISMATCH')
+                  require(len(plan['approvals'])==24 and {(p['id'],p['language']) for p in plan['approvals']}==pairs
+                          and set(plan['sourceCorrections'])==set(KEEP),'REVIEW_PLAN_PAIRS_MISMATCH')
+                  current={p['id']:p for p in cat['products']}
+                  for a in plan['approvals']:
+                      pid,lang=a['id'],a['language'];p=current[pid]
+                      q=m.editorial_source(p,plan)
+                      raw=m.candidate(p,cache,lang)
+                      require(q is not p and raw and a['rawSourceHash']==m.guard.source_hash(p) and
+                              a['sourceHash']==m.guard.source_hash(q) and a['candidateHash']==m.pair_hash(raw) and
+                              a['targetHash']==m.pair_hash(a['text']) and m.accepted(q,a['text'],lang),'REVIEW_SOURCE_CANDIDATE_OR_TARGET_CHANGED')
+                      targets[(pid,'pt-PT')]={f:q[f] for f in m.pilot.FIELDS}
+                      targets[(pid,lang)]=a['text']
+                  retained=[p for p in old['approvals'] if p['id'] in current and p['id'] not in KEEP]
+                  corrected={i:v for i,v in old.get('sourceCorrections',{}).items() if i in current and i not in KEEP}
+                  new_review={**old,'reviewedBy':old['reviewedBy']+'; '+plan['reviewedBy'],
+                              'approvals':retained+plan['approvals'],
+                              'sourceCorrections':{**corrected,**plan['sourceCorrections']}}
+                  preview,report=m.build(cat,cache,new_review,overlay,require_complete=True)
+                  require(report['approved_pairs']==1200 and report['pending_pairs']==0 and
+                          all(preview['entries'][pid]==overlay['entries'][pid] for pid in current if pid not in KEEP),
+                          'CANARY_WOULD_CHANGE_PREVIOUS_APPROVALS')
+                  queue=daily.review_queue(cat,cache,{**preview,'editorialReview':new_review})
+                  queue['sourceCatalogSha256']=digest
+                  require(not queue['records'] and sum(d['approved'] for d in queue['counts'].values())==1200,'QUEUE_NOT_1200')
+                  print('SEVELORA_REVIEW_CANARY=PASS approved=1200 pending=0 unchanged=1176',flush=True)
+                  require(all(read(p)==b for p,b in before.items()),'PREVIEW_INPUT_CHANGED')
+                  not_syncing()
+                  backup=archive/'rollback-review-583-20261219'
+                  backup.mkdir(mode=0o700,exist_ok=False)
+                  for p in to_write:write(backup/p.name,before[p],(0,0))
+                  require(all(read(backup/p.name)==before[p] for p in to_write),'ROLLBACK_NOT_CERTIFIED')
+                  syncdir(archive)
+                  try:
+                      for p,obj in zip(to_write,(new_review,queue,preview)):
+                          require(read(source)==before[source] and read(cache_file)==before[cache_file],'SNAPSHOT_CHANGED_DURING_PROMOTION')
+                          write(p,m.pilot.encode(obj),owner)
+                      require([json.loads(read(p)) for p in to_write]==[new_review,queue,preview],'COMMIT_READBACK_MISMATCH')
+                      check_web(set(current),targets)
+                      require(read(source)==before[source] and read(cache_file)==before[cache_file],'POST_CHECK_SNAPSHOT_CHANGED')
+                  except BaseException:
+                      for p in reversed(to_write):write(p,before[p],owner)
+                      require(all(read(p)==before[p] for p in to_write),'ROLLBACK_READBACK_FAILED')
+                      print('SEVELORA_REVIEW_ROLLBACK=PASS',flush=True)
+                      raise
+                  print('SEVELORA_REVIEW_PUBLIC=PASS products=300 approved=1200 pending=0 unchanged=1176 sitemap=1879',flush=True)
           try:
+              os.umask(0o077)
               main()
+          except Refused as e:
+              raise SystemExit('SEVELORA_REVIEW_PROMOTION_REFUSED='+str(e))
           except Exception:
-              raise SystemExit('SEVELORA_REVIEW_RECIPIENT_REFUSED')
-          SEALED_RECEIVER_PY
+              raise SystemExit('SEVELORA_REVIEW_PROMOTION_REFUSED=LOCK_RUNTIME_OR_VERIFICATION_ERROR')
+          PROMOTE_REVIEWED_24
+          } | sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n python3 -'
