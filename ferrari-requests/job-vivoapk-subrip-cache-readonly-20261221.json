@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-subrip-cache-readonly-20261221",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import subprocess,json\\np=subprocess.run([\\\"runuser\\\",\\\"-u\\\",\\\"vivoapk\\\",\\\"--\\\",\\\"env\\\",\\\"PGOPTIONS=-c default_transaction_read_only=on -c search_path=vivoapk_native -c statement_timeout=12000\\\",\\\"psql\\\",\\\"-X\\\",\\\"-w\\\",\\\"-qAt\\\",\\\"-v\\\",\\\"ON_ERROR_STOP=1\\\",\\\"-h\\\",\\\"/var/run/postgresql\\\",\\\"-U\\\",\\\"vivoapk\\\",\\\"-d\\\",\\\"vivoapk\\\",\\\"-c\\\",\\\"WITH candidates AS (SELECT version_id,analysis FROM media_analyses WHERE (analysis->>'duration')::numeric BETWEEN 6523000000000 AND 6527000000000 LIMIT 8) SELECT json_build_object('readonly',current_setting('transaction_read_only')='on','candidates',coalesce(json_agg(json_build_object('format',analysis->>'format','duration_ns',analysis->>'duration','pt_indexes',(SELECT json_agg(s->>'index') FROM jsonb_array_elements(analysis->'streams') s WHERE s->>'language'='por'),'cached_tracks',(SELECT count(*) FROM media_subtitle_tracks t WHERE t.version_id=c.version_id),'index_state',(SELECT json_build_array(i.located,i.awaiting) FROM media_subtitle_index i WHERE i.version_id=c.version_id LIMIT 1))),'[]'::json)) FROM candidates c\\\"],capture_output=True,text=True,timeout=20)\\nif p.returncode: raise SystemExit(\\\"restricted metadata query failed\\\")\\nr=json.loads(p.stdout)\\nprint(json.dumps({\\\"scope\\\":\\\"subtitle metadata matching displayed duration only\\\",\\\"pass\\\":r[\\\"readonly\\\"],\\\"checks\\\":{\\\"readonly_query\\\":r[\\\"readonly\\\"]},\\\"candidates\\\":r[\\\"candidates\\\"]}))\\n\"],capture_output=True,text=True,timeout=35)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 120000,
+          "idle_timeout_ms": 115000,
+          "limits": {
+            "output_bytes": 16000
+          }
+        }
+      }
+    }
+  ]
+}
