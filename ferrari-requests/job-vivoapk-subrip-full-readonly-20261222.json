@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-subrip-full-readonly-20261222",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c',\"import json,subprocess\\np=subprocess.run([\\\"runuser\\\",\\\"-u\\\",\\\"vivoapk\\\",\\\"--\\\",\\\"env\\\",\\\"PGOPTIONS=-c default_transaction_read_only=on -c search_path=vivoapk_native -c statement_timeout=12000\\\",\\\"psql\\\",\\\"-X\\\",\\\"-w\\\",\\\"-qAt\\\",\\\"-v\\\",\\\"ON_ERROR_STOP=1\\\",\\\"-h\\\",\\\"/var/run/postgresql\\\",\\\"-U\\\",\\\"vivoapk\\\",\\\"-d\\\",\\\"vivoapk\\\",\\\"-c\\\",\\\"SELECT json_build_object('readonly',current_setting('transaction_read_only')='on','matches',count(*),'media',coalesce(json_agg(json_build_object('saved',m.version_id IS NOT NULL,'full',EXISTS(SELECT 1 FROM jsonb_array_elements(m.extracted->'covered') span WHERE (span->>0)::bigint <= 0 AND (span->>1)::bigint >= 6524563),'spans',m.extracted->'covered','covered_scene',EXISTS(SELECT 1 FROM jsonb_array_elements(m.extracted->'covered') span WHERE (span->>0)::bigint <= 1853000 AND (span->>1)::bigint >= 1853000),'pt_saved',jsonb_array_length(coalesce(m.extracted->'tracks'->'6','[]'::jsonb)),'pt_at_3053',(SELECT count(*) FROM jsonb_array_elements(m.extracted->'tracks'->'6') cue WHERE (cue->>'s')::bigint <= 1853000 AND (cue->>'e')::bigint > 1853000),'pt_3050_3120',(SELECT count(*) FROM jsonb_array_elements(m.extracted->'tracks'->'6') cue WHERE (cue->>'s')::bigint < 1880000 AND (cue->>'e')::bigint > 1850000))),'[]'::json)) FROM media_analyses a LEFT JOIN media_subtitles m USING(version_id) WHERE a.analysis->>'duration'='6524563000000'\\\"],capture_output=True,text=True,timeout=20)\\nif p.returncode: raise SystemExit(\\\"restricted query failed\\\")\\nd=json.loads(p.stdout)\\nchecks={\\\"readonly\\\":d.pop(\\\"readonly\\\"),\\\"unique_duration\\\":d[\\\"matches\\\"]==1}\\nprint(json.dumps({\\\"scope\\\":\\\"selected subtitle coverage without dialogue\\\",\\\"pass\\\":all(checks.values()),\\\"checks\\\":checks,\\\"observation\\\":d}))\\n\"],capture_output=True,text=True,timeout=35)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 120000,
+          "idle_timeout_ms": 115000,
+          "limits": {
+            "output_bytes": 16000
+          }
+        }
+      }
+    }
+  ]
+}
