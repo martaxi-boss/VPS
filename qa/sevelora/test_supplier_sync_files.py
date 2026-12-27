@@ -1,5 +1,5 @@
 """Real filesystem rehearsal of the parked supplier release adapter (synthetic only)."""
-import dataclasses, hashlib, importlib.util, json, os, pathlib, sys, tempfile, unittest
+import dataclasses, hashlib, importlib.util, json, os, pathlib, subprocess, sys, tempfile, unittest
 
 
 def module(name):
@@ -24,15 +24,18 @@ class TransactionFiles(unittest.TestCase):
             d.mkdir(parents=True,exist_ok=True)
         for directory,data in ((self.r/"releases"/self.a,self.before),(self.r/"releases"/self.b,b"prev"),(st/"release",self.after)):
             (directory/"ops").mkdir();(directory/"ops"/fs.OPS).write_bytes(data)
+            for name in ("parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs","vivelavita-selection-policy.mjs","sexshop-vivelavita-sync.timer"):
+                (directory/"ops"/name).write_text("unchanged")
             (directory/"app").mkdir();(directory/"app"/"app.bin").write_bytes(b"same-app")
         (self.r/"scripts"/fs.OPS).write_bytes(self.before)
         (self.r/"infra"/".supplier-alignment.lock").touch()
         (self.r/"infra"/"previous-release.txt").write_text("releases/"+self.b+"/app\n")
         (st/"approval.json").write_text("fixture only");(st/"approval.json").chmod(0o600)
         (self.r/"current").symlink_to("releases/"+self.a+"/app")
+        self.o=dataclasses.replace(self.o,app=fs.tree_digest(self.r/"releases"/self.a/"app"))
+        self.target=dataclasses.replace(self.target,app=self.o.app);self.ticket=tx.Ticket(self.ticket.digest,self.o,self.target)
         self.data=self.o.data()
-        def stagecheck(o,n,t):
-            return fs.fingerprint(o/"app"/"app.bin")==fs.fingerprint(n/"app"/"app.bin")
+        stagecheck=fs.identical_stage
         self.io=fs.Files(self.r,self.ticket,tx.Snapshot,approved=lambda m,t:m.read_text()=="fixture only" and self.gate,
                          shared_guard=lambda _:self.gate,health=lambda t,restored:self.healthy or restored,
                          operational=lambda a:self.data,verify_stage=stagecheck)
@@ -41,8 +44,31 @@ class TransactionFiles(unittest.TestCase):
         self.assertEqual(self.io.state(),self.o)
     def test_staged_tamper_aborts_before_mutation(self):
         self.gate=True;(self.stage/"release"/"app"/"app.bin").write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError,"staged_release"):tx.commit(self.io,self.ticket)
+        with self.assertRaisesRegex(ValueError,"application_bytes_changed"):tx.commit(self.io,self.ticket)
         self.assertEqual(self.io.state(),self.o);self.assertIsNone(self.io.journal())
+    def test_refuse_new_external_symlink_even_if_baseline_matches(self):
+        for d in (self.stage/"release",self.r/"releases"/self.a):
+            (d/"app"/"untrusted").symlink_to("/etc")
+        self.gate=True
+        with self.assertRaisesRegex(ValueError,"external_link_in_release"):tx.commit(self.io,self.ticket)
+        self.assertIsNone(self.io.journal())
+    def test_refuse_modified_nonselector_ops_and_mode(self):
+        self.gate=True
+        f=self.stage/"release"/"ops"/"parse-csv.mjs";f.write_text("changed")
+        with self.assertRaisesRegex(ValueError,"nonselector_operation_changed"):tx.commit(self.io,self.ticket)
+        f.write_text("unchanged");f.chmod(0o600)
+        with self.assertRaisesRegex(ValueError,"mode_changed"):tx.commit(self.io,self.ticket)
+        self.assertEqual(self.io.state(),self.o)
+    def test_native_shared_lease_blocks_separate_process(self):
+        self.gate=True
+        child="import fcntl,sys; f=open(sys.argv[1],'rb'); fcntl.flock(f,fcntl.LOCK_SH); print('ready',flush=True); sys.stdin.readline()"
+        with subprocess.Popen([sys.executable,"-c",child,str(self.io.lock)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
+            try:
+                self.assertEqual(proc.stdout.readline().strip(),"ready")
+                with self.assertRaises(BlockingIOError):tx.commit(self.io,self.ticket)
+                self.assertIsNone(self.io.journal());self.assertEqual(self.io.state(),self.o)
+            finally:proc.stdin.close();proc.wait(timeout=5)
+        self.assertEqual(tx.preflight(self.io,self.ticket),"ready")
     def test_native_commit_and_readback(self):
         self.gate=True;self.assertEqual(tx.preflight(self.io,self.ticket),"ready")
         self.assertEqual(tx.commit(self.io,self.ticket),"committed");self.assertIsNone(self.io.journal())

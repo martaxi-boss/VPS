@@ -48,7 +48,8 @@ def atomic(path,data,*,like):
     try:
         with os.fdopen(fd,"wb") as stream:
             stream.write(data);stream.flush()
-            if (source.st_uid,source.st_gid)!=(os.geteuid(),os.getegid()):
+            target=os.fstat(stream.fileno())
+            if (source.st_uid,source.st_gid)!=(target.st_uid,target.st_gid):
                 os.fchown(stream.fileno(),source.st_uid,source.st_gid)
             os.fchmod(stream.fileno(),stat.S_IMODE(source.st_mode))
             os.fsync(stream.fileno())
@@ -78,6 +79,50 @@ def fingerprint(path):
     with regular(path).open("rb") as stream:
         for chunk in iter(lambda:stream.read(1<<20),b""):h.update(chunk)
     return h.hexdigest()
+
+def tree_digest(root):
+    """Fingerprint a staged release tree without following external links."""
+    root=directory(root);h=hashlib.sha256()
+    def entry(p):
+        rel=p.relative_to(root).as_posix()
+        st=p.lstat()
+        if stat.S_ISLNK(st.st_mode):
+            target=os.readlink(p)
+            require(not os.path.isabs(target) and (p.parent/target).resolve().is_relative_to(root),
+                    "external_link_in_release")
+            value=("symlink",target)
+        elif stat.S_ISDIR(st.st_mode):
+            value=("dir","")
+        elif stat.S_ISREG(st.st_mode):
+            value=("file",fingerprint(p))
+            after=p.lstat()
+            require((st.st_ino,st.st_size,st.st_mtime_ns)==(after.st_ino,after.st_size,after.st_mtime_ns),
+                    "release_changed_during_hash")
+        else:raise ValueError("unexpected_release_file_type")
+        # Length framing avoids ambiguous path concatenation.
+        row=json.dumps([rel,value,stat.S_IMODE(st.st_mode),st.st_uid,st.st_gid],ensure_ascii=True).encode()
+        h.update(len(row).to_bytes(8,"big"));h.update(row)
+        if value[0]=="dir":
+            for child in sorted(p.iterdir(),key=lambda x:x.name):entry(child)
+    entry(root);return h.hexdigest()
+
+
+def identical_stage(baseline,staged,t):
+    """Evidence from real staged bytes; nothing is fetched or executed."""
+    for folder in (directory(baseline),directory(staged)):
+        require({p.name for p in folder.iterdir()}=={"app","ops"},"unexpected_release_content")
+    a,b=directory(baseline/"ops"),directory(staged/"ops")
+    required={OPS,"parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs",
+              "vivelavita-selection-policy.mjs","sexshop-vivelavita-sync.timer"}
+    require({p.name for p in a.iterdir()}=={p.name for p in b.iterdir()}==required,
+            "unexpected_operations_inventory")
+    for name in sorted(required):
+        x,y=regular(a/name),regular(b/name);xs,ys=x.stat(),y.stat()
+        require((xs.st_uid,xs.st_gid,stat.S_IMODE(xs.st_mode))==(ys.st_uid,ys.st_gid,stat.S_IMODE(ys.st_mode)),
+                "operation_ownership_or_mode_changed")
+        if name!=OPS:require(fingerprint(x)==fingerprint(y),"nonselector_operation_changed")
+    require(tree_digest(baseline/"app")==tree_digest(staged/"app")==t.old.app,"application_bytes_changed")
+    return True
 
 
 class Files:
