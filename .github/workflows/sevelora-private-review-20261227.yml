@@ -1,0 +1,126 @@
+name: Sevelora - leitura cifrada exclusiva 27-12-2026
+run-name: Sevelora - lote aprovado 27-12 / ${{ inputs.phase }}
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "fingerprint (só compromissos) ou seal (CMS para o revisor fixo)"
+        required: true
+        type: choice
+        options: [fingerprint, seal]
+      reviewed_commit:
+        description: "SHA integral da revisão protegida já verificada"
+        required: true
+        type: string
+      six_hashes:
+        description: "fingerprint: none. seal: seis hashes independentes, ordem documentada"
+        required: true
+        default: "none"
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-private-review-20261227
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'martaxi-boss' && github.triggering_actor == 'martaxi-boss' && github.repository == 'martaxi-boss/VPS' && github.repository_id == '1386634013' && github.run_attempt == '1' && inputs.reviewed_commit == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Confirmar a janela da autorização antes de qualquer acesso
+        env:
+          PHASE: ${{ inputs.phase }}
+          RECEIPT: ${{ inputs.six_hashes }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [ "$(date -u +%s)" -ge "$(date -u -d '2026-12-27T13:34:15Z' +%s)" ]
+          [ "$(date -u +%s)" -lt "$(date -u -d '2026-12-27T14:34:15Z' +%s)" ]
+          if [[ "$PHASE" == fingerprint ]]; then [[ "$RECEIPT" == none ]]; else
+            [[ "$PHASE" == seal && "$RECEIPT" =~ ^[0-9a-f]{64}(,[0-9a-f]{64}){5}$ ]]
+          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/sevelora-google-review-envelope.py
+            scripts/sevelora-google-review-read-20261227.py
+          sparse-checkout-cone-mode: false
+      - name: Fixar os dois ficheiros e o destino; sem credenciais da VPS neste passo
+        env:
+          PHASE: ${{ inputs.phase }}
+          RECEIPT: ${{ inputs.six_hashes }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo '89ea918e40c635570b0d10dee6c9354b48c31a16c464d88cbacee685a7a29af0  scripts/sevelora-google-review-envelope.py' | sha256sum --check --strict
+          echo 'edf03a719823e48f9bd118e3ba1b0260a2af21a023d1946e34fedb8ea73d01f1  scripts/sevelora-google-review-read-20261227.py' | sha256sum --check --strict
+          mkdir -m 700 "$RUNNER_TEMP/sevelora-exact-review"
+          python3 -I -B - <<'PY' > "$RUNNER_TEMP/sevelora-exact-review/program.py"
+          import json, os, pathlib, re
+          mode = os.environ["PHASE"]
+          csv = os.environ["RECEIPT"]
+          assert (mode == "fingerprint" and csv == "none") or (mode == "seal" and re.fullmatch(r"[a-f0-9]{64}(?:,[a-f0-9]{64}){5}", csv))
+          print("MODE =",json.dumps(mode))
+          print("HASH_CSV =",json.dumps(csv))
+          for fixed in ("scripts/sevelora-google-review-envelope.py","scripts/sevelora-google-review-read-20261227.py"):
+              print(pathlib.Path(fixed).read_text(encoding="utf-8"))
+          PY
+          python3 -I -B -c 'import ast,pathlib,sys; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())' "$RUNNER_TEMP/sevelora-exact-review/program.py"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -qq update; sudo apt-get install -y -qq sshpass >/dev/null; fi
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/sevelora-exact-review/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/sevelora-exact-review/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Ler apenas o lote fixo como utilizador do serviço, sem sudo
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "$SSHPASS"
+          dir="$RUNNER_TEMP/sevelora-exact-review"
+          sshpass -e ssh -T -o ConnectTimeout=15 -o RequestTTY=no -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 '/usr/bin/python3 -I -B -' < "$dir/program.py" > "$dir/result.part" 2>/dev/null || { echo 'A leitura protegida foi recusada. Nenhum artefacto.'; exit 1; }
+      - name: Revelar só os seis compromissos ao revisor
+        if: success() && inputs.phase == 'fingerprint'
+        run: |
+          set -euo pipefail
+          python3 -I -B - "$RUNNER_TEMP/sevelora-exact-review/result.part" <<'PY'
+          import json, pathlib, re, sys
+          path = pathlib.Path(sys.argv[1]); assert 0 < path.stat().st_size < 1024
+          d = json.loads(path.read_bytes()); keys = ("source","cache","review","overlay","queue","activation")
+          assert type(d) is dict and set(d) == set(keys)
+          assert all(type(d[k]) is str and re.fullmatch("[0-9a-f]{64}",d[k]) for k in keys)
+          assert d["source"] == "c18319cee5aff4ae590f43e63434c0bdb165c94cce3cde7f05fcb0763b1e9f10"
+          assert d["overlay"] == "7df10d74e06e74db2421bed4a76a05221280fe2e923459a52c50935ad3bd9b18"
+          print("SEVELORA_REVIEW_PREFLIGHT=" + ",".join(d[k] for k in keys))
+          PY
+      - name: Confirmar formato autenticado e um só destinatário antes de carregar
+        if: success() && inputs.phase == 'seal'
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-exact-review"
+          test -s "$dir/result.part"
+          [ "$(stat -c %s "$dir/result.part")" -le 5242880 ]
+          openssl cms -cmsout -print -inform DER -in "$dir/result.part" -noout > "$dir/meta"
+          grep -q 'id-smime-ct-authEnvelopedData' "$dir/meta"
+          [ "$(grep -c 'd.ktri:' "$dir/meta")" -eq 1 ]
+          grep -q 'rsaesOaep' "$dir/meta"
+          grep -q 'aes-256-gcm' "$dir/meta"
+          mv "$dir/result.part" "$dir/sealed.cms"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: success() && inputs.phase == 'seal'
+        with:
+          name: sevelora-private-review-sealed
+          path: ${{ runner.temp }}/sevelora-exact-review/sealed.cms
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Limpar exclusivamente os temporários desta execução
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/sevelora-exact-review"
+          [ ! -d "$dir" ] || { rm -f -- "$dir"/{program.py,kh,result.part,meta,sealed.cms}; rmdir -- "$dir"; }

@@ -1,4 +1,8 @@
-# Proposta inativa: recibo cifrado da revisão de 27/12/2026
+# Revisão cifrada de 27/12/2026
+
+A autorização de leitura de uso único e o novo adaptador estão descritos na secção final. As notas abaixo documentam a proposta inicial anterior à autorização.
+
+## Proposta inicial (histórico)
 
 O diagnóstico corrente continua agregado. **Este PR não autoriza, ativa nem
 executa a transferência de dados reais**; também não cria repositório, não
@@ -85,3 +89,11 @@ não muda nenhuma aprovação. Qualquer futuro importador deve preservar as
 1.140 aprovações válidas, manter o limite do manifesto (1.200), confirmar que
 a origem/ficheiros continuam iguais e não aceitar decisão que não tenha sido
 efetivamente revista. Não recriar o catálogo ou repetir traduções válidas.
+
+## Leitura de uso único autorizada às 13:34 UTC (27/12)
+
+A biblioteca inativa acima fica intacta. O adaptador separado desta revisão apenas pode ser acionado manualmente pelo titular, sobre a revisão exata da `main` protegida, entre 13:34:15 e 14:34:15 UTC. Rejeitar outros atores, refs, títulos, origens e destinos; não prolongar a janela ou trocar de lote. Não há `push`, PR, cron ou `sudo` na ligação à VPS. O segredo de transporte preexistente só é usado pela etapa SSH contra a chave do host já fixada; não faz parte dos dados nem do artefacto. A chave privada de revisão não se encontra aqui. Não ativar o mecanismo de publicação da aplicação.
+
+1. Confirmar CI, commit protegido e a impressão do certificado público deste destinatário; usar primeiro `fingerprint` com `six_hashes=none` e o SHA integral do commit protegido verificado. Saída única do adaptador: seis SHA-256, nenhum texto, ID ou artefacto. Confere o catálogo/overlay previamente atestados e o compromisso dos 14 IDs. Contagem, IDs ou ficheiros divergentes recusam leitura.
+2. Conferir externamente o recibo e a revisão do código; só depois acionar `seal` na MESMA revisão, fornecendo os seis hashes do recibo anterior na ordem `source,cache,review,overlay,queue,activation`. Nunca inventar os quatro hashes não publicados pela auditoria numérica anterior. Reconfirmar autorizações nativas quando requeridas. A saída só pode ser um CMS autenticado dirigido à chave exclusiva fixada; artefacto público cifrado por um dia. Nunca enviar conteúdo descifrado para GitHub. Não repetir `seal` após sucesso ou quando o resultado estiver incerto; verificar primeiro o histórico dos runs e dos artefactos.
+3. Verificar no espaço privado o destinatário, hashes e as 56 combinações, registar decisões por nome e descrição e conservar exclusivamente o resultado privado necessário. O adaptador não publica nada na loja, não escreve dados nem aprova traduções. Depois da receção, retirar este adaptador temporário por PR normal, conservando validação e histórico; após as 14:34:15 UTC recusa antes de usar a credencial. Não reativar sem nova autorização para o estado e período concretos.
