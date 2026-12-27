@@ -1,0 +1,22 @@
+name: Sevelora - contrato do seletor (apenas testes offline)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'qa/sevelora/supplier_sync_*.py'
+      - 'qa/sevelora/test_supplier_sync_*.py'
+      - '.github/workflows/sevelora-supplier-contract-tests.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validate synthetic contracts, actual temporary files and rollback
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -m unittest discover -s qa/sevelora -p 'test_supplier_sync_*.py' -v
