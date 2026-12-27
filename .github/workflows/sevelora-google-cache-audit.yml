@@ -67,7 +67,17 @@ jobs:
           assert queue['sourceCatalogSha256']==digest and len(queue['records'])==report['pending_pairs']
           assert sum(x['approved'] for x in queue['counts'].values())==report['approved_pairs']
           assert report['approved_pairs']+report['pending_pairs']==report['products']*len(m.pilot.LANGS)
+          assert cache.get('sourceCatalogSha256')==digest,'Localization snapshot is not current'
+          computed=daily.review_queue(cat,cache,{**overlay,'editorialReview':review})
+          assert computed['counts']==queue['counts'],'Queue counts differ from the live validator'
+          labels={'approved':'approved','missing_candidate':'missing','needs_structural_review':'structural_review','awaiting_semantic_review':'structurally_clean'}
+          langs=('en','es','fr','de')
+          assert set(computed['counts'])==set(langs)
+          counts={lang:{label:computed['counts'][lang][key] for label,key in labels.items()} for lang in langs}
+          assert all(type(v) is int and 0<=v<=300 for row in counts.values() for v in row.values())
+          assert all(sum(row.values())==report['products'] for row in counts.values())
           assert before=={str(p):sha(p) for p in files},'Concurrent refresh; repeat read-only audit'
+          print('GOOGLE_REVIEW_COUNTS_BY_LANGUAGE='+json.dumps(counts,sort_keys=True),flush=True)
           print('GOOGLE_PRIVATE_CACHE_READ_ONLY_AUDIT=PASS')
           print('GOOGLE_CURRENT_APPROVALS='+json.dumps({**report,'source_sha256':digest,'overlay_sha256':before[str(output)],'provider_calls':0,'writes':0},sort_keys=True),flush=True)
           PY
