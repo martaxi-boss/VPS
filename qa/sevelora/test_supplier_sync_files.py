@@ -59,6 +59,25 @@ class TransactionFiles(unittest.TestCase):
         f.write_text("unchanged");f.chmod(0o600)
         with self.assertRaisesRegex(ValueError,"mode_changed"):tx.commit(self.io,self.ticket)
         self.assertEqual(self.io.state(),self.o)
+    def test_proposed_daemon_wrapper_with_actual_util_linux(self):
+        import shutil
+        binary=shutil.which("flock");self.assertIsNotNone(binary)
+        template=pathlib.Path(__file__).with_name("supplier_sync_shared_lock.conf.example").read_text()
+        expected="/usr/bin/flock --shared --no-fork --wait 15 /srv/projects/Sexshop/infra/.supplier-alignment.lock /srv/projects/Sexshop/runtimes/node26/node /srv/projects/Sexshop/scripts/sync-vivelavita.mjs"
+        self.assertIn("ExecStart=\\nExecStart="+expected+"\\n",template)
+        child="import sys; print('ready',flush=True); sys.stdin.readline()"
+        self.gate=True
+        with subprocess.Popen([binary,"--shared","--no-fork","--wait","15",str(self.io.lock),sys.executable,"-c",child],
+                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
+            try:
+                self.assertEqual(proc.stdout.readline().strip(),"ready")
+                with self.assertRaises(BlockingIOError):tx.preflight(self.io,self.ticket)
+                self.assertIsNone(self.io.journal())
+            finally:proc.stdin.close();proc.wait(timeout=3)
+        with self.io.exclusive():
+            result=subprocess.run([binary,"--shared","--no-fork","--nonblock","-E","73",str(self.io.lock),
+                                   sys.executable,"-c","raise SystemExit(17)"],check=False)
+            self.assertEqual(result.returncode,73)
     def test_native_shared_lease_blocks_separate_process(self):
         self.gate=True
         child="import fcntl,sys; f=open(sys.argv[1],'rb'); fcntl.flock(f,fcntl.LOCK_SH); print('ready',flush=True); sys.stdin.readline()"

@@ -1,0 +1,5 @@
+# PROPOSTA NÃO INSTALADA. Não aplicar sem aprovação de bootstrap independente.
+# A unidade existente mantém User, Group, isolamento, timer e OnSuccess.
+[Service]
+ExecStart=
+ExecStart=/usr/bin/flock --shared --no-fork --wait 15 /srv/projects/Sexshop/infra/.supplier-alignment.lock /srv/projects/Sexshop/runtimes/node26/node /srv/projects/Sexshop/scripts/sync-vivelavita.mjs
