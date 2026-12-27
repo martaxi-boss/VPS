@@ -17,7 +17,7 @@ class TransactionFiles(unittest.TestCase):
         self.a,self.b,self.n=("1"*40,"2"*40,"3"*40);self.before=b"old synthetic";self.after=b"new synthetic"
         self.o=tx.Snapshot(self.a,self.b,sha(self.before),"same-app","same-timer","cat-a","overlay-a","same-service")
         self.target=dataclasses.replace(self.o,active=self.n,rollback=self.a,selector=sha(self.after))
-        self.ticket=tx.Ticket("d"*64,self.o,self.target);self.gate=False;self.healthy=True;self.fail=None
+        self.ticket=tx.Ticket("d"*64,self.o,self.target);self.gate=False;self.healthy=True
         st=self.r/".incoming"/("selector-"+self.ticket.digest)
         self.stage=st
         for d in (self.r/"infra",self.r/"scripts",self.r/"releases"/self.a,self.r/"releases"/self.b,st/"release"):
@@ -64,7 +64,7 @@ class TransactionFiles(unittest.TestCase):
         binary=shutil.which("flock");self.assertIsNotNone(binary)
         template=pathlib.Path(__file__).with_name("supplier_sync_shared_lock.conf.example").read_text()
         expected="/usr/bin/flock --shared --no-fork --wait 15 /srv/projects/Sexshop/infra/.supplier-alignment.lock /srv/projects/Sexshop/runtimes/node26/node /srv/projects/Sexshop/scripts/sync-vivelavita.mjs"
-        self.assertIn("ExecStart=\\nExecStart="+expected+"\\n",template)
+        rows=template.splitlines();self.assertEqual(rows[rows.index("ExecStart=")+1],"ExecStart="+expected)
         child="import sys; print('ready',flush=True); sys.stdin.readline()"
         self.gate=True
         with subprocess.Popen([binary,"--shared","--no-fork","--wait","15",str(self.io.lock),sys.executable,"-c",child],
