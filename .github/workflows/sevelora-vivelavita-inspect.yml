@@ -2,7 +2,7 @@ name: Sevelora - saude do catalogo ViveLaVita
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/sevelora-vivelavita-inspect.yml', 'qa/sevelora/public_completeness.py', 'qa/sevelora/test_public_completeness.py']
+    paths: ['.github/workflows/sevelora-vivelavita-inspect.yml', 'qa/sevelora/public_completeness.py', 'qa/sevelora/test_public_completeness.py', 'qa/sevelora/test_localization_retry_receipt.py']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -64,6 +64,147 @@ jobs:
           "$ROOT/runtimes/node26/node" "$ROOT/scripts/check-vivelavita-health.mjs"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --resolve sevelora.eu:443:127.0.0.1 https://sevelora.eu/)" = 200
           echo SEVELORA_HEALTH=PASS
+          python3 - "$ROOT" <<'PYRETRY'
+          # Only selected systemd properties and existing private aggregate queue counts.
+          # No journal, credentials, text, provider request, sync start or writes.
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import stat
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+          
+          TIMER_UNIT = "sexshop-google-localization-retry.timer"
+          SERVICE_UNIT = "sexshop-google-localization.service"
+          TIMER_FIELDS = ("LoadState", "ActiveState", "UnitFileState", "TimersCalendar",
+                          "LastTriggerUSec", "NextElapseUSecRealtime")
+          SERVICE_FIELDS = ("LoadState", "ActiveState", "Result", "ExecMainStartTimestamp", "ExecMainExitTimestamp")
+          LANGS = ("es", "en", "fr", "de")
+          COUNTS = ("approved", "missing", "structural_review", "structurally_clean")
+          TERMINAL = ("inactive", "failed")
+          ACTIVE_STATES = ("active", "inactive", "activating", "deactivating", "failed", "reloading")
+          UNIT_STATES = ("loaded", "not-found", "masked", "error", "bad-setting")
+          ENABLED_STATES = ("enabled", "enabled-runtime", "disabled", "static", "masked", "masked-runtime",
+                            "indirect", "generated", "transient", "linked", "linked-runtime", "alias")
+          RESULTS = ("success", "resources", "protocol", "timeout", "exit-code", "signal", "core-dump",
+                     "watchdog", "start-limit-hit", "oom-kill", "exec-condition")
+          MAX_BYTES = 32 * 1024 * 1024
+          
+          def fixed(value, allowed):
+              return value if value in allowed else "unknown"
+          
+          def utc(value):
+              # systemctl formats timestamps with LC_ALL=C and TZ=UTC. Do not assign UTC
+              # to an unexplained local time, or turn a missing timestamp into epoch zero.
+              match = re.fullmatch(r"[A-Za-z]{3} (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: UTC| GMT)", value or "")
+              if not match:
+                  return None
+              try:
+                  return datetime.strptime(match[1], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).isoformat()
+              except ValueError:
+                  return None
+          
+          def show(unit, fields):
+              if (unit, fields) not in ((TIMER_UNIT, TIMER_FIELDS), (SERVICE_UNIT, SERVICE_FIELDS)):
+                  raise ValueError("unexpected_unit_scope")
+              command = ["systemctl", "--no-pager", "show", "--all", *("--property="+p for p in fields), unit]
+              result = subprocess.run(command, env={**os.environ,"LC_ALL":"C","TZ":"UTC"},
+                                      capture_output=True, text=True, timeout=8, check=True)
+              parsed = {}
+              for line in result.stdout.splitlines():
+                  key, sep, value = line.partition("=")
+                  if sep and key in fields and key not in parsed:
+                      parsed[key] = value
+                  else:
+                      raise ValueError("unexpected_unit_property")
+              if set(parsed) != set(fields):
+                  raise ValueError("missing_unit_property")
+              return parsed
+          
+          def read_document(path):
+              if path.resolve() != path:
+                  raise ValueError("unexpected_document_type")
+              fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+              with os.fdopen(fd, "rb") as f:
+                  info = os.fstat(f.fileno())
+                  if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+                      raise ValueError("unexpected_document_type")
+                  raw = f.read(MAX_BYTES+1)
+                  if len(raw) > MAX_BYTES:
+                      raise ValueError("document_too_large")
+                  return raw
+          
+          def queue_counts(root):
+              # These are the counts the established worker wrote, not fresh semantic
+              # approvals nor a claim about the public overlay. No product text is emitted.
+              source = root / "data/vivelavita-catalog.json"
+              queue = root / ".private/google-localization/review-queue.json"
+              sraw, qraw = read_document(source), read_document(queue)
+              c, q = json.loads(sraw), json.loads(qraw)
+              if (q["schema"]!=1 or q["production_authorized"] is not False
+                      or q["sourceCatalogSha256"]!=hashlib.sha256(sraw).hexdigest()
+                      or c["merchantId"]!="vivelavita" or c["feedId"]!="pt-top2000" or c.get("stale") is True
+                      or not isinstance(c["products"],list) or not 1<=len(c["products"])<=300):
+                  raise ValueError("unmatched_queue")
+              n = len(c["products"])
+              rows = q["counts"]
+              if set(rows)!=set(LANGS):
+                  raise ValueError("invalid_counts")
+              for lang in LANGS:
+                  if (set(rows[lang])!=set(COUNTS) or any(type(v) is not int or v<0 for v in rows[lang].values())
+                          or sum(rows[lang].values())!=n):
+                      raise ValueError("invalid_counts")
+              pending = sum(n-rows[l]["approved"] for l in LANGS)
+              if not isinstance(q["records"],list) or len(q["records"])!=pending:
+                  raise ValueError("invalid_counts")
+              if sraw!=read_document(source) or qraw!=read_document(queue):
+                  raise ValueError("snapshot_changed")
+              return {"state":"stored_queue_same_source", "products":n, "pending_pairs":pending,
+                      "by_language":{l:{k:rows[l][k] for k in COUNTS} for l in LANGS}}
+          
+          def collect(root, probe=show, read_counts=queue_counts):
+              timer = probe(TIMER_UNIT,TIMER_FIELDS)
+              service = probe(SERVICE_UNIT,SERVICE_FIELDS)
+              timer_out = {"loaded": fixed(timer["LoadState"],UNIT_STATES),
+                           "active_state":fixed(timer["ActiveState"],ACTIVE_STATES),
+                           "enabled_state":fixed(timer["UnitFileState"],ENABLED_STATES),
+                           "hourly_calendar_observed":[x.strip() for x in re.findall(r"OnCalendar=([^;}]*)",timer["TimersCalendar"])]==["*-*-* *:00:00"],
+                           "last_trigger_utc":utc(timer["LastTriggerUSec"]),
+                           "next_elapse_utc":utc(timer["NextElapseUSecRealtime"])}
+              state = fixed(service["ActiveState"],ACTIVE_STATES)
+              start, end = utc(service["ExecMainStartTimestamp"]), utc(service["ExecMainExitTimestamp"])
+              result = fixed(service["Result"],RESULTS)
+              # "success" without a completed invocation is not proof of a real run.
+              # A previous invocation may have been started by OnSuccess, not the timer.
+              complete = state in TERMINAL and start and end and start<=end and result!="unknown"
+              service_out = {"loaded":fixed(service["LoadState"],UNIT_STATES),"active_state":state,
+                             "last_completion_observed":bool(complete),
+                             "last_result":result if complete else None,
+                             "last_start_utc":start if complete else None,
+                             "last_end_utc":end if complete else None}
+              counts = {"state":"inconclusive"}
+              if state in TERMINAL:
+                  try:
+                      counts = read_counts(root)
+                  except Exception:
+                      pass  # No private paths, values, malformed records or stderr.
+              if timer!=probe(TIMER_UNIT,TIMER_FIELDS) or service!=probe(SERVICE_UNIT,SERVICE_FIELDS):
+                  return {"state":"inconclusive","reason":"unit_changed_during_read"}
+              return {"state":"observed","timer":timer_out,"service":service_out,"queue":counts}
+          
+          def main():
+              try:
+                  result=collect(pathlib.Path(sys.argv[1]))
+              except Exception:
+                  result={"state":"inconclusive","reason":"selected_unit_properties_unavailable_or_invalid"}
+              print("SEVELORA_LOCALIZATION_RETRY_RECEIPT="+json.dumps(result,sort_keys=True),flush=True)
+          
+          if __name__=="__main__":
+              main()
+          PYRETRY
           python3 - <<'PYLOG'
           import collections, json, pathlib, re
           path=pathlib.Path('/var/log/nginx/sevelora.access.log')
@@ -96,6 +237,8 @@ jobs:
           persist-credentials: false
       - name: Casos completos, incompletos e inconclusivos sem rede
         run: python3 -m unittest discover -s qa/sevelora -p 'test_public_completeness.py' -v
+      - name: Recibo privado agregado da retentativa (somente cenários fictícios)
+        run: python3 qa/sevelora/test_localization_retry_receipt.py
       - name: Comparar só a montra pública com as traduções e o sitemap
         if: github.event_name != 'pull_request'
         run: python3 qa/sevelora/public_completeness.py
