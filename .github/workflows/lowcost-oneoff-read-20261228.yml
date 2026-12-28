@@ -1,0 +1,112 @@
+name: Low Cost - one-time read-only Git origin check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lowcost-oneoff-read-20261228.yml']
+permissions: {}
+concurrency:
+  group: lowcost-oneoff-read-20261228
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.repository == 'martaxi-boss/VPS' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Prepare disposable runner and verify existing SSH pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh-keyscan -T 12 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/lowcost-kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/lowcost-kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          if ! command -v sshpass >/dev/null; then sudo apt-get -qq update && sudo apt-get -qq install -y sshpass >/dev/null; fi
+          printf '%s' 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAlQz2FiLvmsAMfo1f5TSZokR6LCGow/U0I0SIeAcEulwPmD2te1CZ/WU/lt07gPeCQsWbhUDag+GcCv03HwFWWsF24v1iRurKJ5i/Bnv1PXYob2Bx5zzQwC4FIwZCR4xwTKlgdjKLZO9OxryuD5qp1PqJVlEMYyUtXiDLm/8kLhKGMXpRXRNof/5nUTb2avfg7ZqDvFwCKUpkGLMVYJEHh5R8h2SlVfJ6FeEoxcUoqEr2H5IC07tXwDSlyMVIYJCaspD3j3GBxhrTh8KwS4qBFa95VyMdvJm31F/phA/nEea/Ocm1jN1nq/MPJzh4Dz9U7glYkCZwuGKcLkew2kF6cXSKqBGnvJRO07E37L2sp+hBJlnBGTdfVkTLe6gB4DxgMf7B2htAZQRKF5yXkEPdZ7z4uGWsGrQfHU6Km//cCLXpOG6wYui9hhpvfqbcVLFnA6SdjDAcQV5kJDjz87d/HzDfborY/gnOMNv0f8sWvh6qdVBiqgizTbeDEVxe3aN3AgMBAAE=' | base64 -d > "$RUNNER_TEMP/lowcost-public.der"
+      - name: Observe fixed checkout and seal aggregate for the requester
+        shell: bash
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          summary="$(sshpass -e ssh -F /dev/null -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/lowcost-kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=2 ubuntu@146.59.145.3 'sudo -n /usr/bin/python3 -I -B -S -' 2>/dev/null <<'END_FIXED'
+          import os, pwd, re, subprocess as sp
+          from pathlib import Path
+          from subprocess import DEVNULL
+          P = "/srv/projects/lowcost-europa"
+          URL = "https://github.com/martaxi-boss/lowcost-europa"
+          env = {"PATH":"/usr/bin:/bin", "LC_ALL":"C", "GIT_OPTIONAL_LOCKS":"0"}
+          def run(argv, home, uidgid=None, cwd="/", extra=None, timeout=8):
+              opts = {}
+              if uidgid:
+                  opts = dict(user=uidgid[0], group=uidgid[1], extra_groups=[])
+              try:
+                  return sp.run(argv, env=dict(env, HOME=home, **(extra or {})),
+                                cwd=cwd, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL,
+                                timeout=timeout, **opts).returncode
+              except (OSError, sp.TimeoutExpired):
+                  return 125
+          # Standalone public HTTPS smart-HTTP read. No user/system config, environment,
+          # auth agent, proxy, HOME/netrc, handlers, working tree or persisted credentials.
+          anon = run(["/usr/bin/git", "-c", "credential.helper=", "-c", "http.extraHeader=",
+                      "-c", "http.followRedirects=false", "ls-remote", "--exit-code",
+                      URL + ".git", "refs/heads/main"], "/dev/null", extra={
+                          "XDG_CONFIG_HOME":"/dev/null", "GIT_CONFIG_NOSYSTEM":"1",
+                          "GIT_CONFIG_GLOBAL":"/dev/null", "GIT_TERMINAL_PROMPT":"0",
+                          "GIT_ASKPASS":"/bin/false","GIT_ALLOW_PROTOCOL":"https",
+                          "GIT_CEILING_DIRECTORIES":"/"}, timeout=25)
+          print("ANON=" + ("PASS" if anon == 0 else "FAIL"))
+          def classify(uid):
+              u = pwd.getpwuid(uid)
+              root = Path(P)
+              gitdir = root / ".git"
+              if root.resolve() != root or gitdir.resolve() != gitdir or not gitdir.is_dir():
+                  return "UNKNOWN"
+              def cfg(args):
+                  return run(["/usr/bin/git", "-c", "safe.directory="+P, "-C", P,
+                              "config", "--includes", *args], u.pw_dir, (uid, u.pw_gid))
+              if cfg(["--get","remote.origin.url"]) != 0:
+                  return "UNKNOWN"
+              def flag(args):
+                  rc=cfg(args)
+                  return "1" if rc==0 else "0" if rc==1 else "U"
+              exact = r"^https://github\.com/martaxi-boss/lowcost-europa(\.git)?/?$"
+              embedded = r"^https?://[^/]+@github\.com/martaxi-boss/lowcost-europa(\.git)?/?$"
+              ssh = r"^(git@github\.com:|ssh://(git@)?github\.com/)(martaxi-boss/lowcost-europa)(\.git)?/?$"
+              origin = "OTHER"
+              for label,pat in [("HTTPS",exact),("HTTPS_USERINFO",embedded),("SSH",ssh)]:
+                  if cfg(["--get-regexp","^remote\\.origin\\.url$",pat]) == 0:
+                      origin = label
+                      break
+              if origin == "OTHER" or origin == "SSH" or origin == "HTTPS_USERINFO":
+                  return origin
+              # Ask Git only whether entries could apply, never for a value in our process.
+              # A configured helper/header can be empty, irrelevant or unused; flags are
+              # configuration indications, never evidence of a particular PAT.
+              h = flag(["--get-urlmatch","credential.helper",URL+".git"])
+              e = flag(["--get-urlmatch","http.extraheader",URL+".git"])
+              a = flag(["--get","core.askpass"])
+              def rewrite(url):
+                  prefix = "^("+"|".join(re.escape(url[:i]) for i in range(1,len(url)+1))+")$"
+                  return flag(["--get-regexp",r"^url\..*\.insteadof$",prefix])
+              # Determine exact clean variant without importing the configured URL.
+              variants=[URL,URL+"/",URL+".git",URL+".git/"]
+              hits=[v for v in variants if cfg(["--get-regexp","^remote\\.origin\\.url$",
+                    "^"+re.escape(v)+"$"])==0]
+              r = rewrite(hits[0]) if len(hits)==1 else "U"
+              return origin+" H"+h+" E"+e+" R"+r+" A"+a
+          try:
+              d=classify(0)
+              uid=Path(P+"/.git").stat().st_uid
+              o=classify(uid) if pwd.getpwuid(uid).pw_name in ("root","ubuntu","le001_1789265592") else "UNKNOWN"
+          except (OSError,KeyError):
+              d,o="UNKNOWN","UNKNOWN"
+          print("DEPLOY="+d)
+          print("OWNER="+o)
+          END_FIXED
+          )"
+          # Fail closed on banners/unexpected output. Only a fixed aggregate may
+          # leave the process, and even that is not printed as public plaintext.
+          REPLY="$summary" python3 -I -B -c 'import os,re; s=os.environ["REPLY"]; assert re.fullmatch(r"ANON=(PASS|FAIL)\nDEPLOY=(UNKNOWN|HTTPS_USERINFO|SSH|OTHER|HTTPS H[01U] E[01U] R[01U] A[01U])\nOWNER=(UNKNOWN|HTTPS_USERINFO|SSH|OTHER|HTTPS H[01U] E[01U] R[01U] A[01U])",s)'
+          sealed="$(printf '%s' "$summary" | openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/lowcost-public.der" -keyform DER -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 | base64 -w0)"
+          printf 'SEALED_LOW_COST_READ=%s\n' "$sealed"
