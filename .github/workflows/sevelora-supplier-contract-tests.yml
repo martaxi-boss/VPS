@@ -32,6 +32,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 qa/sevelora/supplier_sync_midnight_rehearsal.py --selector fixture-shop-selector
+      - name: Rehearse exact returning approval, bounded archive and failures (offline)
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 qa/sevelora/supplier_sync_returning_rehearsal.py --selector fixture-shop-selector
       - name: Validate synthetic contracts, actual temporary files and rollback
         env:
           PYTHONDONTWRITEBYTECODE: '1'
