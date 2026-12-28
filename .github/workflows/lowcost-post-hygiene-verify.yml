@@ -80,6 +80,54 @@ jobs:
               hits=[k for k,v in tokens.items() if re.search(v,line,re.I)]
               if hits: print('AVAILABILITY_RECENT_EVENT='+','.join(hits))
           PY
+          # Read effective public listings only. No supplier requests, trend, price,
+          # clicks, credentials, IDs, private offers or per-item payload in the receipt.
+          (
+            set +x
+            cd "$ROOT"
+            envfile="$ROOT/private/systemd-env/lowcost-europa.env"
+            test -f "$envfile" && test ! -L "$envfile" && test "$(realpath "$envfile")" = "$envfile"
+            appuser="$(systemctl show lowcost-europa.service -p User --value)"
+            test "$appuser" = le001_1789265592
+            set -a; . "$envfile"; set +a
+            export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE=1
+            timeout 30 runuser -u "$appuser" -- "$ROOT/.venv/bin/python" - <<'PYDB' 2>/dev/null
+          import collections, hashlib, json
+          from datetime import timedelta
+          import django
+          django.setup()
+          from django.db import connection, transaction
+          from django.db.models import OuterRef, Subquery
+          from django.utils import timezone
+          from apps.catalog.models import Offer, OfferObservation
+          from apps.catalog.services.manual_storefront import MANUAL_ONLY_FAMILY_SLUGS
+          from apps.catalog.services.public_eligibility import public_eligibility_q
+          
+          now = timezone.now()
+          with transaction.atomic():
+              with connection.cursor() as c:
+                  c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                  c.execute("SET LOCAL statement_timeout = '10s'")
+              latest = OfferObservation.objects.filter(
+                  offer_id=OuterRef("pk"), destination_country="PT", observed_at__lte=now
+              ).order_by("-observed_at", "-pk")
+              public = Offer.objects.filter(public_eligibility_q(now),
+                  family_placements__product_family__slug__in=MANUAL_ONLY_FAMILY_SLUGS).distinct()
+              rows = list(public.annotate(last=Subquery(latest.values("observed_at")[:1]),
+                  state=Subquery(latest.values("availability")[:1])).order_by("pk")
+                  .values_list("pk", "source", "last", "state"))
+          assert all(state in {None, "UNKNOWN", "AVAILABLE", "UNAVAILABLE"} for _, _, _, state in rows)
+          ids = sorted(row[0] for row in rows)
+          print("CATALOG_PUBLIC_PT="+json.dumps({
+              "total": len(rows),
+              "ids_digest": hashlib.sha256(",".join(map(str, ids)).encode("ascii")).hexdigest(),
+              "covered_by_manual_timer": sum(src == Offer.Source.ALIEXPRESS_OWNER for _,src,_,_ in rows),
+              "pt_observed_last_6h": sum(t is not None and t >= now-timedelta(hours=6) for _,_,t,_ in rows),
+              "pt_observed_last_24h": sum(t is not None and t >= now-timedelta(hours=24) for _,_,t,_ in rows),
+              "latest_pt_observations": dict(collections.Counter(s or "NOT_OBSERVED" for _,_,_,s in rows)),
+          }, sort_keys=True))
+          PYDB
+          ) || { echo LOWCOST_CATALOG_READ_ONLY_CHECK_FAILED; exit 1; }
           curl -fsS --max-time 25 https://www.lowcost-europa.eu/health/ready/ >/dev/null
           echo LOWCOST_PUBLIC_HEALTH=PASS
           echo READ_ONLY_DIAGNOSTIC=PASS
