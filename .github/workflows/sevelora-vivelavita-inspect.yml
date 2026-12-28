@@ -1,5 +1,8 @@
 name: Sevelora - saude do catalogo ViveLaVita
 on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-vivelavita-inspect.yml', 'qa/sevelora/public_completeness.py', 'qa/sevelora/test_public_completeness.py']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -10,11 +13,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: sevelora-vivelavita-migration
+  group: ${{ github.event_name == 'pull_request' && format('sevelora-completeness-pr-{0}', github.event.number) || 'sevelora-vivelavita-migration' }}
   cancel-in-progress: false
 jobs:
   inspect:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -79,3 +82,20 @@ jobs:
           print('UA_IS_NOT_VERIFIED_GOOGLEBOT=TRUE')
           PYLOG
           REMOTE
+
+  public-completeness:
+    name: Completude da montra e dos quatro idiomas (sem acesso à VPS)
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Casos completos, incompletos e inconclusivos sem rede
+        run: python3 -m unittest discover -s qa/sevelora -p 'test_public_completeness.py' -v
+      - name: Comparar só a montra pública com as traduções e o sitemap
+        if: github.event_name != 'pull_request'
+        run: python3 qa/sevelora/public_completeness.py
