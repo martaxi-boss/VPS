@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'qa/sevelora/supplier_sync_*.py'
+      - 'qa/sevelora/supplier_sync_*.conf.example'
+      - 'scripts/sevelora-google-*.py'
+      - 'scripts/sevelora_google_core/**'
       - 'qa/sevelora/test_supplier_sync_*.py'
       - '.github/workflows/sevelora-supplier-contract-tests.yml'
 permissions:
@@ -16,6 +19,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: martaxi-boss/Sexshop
+          ref: 8d51fc8910c1f533ef57cc1f80aaf2f7f6057163
+          path: fixture-shop-selector
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26'
+      - name: Rehearse three midnight cycles with offline supplier and translator
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 qa/sevelora/supplier_sync_midnight_rehearsal.py --selector fixture-shop-selector
       - name: Validate synthetic contracts, actual temporary files and rollback
         env:
           PYTHONDONTWRITEBYTECODE: '1'

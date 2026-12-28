@@ -78,6 +78,48 @@ class TransactionFiles(unittest.TestCase):
             result=subprocess.run([binary,"--shared","--no-fork","--nonblock","-E","73",str(self.io.lock),
                                    sys.executable,"-c","raise SystemExit(17)"],check=False)
             self.assertEqual(result.returncode,73)
+    def test_localization_peer_prevents_release_even_after_supplier_exits(self):
+        # The supplier's systemd OnSuccess starts a different process. Its
+        # shared lease cannot cover the following job or the hourly retry.
+        import contextlib
+        import select
+        import shlex
+        files = pathlib.Path(__file__).parent
+        names = ("supplier_sync_shared_lock.conf.example", "supplier_sync_localization_lock.conf.example")
+        pair = []
+        for name in names:
+            lines = (files / name).read_text().splitlines()
+            command = shlex.split(lines[lines.index("ExecStart=")+1].removeprefix("ExecStart="))
+            self.assertEqual(command[:6],["/usr/bin/flock","--shared","--no-fork","--wait","15",
+                                         "/srv/projects/Sexshop/infra/.supplier-alignment.lock"])
+            pair.append(command)
+        self.assertEqual(pair[1][6:],["/usr/bin/python3",
+                                      "/srv/projects/Sexshop/.private/google-localization-runtime/sevelora-google-daily.py"])
+        self.gate=True
+        child="import sys; print('lease',flush=True); sys.stdin.readline()"
+        with contextlib.ExitStack() as stack:
+            holders=[]
+            for cmd in pair:
+                p=subprocess.Popen(cmd[:5]+[str(self.io.lock),sys.executable,"-c",child],
+                                   stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+                def finish(proc=p):
+                    if not proc.stdin.closed:proc.stdin.close()
+                    try:proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=3)
+                    proc.stdout.close()
+                stack.callback(finish)
+                self.assertTrue(select.select([p.stdout],[],[],3)[0]);self.assertEqual(p.stdout.readline().strip(),"lease")
+                holders.append(p)
+            holders[0].stdin.close();holders[0].wait(timeout=3)
+            with self.assertRaises(BlockingIOError):tx.preflight(self.io,self.ticket)
+            self.assertEqual(self.io.state(),self.o);self.assertIsNone(self.io.journal())
+        self.assertEqual(tx.preflight(self.io,self.ticket),"ready")
+        with self.io.exclusive():
+            for cmd in pair:
+                # A child would return 17. On lease conflict it must never run.
+                result=subprocess.run(cmd[:3]+["--nonblock","-E","73",str(self.io.lock),
+                                      sys.executable,"-c","raise SystemExit(17)"],check=False)
+                self.assertEqual(result.returncode,73)
     def test_native_shared_lease_blocks_separate_process(self):
         self.gate=True
         child="import fcntl,sys; f=open(sys.argv[1],'rb'); fcntl.flock(f,fcntl.LOCK_SH); print('ready',flush=True); sys.stdin.readline()"
