@@ -1,0 +1,173 @@
+name: Low Cost Europa - preflight de leitura e evidencias de indisponibilidade
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lowcost-catalog-preflight
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Confirm protected source baseline while review is pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/martaxi-boss/lowcost-europa/branches/main | jq -e '.name=="main" and .protected' >/dev/null
+          expected="$(gh api repos/martaxi-boss/lowcost-europa/branches/main --jq .commit.sha)"
+          test "$expected" = 902e56f6a906bf71d58d3f96eb8e01c4e1032cbb
+          echo "EXPECTED_MAIN=$expected" >> "$GITHUB_ENV"
+          echo LOWCOST_PROTECTED_SOURCE_BASELINE=PASS
+      - name: Inspect current source and natural availability-monitor runs without extra API calls
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
+          test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 ubuntu@146.59.145.3 "sudo -n bash -s -- $EXPECTED_MAIN" <<'REMOTE'
+          set -euo pipefail
+          ROOT=/srv/projects/lowcost-europa
+          test "$(realpath "$ROOT")" = "$ROOT"
+          g(){ git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
+          expected="$1"
+          [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
+          current=$(g rev-parse HEAD)
+          echo "LOWCOST_VPS_CURRENT=$current"
+          echo "LOWCOST_EXPECTED_MAIN=$expected"
+          test -z "$(g status --porcelain=v1 --untracked-files=all)"
+          test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
+          test "$current" = "$expected"
+          test "$(g rev-parse origin/main)" = "$expected"
+          echo LOWCOST_GITHUB_VPS_BRANCH_ALIGNMENT=PASS
+          # Actual administrative read; no credential helper change, fetch or output.
+          remote="$(g remote get-url origin 2>/dev/null)" || remote=""
+          admin_result=FAIL
+          if [[ "$remote" == https://github.com/martaxi-boss/lowcost-europa.git ||
+                "$remote" == https://github.com/martaxi-boss/lowcost-europa ]]; then
+            if observed="$(GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never timeout 25s git -c safe.directory="$ROOT" -C "$ROOT" ls-remote --exit-code origin refs/heads/main 2>/dev/null)" &&
+                 [[ "$observed" == "$expected"$'\t'refs/heads/main ]]; then
+              admin_result=PASS
+            fi
+          fi
+          unset remote observed
+          echo "LOWCOST_GIT_ADMIN_REMOTE_READ=$admin_result"
+          cmp -s "$ROOT/deploy/systemd/lowcost-europa-cavitation-availability.timer" /etc/systemd/system/lowcost-europa-cavitation-availability.timer
+          echo LOWCOST_TIMER_ALIGNMENT=PASS
+          systemctl is-active --quiet lowcost-europa.service
+          systemctl is-active --quiet nginx
+          systemctl is-active --quiet postgresql
+          systemctl is-active --quiet lowcost-europa-cavitation-availability.timer
+          # Aggregate historic natural checks. No extra quota consumed.
+          # The internal mapping never leaves this process as external listing IDs.
+          journal_summary="$(python3 - <<'PYJOURNAL'
+          import collections, json, re, subprocess
+          j = subprocess.check_output(['journalctl','-u','lowcost-europa-cavitation-availability.service',
+                 '--since','7 days ago','-o','cat','--no-pager'], text=True, errors='replace')
+          completed = 0
+          totals = collections.Counter()
+          errors = collections.Counter()
+          per_id = collections.defaultdict(collections.Counter)
+          recent = None
+          for line in j.splitlines():
+              if line.startswith("CAVITATION_MANUAL_AVAILABILITY "):
+                  counters = {k:int(v) for k,v in re.findall(r'([a-z_]+)=([0-9]+)',line)}
+                  if {"selected", "checked", "explicit_unavailable", "removed_from_storefront", "available", "unknown", "errors"} <= counters.keys():
+                      completed += 1
+                      totals.update(counters)
+                      recent=counters
+              error=re.fullmatch(r'CAVITATION_CHECK_UNKNOWN ([0-9]{1,20}|BATCH):([A-Za-z]+)',line)
+              if error:
+                  observed,code=error.groups()
+                  allowed={"MissingBatchDetail","AliExpressResponseError","API",
+                           "ProductIdMismatch","AliExpressAuthenticationError",
+                           "AliExpressTransportError"}
+                  code=code if code in allowed else "OTHER"
+                  errors[code]+=1
+                  if observed!="BATCH":
+                      per_id[observed][code]+=1
+          print("AVAILABILITY_NATURAL_LAST_7D="+json.dumps({"complete":completed,
+                     "totals":totals, "last_complete":recent, "error_reasons":errors},sort_keys=True),
+                file=__import__('sys').stderr)
+          payload=json.dumps(per_id,sort_keys=True,separators=(',',':'))
+          assert len(payload)<60000
+          print(payload)
+          PYJOURNAL
+          )"
+          export LOWCOST_RO_JOURNAL_AGGREGATE="$journal_summary"
+          unset journal_summary
+          # Read public listings only through the existing non-superuser app role.
+          # No supplier calls, private offers, prices, affiliate URLs or API payloads.
+          # Aggregate only; neither affiliate IDs nor per-offer private evidence appears in logs.
+          (
+            set +x
+            cd "$ROOT"
+            envfile="$ROOT/private/systemd-env/lowcost-europa.env"
+            test -f "$envfile" && test ! -L "$envfile" && test "$(realpath "$envfile")" = "$envfile"
+            appuser="$(systemctl show lowcost-europa.service -p User --value)"
+            test "$appuser" = le001_1789265592
+            set -a; . "$envfile"; set +a
+            export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE=1
+            timeout 30 runuser -u "$appuser" -- "$ROOT/.venv/bin/python" - <<'PYDB' 2>/dev/null
+          import collections, hashlib, json, os
+          from datetime import timedelta
+          import django
+          django.setup()
+          from django.db import connection, transaction
+          from django.db.models import Count, OuterRef, Subquery
+          from django.utils import timezone
+          from apps.catalog.models import Offer, OfferObservation
+          from apps.catalog.services.manual_storefront import MANUAL_ONLY_FAMILY_SLUGS
+          from apps.catalog.services.public_eligibility import public_eligibility_q
+          
+          now = timezone.now()
+          with transaction.atomic():
+              with connection.cursor() as c:
+                  c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                  c.execute("SET LOCAL statement_timeout = '10s'")
+              latest = OfferObservation.objects.filter(
+                  offer_id=OuterRef("pk"), destination_country="PT", observed_at__lte=now
+              ).order_by("-observed_at", "-pk")
+              public = Offer.objects.filter(public_eligibility_q(now),
+                  family_placements__product_family__slug__in=MANUAL_ONLY_FAMILY_SLUGS).distinct()
+              rows = list(public.annotate(last=Subquery(latest.values("observed_at")[:1]),
+                  state=Subquery(latest.values("availability")[:1])).order_by("pk")
+                  .values_list("pk", "source", "last", "state", "external_product_id"))
+              histories = list(OfferObservation.objects.filter(
+                  offer_id__in=[r[0] for r in rows], destination_country="PT",
+                  observed_at__gte=now-timedelta(days=7), observed_at__lte=now
+              ).values("availability").annotate(n=Count("pk")).order_by("availability"))
+          assert all(state in {None, "UNKNOWN", "AVAILABLE", "UNAVAILABLE"} for _, _, _, state, _ in rows)
+          ids = sorted(row[0] for row in rows)
+          print("CATALOG_PUBLIC_PT="+json.dumps({
+              "total": len(rows),
+              "ids_digest": hashlib.sha256(",".join(map(str, ids)).encode("ascii")).hexdigest(),
+              "covered_by_manual_timer": sum(src == Offer.Source.ALIEXPRESS_OWNER for _,src,_,_,_ in rows),
+              "pt_observed_last_6h": sum(t is not None and t >= now-timedelta(hours=6) for _,_,t,_,_ in rows),
+              "pt_observed_last_24h": sum(t is not None and t >= now-timedelta(hours=24) for _,_,t,_,_ in rows),
+              "latest_pt_observations": dict(collections.Counter(s or "NOT_OBSERVED" for _,_,_,s,_ in rows)),
+          }, sort_keys=True))
+          print("PUBLIC_PT_OBSERVATIONS_LAST_7D="+json.dumps(histories, sort_keys=True))
+          per_id=json.loads(os.environ["LOWCOST_RO_JOURNAL_AGGREGATE"])
+          cases=[per_id[external] for pk,_,_,_,external in rows if external in per_id]
+          reasons={k:{"offers":sum(c.get(k,0)>0 for c in cases),
+                      "offers_with_2_or_more":sum(c.get(k,0)>=2 for c in cases)}
+                   for k in sorted({k for c in cases for k in c})}
+          print("PUBLIC_OFFER_INCONCLUSIVE_API_RESPONSES="+json.dumps({
+              "offers_reporting_error":len(cases),"counts_by_reason":reasons
+          },sort_keys=True))
+          PYDB
+          ) || { echo LOWCOST_CATALOG_READ_ONLY_CHECK_FAILED; exit 1; }
+          curl -fsS --max-time 25 https://www.lowcost-europa.eu/health/ready/ >/dev/null
+          echo LOWCOST_PUBLIC_HEALTH=PASS
+          unset LOWCOST_RO_JOURNAL_AGGREGATE
+          echo READ_ONLY_DIAGNOSTIC=PASS
+          test "$admin_result" = PASS
+          REMOTE
