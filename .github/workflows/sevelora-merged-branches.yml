@@ -1,0 +1,103 @@
+name: Sevelora - validar integracoes e limpar referencias
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-merged-branches.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-merged-branches.yml']
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: sevelora-branch-maintenance
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 0
+      - name: Compare every PR tree without changing refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &verify |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = martaxi-boss/VPS
+          repo="repos/$GITHUB_REPOSITORY"
+          main=$(gh api "$repo/branches/main" --jq 'select(.protected) | .commit.sha')
+          [[ "$main" =~ ^[0-9a-f]{40}$ ]]
+          prs=(594 608 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629 630 631)
+          if test "$GITHUB_EVENT_NAME" = push; then
+            test "$GITHUB_SHA" = "$main"
+            own=$(gh api "$repo/commits/$main/pulls" | jq -er --arg sha "$main" --arg repo "$GITHUB_REPOSITORY" '
+               [.[]|select(.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.repo.full_name==$repo and .head.ref=="chore/sevelora-retire-integrated-refs")]
+               | if length==1 then .[0].number else error("Expected the maintenance merge") end')
+            prs+=("$own")
+          else
+            test "$GITHUB_EVENT_NAME" = pull_request
+            test "$(jq -er .pull_request.base.sha "$GITHUB_EVENT_PATH")" = "$main"
+          fi
+          plan="$RUNNER_TEMP/ref-plan"
+          : > "$plan"
+          for pr in "${prs[@]}"; do
+            row=$(gh api "$repo/pulls/$pr")
+            branch=$(jq -er --arg repo "$GITHUB_REPOSITORY" 'select(.merged and .base.ref=="main" and .head.repo.full_name==$repo) | .head.ref' <<< "$row")
+            [[ "$branch" =~ ^(chore|feat|fix|ops|proposal)/sevelora-[a-z0-9-]+$ ]]
+            head=$(jq -er '.head.sha' <<< "$row")
+            merge=$(jq -er '.merge_commit_sha' <<< "$row")
+            [[ "$head" =~ ^[0-9a-f]{40}$ && "$merge" =~ ^[0-9a-f]{40}$ ]]
+            ref="refs/heads/$branch"
+            actual=$(git ls-remote origin "$ref" | cut -f1)
+            if test -z "$actual"; then continue; fi
+            if test "$head" != "$actual"; then echo "PRESERVE_UPDATED_PR=$pr"; continue; fi
+            git merge-base --is-ancestor "$merge" "$main"
+            # GitHub keeps the reviewed commits available through the PR ref.
+            retained=$(git ls-remote origin "refs/pull/$pr/head" | cut -f1)
+            if test "$retained" != "$head"; then echo "PRESERVE_UNCONFIRMED_REF=$pr"; continue; fi
+            kind=merge
+            if ! git merge-base --is-ancestor "$head" "$merge"; then
+              # For squash merges, reproduce the merge against its original
+              # first parent. Require an exact full tree, including file modes.
+              kind=squash
+              if ! tree=$(git merge-tree --write-tree "$merge^1" "$head") || test "$tree" != "$(git rev-parse "$merge^{tree}")"; then
+                echo "PRESERVE_DIFFERENT_TREE=$pr"
+                continue
+              fi
+            fi
+            echo "INTEGRATION_VERIFIED=$pr method=$kind"
+            printf '%s %s %s\n' "$pr" "$head" "$branch" >> "$plan"
+          done
+          active=$(gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[] | .head.ref,.base.ref')
+          test "$(gh api "$repo/branches/main" --jq 'select(.protected) | .commit.sha')" = "$main"
+          leases=()
+          deletes=()
+          while read -r pr head branch; do
+            if grep -Fxq "$branch" <<< "$active"; then echo "PRESERVE_OPEN_PR=$pr"; continue; fi
+            leases+=("--force-with-lease=refs/heads/$branch:$head")
+            deletes+=(":refs/heads/$branch")
+          done < "$plan"
+          echo "VERIFIED_REFS=${#deletes[@]}"
+          if test "$GITHUB_EVENT_NAME" = push && (( ${#deletes[@]} )); then
+            git push --atomic "${leases[@]}" origin "${deletes[@]}"
+            for ref in "${deletes[@]}"; do test -z "$(git ls-remote origin "${ref#:}")"; done
+            echo "VERIFIED_REFS_RETIRED=${#deletes[@]}"
+          fi
+  retire:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'martaxi-boss'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 0
+      - name: Recheck identical trees and atomically retire unchanged merged heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: *verify

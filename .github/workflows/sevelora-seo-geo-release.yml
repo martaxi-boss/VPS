@@ -342,28 +342,3 @@ jobs:
           git push --force-with-lease="refs/heads/$branch:$head" origin ":refs/heads/$branch"
           test -z "$(git ls-remote origin "refs/heads/$branch")"
           echo SEVELORA_INFRA_RELEASE_REFS_RETIRED=PASS
-      - name: Retire merged Sevelora work with unchanged heads and no open dependents
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          test "$(gh api "$repo/branches/main" --jq 'select(.protected) | .commit.sha')" = "$GITHUB_SHA"
-          open=$(gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[] | .head.ref,.base.ref')
-          for pr in 594 608 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629 630 631 632; do
-            data=$(gh api "$repo/pulls/$pr")
-            branch=$(jq -er --arg repo "$GITHUB_REPOSITORY" 'select(.merged and .base.ref=="main" and .head.repo.full_name==$repo) | .head.ref' <<< "$data")
-            [[ "$branch" =~ ^(chore|feat|fix|ops|proposal|deploy)/sevelora-[a-z0-9-]+$ ]]
-            head=$(jq -er '.head.sha' <<< "$data")
-            [[ "$head" =~ ^[0-9a-f]{40}$ ]]
-            ref="refs/heads/$branch"
-            actual=$(git ls-remote origin "$ref" | cut -f1)
-            if test -z "$actual"; then continue; fi
-            if test "$actual" != "$head" || grep -Fxq "$branch" <<< "$open" || ! git merge-base --is-ancestor "$head" HEAD; then
-              echo "PRESERVED_CHANGED_OR_DEPENDENT_PR=$pr"
-              continue
-            fi
-            git push --force-with-lease="$ref:$head" origin ":$ref"
-            test -z "$(git ls-remote origin "$ref")"
-            echo "RETIRED_MERGED_SEVELORA_PR=$pr"
-          done
