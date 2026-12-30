@@ -4,12 +4,12 @@ on:
     - cron: '5 0 * * *'
       timezone: 'Europe/Lisbon'
   workflow_run:
-    workflows: ['Sevelora - revisão incremental delegada']
+    workflows: ['Sevelora - revisão incremental delegada', 'Sevelora - publicar versao validada']
     types: [completed]
     branches: [main]
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/sevelora-midnight-health.yml', 'qa/sevelora/public_completeness.py']
+    paths: ['.github/workflows/sevelora-midnight-health.yml', 'qa/sevelora/public_completeness.py', 'qa/sevelora/organic_coverage.py', 'qa/sevelora/test_organic_coverage.py']
   push:
     branches: [main]
     paths: ['.github/workflows/sevelora-midnight-health.yml']
@@ -26,7 +26,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Validar o verificador sem credenciais
-        run: python3 -B -m unittest discover -s qa/sevelora -p 'test_public_completeness.py'
+        run: |
+          python3 -B -m unittest discover -s qa/sevelora -p 'test_public_completeness.py'
+          python3 -B -m unittest discover -s qa/sevelora -p 'test_organic_coverage.py'
       - name: Confirmar o catálogo de hoje, os idiomas e o mapa de páginas
         if: github.event_name != 'pull_request'
         shell: bash
@@ -54,3 +56,19 @@ jobs:
           if result["pending_pairs"]:
               print("::notice::Awaiting individual translation review")
           PY
+
+  editorial:
+    needs: public
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'
+    concurrency:
+      group: sevelora-core-seo-public
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Confirmar preços, guias, categorias e alternativas nas fichas portuguesas
+        run: python3 -B qa/sevelora/organic_coverage.py
