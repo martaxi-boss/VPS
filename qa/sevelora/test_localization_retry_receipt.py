@@ -168,6 +168,17 @@ class SyncHistory(unittest.TestCase):
                       sourceProducts=2000,missingSlots=2,missingByCategory={"casais":2},
                       updatedAt="2026-06-29T23:00:01.626Z",private="must-not-leak")
         self.doc={**self.row,"products":[{}]*298}
+    def test_return_counts_do_not_sum_retries_or_log_unknown_fields(self):
+        emit=lambda d:"SEVELORA_RETURNS="+json.dumps(d)
+        record=emit({"retained":20,"seeded":16})
+        lines=[record,record,emit({"retained":4,"seeded":0})]
+        self.assertEqual(SYNC.return_counts(lines),dict(state="observed",checks=3,errors=0,
+            peak_seeded_in_one_run=16,retained_pairs=4,seeded_pairs=0))
+        self.assertEqual(SYNC.return_counts(lines+["SEVELORA_RETURNS=unavailable"])["state"],"unavailable")
+        for bad in ({"retained":8,"seeded":9},{"retained":1201,"seeded":0},{"retained":2,"seeded":False},
+                    {"retained":8,"seeded":1,"private":"secret"}):
+            self.assertEqual(SYNC.return_counts(["private",emit(bad)]),{"state":"not_observed"})
+
     def test_receipt_separates_new_and_retained(self):
         row={**self.row,"allocation":{"filledByReturningOriginal":1,"private":"secret"}}
         result=SYNC.extract(["not a record",json.dumps(row)],self.doc)

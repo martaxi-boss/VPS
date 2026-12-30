@@ -270,6 +270,35 @@ jobs:
               if len(rows)>1 and rows[-2]["products"]+delta+last["added"]-last["removed"]!=last["products"]:
                   return {"state":"history_gap","latest":last}
               return {"state":"matches_catalogue","receipts":rows[-4:]}
+          def return_counts(lines):
+              # The same checkpoint may be retried. Never sum seeded counts
+              # across retries or claim an attempt constitutes publication.
+              last=None;peak=0;observations=0;errors=0
+              for line in lines:
+                  if len(line)>128 or not line.startswith("SEVELORA_RETURNS="):continue
+                  raw=line.split("=",1)[1]
+                  if raw=="unavailable":
+                      errors+=1
+                      last={"state":"unavailable"}
+                      continue
+                  try:d=json.loads(raw)
+                  except ValueError:continue
+                  if (type(d) is not dict or set(d)!={"retained","seeded"}
+                      or not all(valid_number(x,1200) for x in d.values()) or d["seeded"]>d["retained"]):continue
+                  last={"state":"observed","retained_pairs":d["retained"],"seeded_pairs":d["seeded"]}
+                  observations+=1
+                  peak=max(peak,d["seeded"])
+              if last is None:return {"state":"not_observed"}
+              return {**last,"checks":observations,"errors":errors,"peak_seeded_in_one_run":peak}
+          def returns_today():
+              now=datetime.datetime.now(ZoneInfo("Europe/Lisbon"))
+              midnight=now.replace(hour=0,minute=0,second=0,microsecond=0)
+              p=subprocess.run(["/usr/bin/journalctl","--no-pager","-q","-o","cat","-n","1200",
+                                "--since=@"+str(int(midnight.timestamp())),"-u","sexshop-google-localization.service",
+                                "--grep=^SEVELORA_RETURNS="],capture_output=True,timeout=10)
+              if p.returncode==1 and not p.stdout and not p.stderr:return {"state":"not_observed"}
+              if p.returncode or len(p.stdout)>262144:return {"state":"inconclusive"}
+              return return_counts(p.stdout.decode("utf8","replace").splitlines())
           def collect(root):
               source=root/"data/vivelavita-catalog.json"
               if source.resolve()!=source or not source.is_file() or source.stat().st_size>16000000:return {"state":"unavailable"}
@@ -283,6 +312,10 @@ jobs:
               try:receipt=collect(pathlib.Path(sys.argv[1]))
               except Exception:receipt={"state":"unavailable"}
               print("SEVELORA_SYNC_HISTORY="+json.dumps(receipt,sort_keys=True),flush=True)
+              try:counts=returns_today()
+              except Exception:counts={"state":"inconclusive"}
+              print("SEVELORA_RETURN_HISTORY="+json.dumps(counts,sort_keys=True),flush=True)
+              if counts["state"]=="unavailable":raise SystemExit("Private translation recovery unavailable")
           PYSYNC
           python3 - <<'PYLOG'
           import collections, json, pathlib, re

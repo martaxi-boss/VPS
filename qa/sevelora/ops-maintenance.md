@@ -79,3 +79,41 @@ Run 52778907148 verified the two release chains and moved each whole directory
 without copying or deleting its contents. Leave them available for recovery
 through verification of the first ordinary midnight update. Never select one
 of these historical copies as a source of current stock or prices.
+
+## Regresso de traduções aprovadas em 30 de dezembro de 2026
+
+A execução 52781985300 instalou o módulo de regresso e atualizou o serviço
+diário e o validador de publicação. Os nove ficheiros instalados têm versões
+fixadas na auditoria de tradução. O teste em cópias isoladas no VPS retirou
+cinco fichas e recuperou as vinte traduções sem contactar serviços externos.
+O catálogo ativo, as decisões e os horários ficaram intactos.
+
+O serviço cria returning-approved.json na sua pasta privada apenas quando
+há textos finais publicados a preservar. A ausência inicial do ficheiro é
+normal. O limite é de 1.200 pares e 16.000.000 bytes. Cada par expira aos
+90 dias e a limpeza horária começa com duas horas de margem. Uma nova
+tentativa não renova a data de captura. Não guardar resposta original por
+rever, dados comerciais, imagens, links, preços ou disponibilidade.
+O ensaio anterior em supplier_sync_returning_archive.py usa apenas dados
+fictícios e não faz parte da instalação.
+
+O regresso exige seleção atual com stock e correspondência de ID, idioma,
+texto português, marca, correção, decisão e texto aprovado. Uma alteração
+de preço deixa a revisão intacta. A autorização continua a pertencer ao
+manifesto. Se falhar uma escrita, conservar os dados ativos e repetir pelo
+serviço horário. Um arquivo ilegível não pode autorizar publicações. O
+recibo indica indisponibilidade e o circuito normal continua sem o arquivo.
+Verificar as contagens do dia em SEVELORA_RETURN_HISTORY. O máximo de pares
+propostos numa tentativa não mede publicações nem produtos distintos. Para
+confirmar o resultado, comparar a fila privada com as versões públicas e o
+sitemap da mesma geração.
+
+A cópia privada do código anterior está em infra/.translation-before-returns-20261230.
+Em caso de reversão, usar uma operação protegida por GitHub Actions com os
+dois serviços inativos e o bloqueio exclusivo. Verificar os ficheiros contra
+os oito módulos anteriores e os nove instalados. Repor apenas os dois
+módulos anteriores e retirar o módulo de regresso e o seu arquivo da área
+ativa. Revalidar a geração atual em cópia isolada e confirmar que o ensaio
+sem histórico não reativa a funcionalidade. Preservar os dados e os preços
+atuais. Qualquer revogação editorial também exige retirar a decisão e
+revalidar o texto publicado e a fila da mesma geração.
