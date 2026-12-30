@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/sevelora-google-cache-audit.yml'
       - 'scripts/sevelora-google-cache-audit.py'
+      - 'scripts/sevelora-google-daily.py'
+      - 'scripts/sevelora-google-returns.py'
+      - 'scripts/sevelora-google-promote.py'
       - 'scripts/sevelora-google-pilot.py'
       - 'scripts/sevelora-translation-integrity.py'
   workflow_dispatch:
@@ -46,10 +49,6 @@ jobs:
           assert all(stat.S_IMODE(p.stat().st_mode)==0o600 for p in files[1:])
           assert runtime.resolve()==runtime and runtime.stat().st_uid==0
           EXPECTED_RUNTIME={"sevelora-google-daily.py":"8ae486b9d61bb65893f1ff1c8c3e98af43247e1d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"d7cefbb8c6826e2fe14c9faec03730c645a408bb","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2","sevelora-google-returns.py":"8c67ac736f9367c12045afdcab8eacff6884d3b8"}
-          # Transitional preflight checks the exact old installation before the one-time release.
-          BEFORE_UPGRADE={"sevelora-google-daily.py":"43f2c4ca895afccfcdc5500ca83475f37783298d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"68cf0a3712e6e7e05759d96294becc85928a9e1f","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2"}
-          assert not (runtime/"sevelora-google-returns.py").exists()
-          EXPECTED_RUNTIME=BEFORE_UPGRADE
           for name,want in EXPECTED_RUNTIME.items():
               p=runtime/name
               raw=read(p)
@@ -81,6 +80,21 @@ jobs:
           assert all(type(v) is int and 0<=v<=300 for row in counts.values() for v in row.values())
           assert all(sum(row.values())==report['products'] for row in counts.values())
           assert before=={str(p):sha(p) for p in files},'Concurrent refresh; repeat read-only audit'
+          # Check the on-disk recovery header without importing text into logs.
+          import time
+          archive=working/m.returns.NAME
+          if archive.is_symlink():raise ValueError("unsafe_recovery_path")
+          if archive.exists():
+              st=archive.stat()
+              assert stat.S_IMODE(st.st_mode)==0o600 and st.st_uid==(working/'candidates.json').stat().st_uid
+              assert st.st_nlink==1 and st.st_size<=m.returns.MAX_BYTES
+              raw=read(archive)
+              evidence=json.loads(raw)
+              bound=m.returns.valid_rows(m,evidence,m.decisions(review),int(time.time()))
+              assert raw==read(archive) and before=={str(p):sha(p) for p in files}
+              print("APPROVED_RECOVERY=PRIVATE retained="+str(len(evidence["entries"]))+" valid="+str(len(bound)),flush=True)
+          else:
+              print("APPROVED_RECOVERY=READY_NO_ARCHIVE_YET",flush=True)
           print('GOOGLE_REVIEW_COUNTS_BY_LANGUAGE='+json.dumps(counts,sort_keys=True),flush=True)
           print('GOOGLE_PRIVATE_CACHE_READ_ONLY_AUDIT=PASS')
           print('GOOGLE_CURRENT_APPROVALS='+json.dumps({**report,'source_sha256':digest,'overlay_sha256':before[str(output)],'provider_calls':0,'writes':0},sort_keys=True),flush=True)
