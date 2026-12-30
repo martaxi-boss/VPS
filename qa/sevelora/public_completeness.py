@@ -102,7 +102,7 @@ def assess(docs, now):
             require("/produto/" not in u.path)
             continue
         lang=match[1] or "base";pid=match[2];require(pid not in routes[lang]);routes[lang].add(pid)
-    require(routes["base"]==sets["pt"] and all(routes[l]==actual[l] for l in ("pt",*LANGS)))
+    require(not routes["base"] and all(routes[l]==actual[l] for l in ("pt",*LANGS)))
     fresh=not pt["stale"] and observed.astimezone(LISBON).date()==now.astimezone(LISBON).date()
     gaps={l:len(sets["pt"]-actual[l]) for l in LANGS}
     full=fresh and not vacancies and not any(gaps.values())

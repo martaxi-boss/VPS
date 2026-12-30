@@ -19,8 +19,7 @@ def fixture(n=300,pending=0,stamp="2026-12-28T00:00:01Z"):
         out=[]
         for i,pid in enumerate(ids):
             p={"id":pid,"selectionSlot":pid,"categories":[categories[i]],"price":12,"currency":"EUR","inStock":True}
-            if lang=="pt":add("/produto/"+pid)
-            elif i<n-pending:p["contentLanguage"]=lang
+            if lang!="pt" and i<n-pending:p["contentLanguage"]=lang
             if lang=="pt" or "contentLanguage" in p:add("/"+lang+"/produto/"+pid)
             out.append(p)
         result[lang]={**meta,"products":out}

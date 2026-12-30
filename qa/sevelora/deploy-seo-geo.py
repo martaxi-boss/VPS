@@ -179,15 +179,16 @@ def document(port,path,country,language,canonical,noindex=False,public=False):
     return a,html
 
 
-def validate_geo_routes(port,public=False):
+def validate_geo_routes(port,public=False,legacy=False):
     # The installed proxy must discard spoofed public country/forwarding headers.
     if public:
         for country in ("PT","DE"):
-            document(port,"/",country,"en","/",public=True)
+            document(port,"/",country,"en","/" if legacy else "/en/inicio",public=True)
     else:
         for country,language in (("PT","pt-PT"),("ES","es"),("FR","fr"),("DE","de"),
                                  ("GB","en"),("BR","en"),("ZZ","en")):
-            document(port,"/",country,language,"/")
+            prefix="pt" if language=="pt-PT" else language
+            document(port,"/",country,language,"/" if legacy else "/"+prefix+"/inicio")
     _,catalog=document(port,"/pt/catalogo","DE","pt-PT","/pt/catalogo",public=public)
     need("af=WBOCBOLI" in catalog,"affiliate_link_missing")
 
@@ -233,7 +234,10 @@ def language_api_snapshot(port,public=False):
     return data
 
 
-def international_paths(snapshot):
+GUIDES={"/guias","/guias/primeira-compra","/guias/materiais","/guias/privacidade"}
+
+
+def international_paths(snapshot,legacy=False):
     source=snapshot["pt-PT"]
     ids={p["id"] for p in source}
     cats={slug for p in source for slug in p["categories"]}
@@ -250,23 +254,29 @@ def international_paths(snapshot):
         for prefix,language,code in INTERNATIONAL_LOCALES[1:]:
             p=next(p for p in snapshot[language] if p["id"]==i)
             if p.get("contentLanguage","pt-PT")==language:groups[path][code]="/"+prefix+path
-    for path,labels in groups.items():labels["x-default"]=path
-    urls={norm(BASE+path) for path in land|product|{"/guias"}}
+    for path,labels in groups.items():labels["x-default"]=path if legacy else labels["pt-pt"]
+    urls={norm(BASE+path) for path in (land|product|{"/guias"} if legacy else GUIDES)}
     urls.update(norm(BASE+dest) for labels in groups.values() for dest in labels.values())
     return urls,groups
 
 
-def validate_international(port,snapshot,public=False):
+def validate_international(port,snapshot,public=False,legacy=False):
     need(language_api_snapshot(port,public)==snapshot,"international_translation_or_offer_changed")
-    expected,groups=international_paths(snapshot)
+    expected,groups=international_paths(snapshot,legacy)
     urls=[e.text for e in ET.fromstring(fetch(port,"/sitemap.xml",public=public)[1]).iter() if e.tag.endswith("loc")]
     alias=[e.text for e in ET.fromstring(fetch(port,"/sitemap-search.xml",public=public)[1]).iter() if e.tag.endswith("loc")]
     need(urls==alias==fetch(port,"/sitemap.txt",public=public)[1].splitlines(),"international_sitemap_parity")
     need(len(urls)==len(set(urls))==len(expected) and {norm(u) for u in urls}==expected,"international_sitemap_exact_set")
     by_language={code:language for _,language,code in INTERNATIONAL_LOCALES}
+    if not legacy:
+        by_language["x-default"]="pt-PT"
+        for path in sorted(GUIDES):
+            a,html=document(port,path,"DE","pt-PT",path,public=public)
+            need(not a.alts and (path=="/guias" or '"@type":"Article"' in html),"guide_metadata")
     def check_cluster(path,labels,selected=None):
         expected_alts={code:norm(BASE+dest) for code,dest in labels.items()}
         for code,dest in labels.items():
+            if code=="x-default" and not legacy:continue  # already verified under pt-pt
             if selected is not None and code not in selected:continue
             language=by_language.get(code,"en" if public else "pt-PT")
             a,html=document(port,dest,"PT",language,dest,public=public)
@@ -343,6 +353,31 @@ def clean_exact(path):
     need(not os.path.lexists(quarantine),"cleanup_collision")
     os.rename(path,quarantine)
     shutil.rmtree(quarantine)
+
+
+# Hold the selector predecessor outside the operational pair until the
+# first ordinary post-refill midnight verification. Never overwrite a hold.
+SELECTOR_PREDECESSOR="0eea60bc552aa86cc0c03f44e5ffb47ae86ce3b6"
+
+
+def retire_release(revision,preflight=False):
+    need(SHA.fullmatch(revision),"unsafe_retirement_revision")
+    source=ROOT/"releases"/revision
+    if revision!=SELECTOR_PREDECESSOR:
+        if not preflight:clean_exact(source)
+        return
+    hold=ROOT/"infra"/".pre-midnight-rollback-20261230"
+    need(not os.path.lexists(hold) and hold.parent.resolve()==hold.parent
+         and source.is_dir() and source.resolve()==source
+         and source.stat().st_dev==hold.parent.stat().st_dev,"unsafe_midnight_reserve")
+    if preflight:return
+    need(no_consumers(source),"midnight_reserve_in_use")
+    hold.mkdir(mode=0o700)
+    try:os.rename(source,hold/revision)
+    except BaseException:
+        hold.rmdir()
+        raise
+    print("SELECTOR_PREDECESSOR_RESERVED=PASS",flush=True)
 
 
 def geo_identity():
@@ -422,9 +457,11 @@ def validate_existing_international(port=3418):
     """
     identity=international_source_identity()
     snapshot=language_api_snapshot(port)
+    # The sole pre-consolidation baseline, also used during rollback.
+    legacy=os.readlink(ROOT/"current")=="releases/558019d9835b8d2438658516f3bf2d7fc0e1b037/app"
     for public in (False,True):
-        validate_geo_routes(port,public=public)
-        validate_international(port,snapshot,public=public)
+        validate_geo_routes(port,public=public,legacy=legacy)
+        validate_international(port,snapshot,public=public,legacy=legacy)
         validate_titles(port,public=public)
     need(international_source_identity()==identity,"international_source_changed_during_baseline")
     print("INTERNATIONAL_CURRENT_BASELINE=PASS",flush=True)
@@ -488,6 +525,7 @@ def deploy(stage,preview_only=False):
                  "https://github.com/martaxi-boss/Sexshop.git","refs/heads/main").decode().split()[0]==target,
              "source_main_moved")
         need(read_release_pointers()==(old,retired),"baseline_mismatch")
+        retire_release(retired,preflight=True)
         need(not os.path.lexists(release),"target_release_exists")
         need((ROOT/".private/vivelavita-feed-url").is_file(),"supplier_state_missing")
         with (stage/"release.tgz").open("rb") as stream:
@@ -566,7 +604,7 @@ def deploy(stage,preview_only=False):
         # the exact older release, using the existing consumer/mount checks.
         need(os.readlink(ROOT/"current")=="releases/"+target+"/app"
              and previous.read_text().strip()=="releases/"+old+"/app","release_readback")
-        clean_exact(ROOT/"releases"/retired)
+        retire_release(retired)
         clean_exact(stage)
         need(read_release_pointers()==(target,old),"release_inventory")
         need({p.name for p in (ROOT/".incoming").iterdir()}=={"metrics"},"staging_inventory")

@@ -60,7 +60,7 @@ class TestInternationalSEO(unittest.TestCase):
     def test_mixed_api_matches_rendered_languages(self):
         for header in ("pt-PT, fr","fr, pt-PT"):
             actual=self.read_mixed(header)
-            self.assertEqual(len(release.international_paths(actual)[0]),1878)
+            self.assertEqual(len(release.international_paths(actual)[0]),1568)
     def test_misdeclared_languages_or_cache_rejected(self):
         for header in ("","fr","pt-PT","fr, pt-PT, de","fr, fr, pt-PT","pt-PT,fr,"):
             with self.assertRaisesRegex(RuntimeError,"international_api_headers"):self.read_mixed(header)
@@ -71,14 +71,20 @@ class TestInternationalSEO(unittest.TestCase):
             self.read_mixed("pt-PT, fr",change_text=True)
     def test_exact_fully_approved_count(self):
         urls,groups=release.international_paths(self.sample())
-        self.assertEqual(len(urls),1879)
+        self.assertEqual(len(urls),1569)
+        self.assertNotIn(release.BASE+"/produto/0",urls)
+        self.assertIn(release.BASE+"/guias/materiais",urls)
+        self.assertTrue(all(g["x-default"]==g["pt-pt"] for g in groups.values()))
+        old,clusters=release.international_paths(self.sample(),legacy=True)
+        self.assertEqual(len(old),1879)
+        self.assertEqual(clusters["/"]["x-default"],"/")
         self.assertEqual(len(groups["/produto/0"]),6)
         self.assertNotIn(release.BASE+"/fr/guias",urls)
     def test_missing_approval_excludes_only_affected_language(self):
         snapshot=self.sample()
         snapshot["fr"][0]["contentLanguage"]="pt-PT"
         urls,groups=release.international_paths(snapshot)
-        self.assertEqual(len(urls),1878)
+        self.assertEqual(len(urls),1568)
         self.assertNotIn(release.BASE+"/fr/produto/0",urls)
         self.assertNotIn("fr",groups["/produto/0"])
         self.assertIn(release.BASE+"/en/produto/0",urls)
@@ -130,7 +136,7 @@ class TestInternationalBaseline(unittest.TestCase):
     def test_current_baseline_validates_backend_and_tls(self):
         identity=("source","overlay")
         snapshot=TestInternationalSEO().sample()
-        with patch.object(release,"international_source_identity",return_value=identity),\
+        with patch.object(release.os,"readlink",return_value="releases/"+"a"*40+"/app"),patch.object(release,"international_source_identity",return_value=identity),\
              patch.object(release,"language_api_snapshot",return_value=snapshot),\
              patch.object(release,"validate_geo_routes") as geo,\
              patch.object(release,"validate_international") as intl,\
@@ -140,7 +146,7 @@ class TestInternationalBaseline(unittest.TestCase):
             self.assertTrue(all(x.args==(3418,snapshot) for x in intl.call_args_list))
             self.assertEqual(geo.call_count,2);self.assertEqual(titles.call_count,2)
     def test_concurrent_refresh_refuses_snapshot(self):
-        with patch.object(release,"international_source_identity",side_effect=[("a","b"),("c","d")]),\
+        with patch.object(release.os,"readlink",return_value="releases/"+"a"*40+"/app"),patch.object(release,"international_source_identity",side_effect=[("a","b"),("c","d")]),\
              patch.object(release,"language_api_snapshot",return_value=TestInternationalSEO().sample()),\
              patch.object(release,"validate_geo_routes"),patch.object(release,"validate_international"),\
              patch.object(release,"validate_titles"),self.assertRaisesRegex(RuntimeError,"changed_during_baseline"):
@@ -235,3 +241,26 @@ class TestApplicationReleaseTransaction(TestReusableReleaseManifest):
 
 
 if __name__=="__main__":unittest.main()
+
+class TestMidnightReserve(unittest.TestCase):
+    def test_move_only_designated_unused_revision_and_refuse_collision(self):
+        import pathlib,tempfile
+        with tempfile.TemporaryDirectory() as tmp,patch.object(release,"ROOT",pathlib.Path(tmp)):
+            root=release.ROOT
+            (root/"infra").mkdir()
+            sha=release.SELECTOR_PREDECESSOR
+            src=root/"releases"/sha
+            src.mkdir(parents=True)
+            (src/"marker").write_text("held")
+            release.retire_release(sha,preflight=True)
+            self.assertTrue(src.exists())
+            with patch.object(release,"no_consumers",return_value=False),self.assertRaises(RuntimeError):
+                release.retire_release(sha)
+            with patch.object(release,"no_consumers",return_value=True):
+                release.retire_release(sha)
+            dest=root/"infra"/".pre-midnight-rollback-20261230"
+            self.assertEqual((dest/sha/"marker").read_text(),"held")
+            self.assertFalse(src.exists())
+            self.assertEqual(dest.stat().st_mode & 0o777,0o700)
+            src.mkdir()
+            with self.assertRaises(RuntimeError):release.retire_release(sha)
