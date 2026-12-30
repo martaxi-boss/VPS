@@ -236,13 +236,16 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json,subprocess
+          import json,subprocess,runpy
           a=json.load(open('qa/sevelora/release-approval.json'))
           subprocess.run(['git','-C','source','merge-base','--is-ancestor',a['previous_active'],a['source_commit']],check=True)
           subprocess.run(['git','-C','source','merge-base','--is-ancestor',a['previous_rollback'],a['previous_active']],check=True)
           actual=subprocess.check_output(['git','-C','source','diff','--name-only',a['previous_active'],'HEAD'],text=True).splitlines()
           assert sorted(actual)==a['paths']
           assert subprocess.check_output(['git','-C','source','rev-parse','HEAD'],text=True).strip()==a['source_commit']
+          release=runpy.run_path('qa/sevelora/deploy-seo-geo.py',run_name='sevelora_release_certification')
+          release['validate_release_manifest'](a)
+          release['validate_provisioning_delta'](a,'source')
           print('EXACT_REVIEWED_SOURCE_DELTA=PASS')
           PY
           cd source

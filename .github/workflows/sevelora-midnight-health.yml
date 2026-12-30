@@ -1,0 +1,56 @@
+name: Sevelora - comprovativo público da atualização
+on:
+  schedule:
+    - cron: '5 0 * * *'
+      timezone: 'Europe/Lisbon'
+  workflow_run:
+    workflows: ['Sevelora - revisão incremental delegada']
+    types: [completed]
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-midnight-health.yml', 'qa/sevelora/public_completeness.py']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-midnight-health.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public:
+    if: github.repository == 'martaxi-boss/VPS' && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validar o verificador sem credenciais
+        run: python3 -B -m unittest discover -s qa/sevelora -p 'test_public_completeness.py'
+      - name: Confirmar o catálogo de hoje, os idiomas e o mapa de páginas
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd qa/sevelora
+          python3 -B - <<'PY'
+          from public_completeness import collect
+          from datetime import datetime, timezone
+          import json, time
+          for i in range(3):
+              try:
+                  result=collect()
+              except Exception:
+                  result=None
+              if result and result["todays_snapshot"] and result["public_sitemap_matches"]:
+                  break
+              if i<2:time.sleep(35)
+          else:
+              raise SystemExit("PUBLIC_RECEIPT_INCONCLUSIVE")
+          result["checked_utc"]=datetime.now(timezone.utc).isoformat()
+          print("SEVELORA_PUBLIC_COMPLETENESS="+json.dumps(result,sort_keys=True))
+          if result["products"]!=result["target"]:
+              print("::warning::Category vacancies require verification")
+          if result["pending_pairs"]:
+              print("::notice::Awaiting individual translation review")
+          PY

@@ -23,20 +23,12 @@ ficheiros e não lê credenciais. A saída é uma linha com contagens por idioma
   os ficheiros não representam a mesma versão ou mudaram durante a leitura.
   Repetir só o diagnóstico, depois de concluído o ciclo.
 
-## Integração proposta via GitHub Actions
+## Verificação pelo GitHub Actions
 
-Este PR não liga um novo job, não inicia a sincronização e não altera permissões.
-Numa mudança separada e aprovada, estender o workflow de leitura
-`sevelora-google-cache-audit.yml` usando a verificação de identidade do host e do
-runtime que ele já tem. A revisão a executar tem de ser fixa e vir de uma ref
-protegida; validar primeiro com dados sintéticos e verificações sem rede.
-Executar localmente na VPS, no mesmo contexto autorizado, apenas a leitura:
-`python3 -B caminho-verificado/sevelora-google-translation-status.py /srv/projects/Sexshop`.
-O código e os módulos existentes ficam no mesmo diretório de execução. Só a
-linha agregada deve chegar ao log. Não enviar catálogo, candidatos, fila,
-envelope de revisão, identificadores comerciais ou segredos para o repositório,
-artefactos ou logs públicos. Uma ação manual ou monitor com estado pendente
-deve notificar sem tratar a pendência como falha de catálogo.
+Consultar o último relatório de saúde da ViveLaVita e o comprovativo público
+do ciclo atual. Distinguir a disponibilidade de candidatos do total efetivo
+de traduções validadas e publicadas. Só o [procedimento delegado](NIGHT_REVIEW.md)
+pode promover decisões incrementais. O diagnóstico é de leitura.
 
 ## Fechar só os pares que faltam
 
