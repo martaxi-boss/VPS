@@ -10,7 +10,13 @@ SHA = re.compile(r"[a-f0-9]{40}\Z")
 PATHS = ("scripts/sync-vivelavita.mjs", "scripts/vivelavita-catalog-test.mjs")
 
 
-def validate_plan(plan, evidence):
+POLICY_PATHS = ("scripts/vivelavita-catalog-test.mjs", "scripts/vivelavita-selection-policy.mjs")
+
+
+def validate_plan(plan, evidence, *, policy_only=False):
+    if type(policy_only) is not bool:raise ValueError("invalid_scope")
+    paths = POLICY_PATHS if policy_only else PATHS
+    kind = "supplier-policy-only" if policy_only else "supplier-selector-only"
     def require(ok, code):
         if not ok:
             raise ValueError(code)
@@ -22,16 +28,17 @@ def validate_plan(plan, evidence):
         "change_selection_policy",
     }, "unexpected_manifest_fields")
     require(type(plan["schema"]) is int and plan["schema"] == 1
-            and plan["kind"] == "supplier-selector-only"
+            and plan["kind"] == kind
             and plan["repository"] == "martaxi-boss/Sexshop", "invalid_scope")
     keys = ("baseline", "previous_rollback", "source_commit", "pr_head",
             "before_blob", "after_blob")
     require(all(isinstance(plan[k], str) and SHA.fullmatch(plan[k]) for k in keys)
             and len({plan[k] for k in keys}) == len(keys), "invalid_or_repeated_revision")
-    require(isinstance(plan["paths"], list) and plan["paths"] == list(PATHS), "unexpected_changed_paths")
+    require(isinstance(plan["paths"], list) and plan["paths"] == list(paths), "unexpected_changed_paths")
     require(type(plan["source_pr"]) is int and plan["source_pr"] > 0, "invalid_pr")
     require(type(plan["provider_requests_extra"]) is int and plan["provider_requests_extra"] == 0
-            and all(plan[k] is False for k in ("change_timer", "change_overlay", "change_selection_policy")),
+            and plan["change_selection_policy"] is policy_only
+            and all(plan[k] is False for k in ("change_timer", "change_overlay")),
             "unauthorized_effect")
     require(isinstance(evidence, dict) and set(evidence) == {
         "source_main", "source_pr", "source_pr_head", "source_pr_merge", "source_pr_base",
@@ -43,7 +50,7 @@ def validate_plan(plan, evidence):
             and evidence["source_pr_head"] == plan["pr_head"] and evidence["source_pr_base"] == "main"
             and type(evidence["source_pr"]) is int and evidence["source_pr"] == plan["source_pr"],
             "unverified_source_release")
-    require(isinstance(evidence["changed_paths"], list) and evidence["changed_paths"] == list(PATHS)
+    require(isinstance(evidence["changed_paths"], list) and evidence["changed_paths"] == list(paths)
             and evidence["live_sync_blob"] == plan["before_blob"] and evidence["new_sync_blob"] == plan["after_blob"]
             and evidence["live"] == plan["baseline"] and evidence["live_rollback"] == plan["previous_rollback"],
             "baseline_or_delta_changed")

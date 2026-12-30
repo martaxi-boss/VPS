@@ -23,6 +23,16 @@ class Contract(unittest.TestCase):
                     changed_paths=list(m.PATHS),main_build=run(81,"Sevelora - verificacao da branch principal"),
                     main_browser=run(82,"Sevelora - QA browser ViveLaVita isolada"))
 
+    def test_policy_requires_separate_explicit_scope(self):
+        plan=dict(self.p,kind="supplier-policy-only",paths=list(m.POLICY_PATHS),change_selection_policy=True)
+        proof=dict(self.e,changed_paths=list(m.POLICY_PATHS))
+        self.assertTrue(m.validate_plan(plan,proof,policy_only=True))
+        with self.assertRaises(ValueError):m.validate_plan(plan,proof)
+        with self.assertRaises(ValueError):m.validate_plan(self.p,self.e,policy_only=True)
+        with self.assertRaises(ValueError):m.validate_plan(plan,self.e,policy_only=True)
+        for k in ("change_overlay","change_timer","provider_requests_extra"):
+            with self.assertRaises(ValueError):m.validate_plan({**plan,k:True},proof,policy_only=True)
+
     def test_exact_receipts(self):
         self.assertTrue(m.validate_plan(self.p,self.e))
 
