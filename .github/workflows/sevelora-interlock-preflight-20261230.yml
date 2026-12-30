@@ -1,0 +1,77 @@
+name: Sevelora - preflight de interlock somente leitura 30-12
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_commit:
+        description: "SHA integral do commit protegido e revisado"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-interlock-preflight-20261230
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'martaxi-boss' && github.triggering_actor == 'martaxi-boss' && github.repository == 'martaxi-boss/VPS' && github.run_attempt == '1' && inputs.reviewed_commit == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Confirmar janela antes de qualquer contacto
+        run: |
+          set -euo pipefail
+          [ "$(date -u +%s)" -ge "$(date -u -d '2026-12-30T02:44:00Z' +%s)" ]
+          [ "$(date -u +%s)" -lt "$(date -u -d '2026-12-30T03:12:00Z' +%s)" ]
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/sevelora-google-interlock-preflight.py
+          sparse-checkout-cone-mode: false
+      - name: Fixar programa apenas leitura e host existente
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-lock-preflight"
+          mkdir -m 700 "$dir"
+          echo '6e129e5c283a9c8f8057d7d24f17334df08d9266710b86a95bb4d59fefe8648b  scripts/sevelora-google-interlock-preflight.py' | sha256sum --check --strict
+          if ! command -v sshpass >/dev/null; then sudo apt-get -qq update; sudo apt-get install -y -qq sshpass >/dev/null; fi
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$dir/kh"
+          test "$(ssh-keygen -lf "$dir/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Observar somente metadados dos dois timers e serviços e lock, sem flock ou alterações
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          [ -n "$SSHPASS" ]
+          dir="$RUNNER_TEMP/sevelora-lock-preflight"
+          sshpass -e ssh -T -o ConnectTimeout=15 -o RequestTTY=no -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n /usr/bin/python3 -I -B -' < scripts/sevelora-google-interlock-preflight.py > "$dir/result" 2>/dev/null || { echo "SEVELORA_INTERLOCK_READ_REFUSED"; exit 1; }
+      - name: Emitir somente estado agregado e data UTC
+        run: |
+          set -euo pipefail
+          python3 -I -B - "$RUNNER_TEMP/sevelora-lock-preflight/result" <<'PY'
+          import json,pathlib,re,sys
+          p=pathlib.Path(sys.argv[1]); assert p.stat().st_size<=5000
+          data=p.read_text().splitlines(); assert len(data)==1 and data[0].startswith("SEVELORA_INTERLOCK_PREFLIGHT=")
+          r=json.loads(data[0].split("=",1)[1])
+          assert set(r)=={"observed_at_utc","lock","services","timers","no_relevant_jobs","bootstrap_ready_at_observation","reason","mutation","lock_acquired"}
+          assert set(r["lock"])=={"exists","regular_nonlink","parent_root_and_safe","owner_safe","mode_safe","ubuntu_readable","same_inode","unchanged_during_check"}
+          assert all(type(v) is bool for v in r["lock"].values())
+          assert set(r["services"])=={"supplier","localization"} and set(r["timers"])=={"supplier","retry"}
+          assert all(set(s)=={"loaded","idle","last_result_success","exact_original_command","exact_wrapped_command","expected_user_sandbox","path_namespace_clear","expected_onsuccess","target_dropin_absent"} and all(type(v) is bool for v in s.values()) for s in r["services"].values())
+          utc=lambda value: type(value) is str and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?\+00:00",value))
+          assert utc(r["observed_at_utc"])
+          for t in r["timers"].values():
+              assert set(t)=={"loaded","active_enabled_waiting","target_matches","persistent","calendar_matches","next_utc","window_at_least_5min"} and (t["next_utc"] is None or utc(t["next_utc"]))
+              assert all(type(v) is bool for k,v in t.items() if k!="next_utc")
+          assert type(r["no_relevant_jobs"]) is bool and type(r["bootstrap_ready_at_observation"]) is bool and r["mutation"] is False and r["lock_acquired"] is False
+          assert re.fullmatch(r"[A-Z_]{1,60}",r["reason"])
+          print("SEVELORA_INTERLOCK_PREFLIGHT="+json.dumps(r,sort_keys=True))
+          PY
+      - name: Limpar exclusivamente os temporários do runner
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/sevelora-lock-preflight"
+          [ ! -d "$dir" ] || { rm -f -- "$dir"/{kh,result}; rmdir -- "$dir"; }
