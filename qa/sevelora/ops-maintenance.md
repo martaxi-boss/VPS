@@ -63,3 +63,19 @@ mapping to its immediately preceding selector release. Maintenance checks
 validate each merge, the file lists, browser and build results, completed
 VPS operations, both installed file hashes and the exact rollback pointer.
 This chain only applies to read-only checks of the historical application.
+
+## Recovery after the reviewed refill
+
+The extra supplier observation on 30 December was used for two new offers only.
+The source generation remains the overnight snapshot. Run 52778213868 verified
+the unchanged 298 records, the two additional offers and the translations.
+Run 52778630938 reports this delta separately from the supplier journal.
+The regular update must recheck every offer. Absence from the ranked feed
+is not sufficient evidence of a permanent removal by the merchant.
+
+The two earlier selector stages are preserved under the root-only directory
+infra/.selector-recovery-20261230, separate from the operational rollback.
+Run 52778907148 verified the two release chains and moved each whole directory
+without copying or deleting its contents. Leave them available for recovery
+through verification of the first ordinary midnight update. Never select one
+of these historical copies as a source of current stock or prices.
