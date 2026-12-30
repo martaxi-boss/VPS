@@ -114,3 +114,58 @@ for phase in (0,1,2,3,4):
             assert (root/"backup"/k).read_bytes()==before[k]
             assert p.stat().st_mode&0o777==0o600
 print("SYNTHETIC_NIGHT_PASS 1160+32, 8 held, PT guard, replay, CMS roundtrip, corruption, rollback")
+# Full slots: 16 retired products, 16 new ones, then the originals return.
+# Exercise metadata-only and explicitly edited approvals.
+full=dict(review,approvals=copy.deepcopy(approvals))
+del full["approvals"][0]["text"]
+custom=full["approvals"][1]
+custom["text"]=dict(name="Marca reviewed item",description="Marca: dimension 20 cm.")
+custom["targetHash"]=m.pair_hash(custom["text"])
+initial=m.build(cat,cache,full,require_complete=True)[0]
+swapped=dict(products=[dict(p,id=str(30000+j)) if j<16 else p for j,p in enumerate(ps)])
+stamp=int(time.time())
+archive,old,_=m.returns.plan(m,swapped,cache,initial,full,m.returns.empty(m),stamp)
+assert len(archive["entries"])==64
+next_cache,work,_=m.pilot.make_plan(swapped,old)
+for segment in m.pilot.batches(work):
+    m.pilot.apply_result(next_cache,segment,{"results":[dict(id=j["id"],text="Marca item" if j["field"]=="name" else "Marca: length 20 cm.") for j in segment]})
+next_cache["sourceCatalogSha256"]="fake"
+partial,_=m.build(swapped,next_cache,full,initial,require_complete=False)
+pending=d.review_queue(swapped,next_cache,partial)
+pending["sourceCatalogSha256"]="fake"
+stage=dict(doc,archive=archive,source=swapped,cache=next_cache,review=full,overlay=partial,queue=pending)
+selection,n=b.eligible(d,stage,0)
+assert len(selection)==n==16
+fixture=[dict(id=g["id"],language=l,decision="approved",checks=["meaning","language","facts"],pt=None,text=t["text"])
+         for g in selection for l,t in g["candidates"].items()]
+published=b.preview(d,core,stage,selection,b.make_batch(dict(snapshot=token,groups=selection),fixture),token,now=stamp)
+new_review=published["review"]
+proofs=new_review["returnProofs"]
+assert len(new_review["approvals"])==1200 and len(proofs)==64
+assert all("text" not in p["metadata"] and "description" not in p["metadata"] for p in proofs)
+assert not published["queue"]["records"]
+assert not m.returns.valid_rows(m,archive,m.decisions(new_review),stamp+m.returns.TTL)
+revoked=dict(new_review,returnProofs=[])
+assert not m.returns.valid_rows(m,archive,m.decisions(revoked),stamp)
+forged=copy.deepcopy(archive)
+forged["entries"][0]["text"]["name"]="Marca other"
+assert len(m.returns.valid_rows(m,forged,m.decisions(new_review),stamp))==63
+bad=copy.deepcopy(new_review)
+bad["returnProofs"][0]["metadata"]["text"]={"name":"bad"}
+refuse(lambda:m.decisions(bad))
+refuse(lambda:m.decisions(dict(new_review,returnProofs=proofs*2)))
+_,seeded,count=m.returns.plan(m,cat,next_cache,published["overlay"],new_review,archive,stamp+86400)
+assert count==64
+restored,jobs,_=m.pilot.make_plan(cat,seeded)
+assert not jobs
+returned,_=m.build(cat,restored,new_review,published["overlay"],require_complete=False)
+assert returned==initial
+held,held_report=m.build(cat,restored,revoked,returned,require_complete=False)
+assert held_report["pending_pairs"]==64
+_,unreviewed=m.build(cat,cache,new_review,published["overlay"],require_complete=False)
+assert unreviewed["pending_pairs"]==64
+changed=copy.deepcopy(cat)
+changed["products"][0]["brand"]="Outra"
+_,_,count=m.returns.plan(m,changed,next_cache,published["overlay"],new_review,archive,stamp+86400)
+assert count==60
+print("SYNTHETIC_RETURN_PROOFS_PASS full=300 replaced=16 restored=64 provider_jobs=0 expiry=checked revocation=checked")

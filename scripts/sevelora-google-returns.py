@@ -19,7 +19,47 @@ HEX=re.compile(r"[a-f0-9]{64}\Z")
 PID=re.compile(r"[0-9]+(?:-[0-9]+)?\Z")
 
 
-def fingerprint(decision):
+class Detached(dict):
+    """Metadata of an evicted approval. Insufficient to approve a candidate."""
+    def __init__(self,metadata,with_text):
+        super().__init__(metadata)
+        self.with_text=with_text
+
+    def original(self,text):
+        return dict(self,text=text) if self.with_text else dict(self)
+
+
+def detach(decision):
+    # The target stays exclusively in the bounded expiring archive. Rebuild
+    # the exact decision only when the original target is available again.
+    meta={k:v for k,v in decision.items() if k!="text"}
+    allowed={"id","language","decision","reviewedFields","sourceHash","rawSourceHash",
+             "targetHash","candidateHash","reviewedBy","checks"}
+    if (set(meta)-allowed or type(meta.get("id")) is not str or not PID.fullmatch(meta["id"])
+            or not all(type(meta.get(k)) is str and HEX.fullmatch(meta[k])
+                       for k in ("sourceHash","targetHash","candidateHash"))
+            or ("rawSourceHash" in meta and not HEX.fullmatch(meta["rawSourceHash"]))
+            or ("checks" in meta and meta["checks"]!=["meaning","language","facts"])
+            or ("reviewedBy" in meta and meta["reviewedBy"]!="delegated-semantic-review-v1")):
+        return None
+    return {"metadata":meta,"withText":decision.with_text if isinstance(decision,Detached) else "text" in decision}
+
+
+def proofs(review):
+    items=review.get("returnProofs",[])
+    if not isinstance(items,list) or len(items)>MAX_PAIRS:raise ValueError("invalid_return_proofs")
+    for item in items:
+        if (type(item) is not dict or set(item)!={"metadata","withText"} or type(item["withText"]) is not bool
+                or type(item["metadata"]) is not dict or detach(item["metadata"]) is None
+                or "text" in item["metadata"]):
+            raise ValueError("invalid_return_proof")
+        yield Detached(item["metadata"],item["withText"])
+
+
+def fingerprint(decision,text=None):
+    if isinstance(decision,Detached):
+        if text is None:raise ValueError("target_required_for_detached_approval")
+        decision=decision.original(text)
     raw=json.dumps(decision,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
     return hashlib.sha256(raw).hexdigest()
 
@@ -58,7 +98,7 @@ def bound(m,rows):
 
 def matches(m,row,d):
     t=row["text"]
-    return (d and row["approval"]==fingerprint(d)
+    return (d and row["approval"]==fingerprint(d,t)
             and row["raw"]==d.get("rawSourceHash",d["sourceHash"])
             and row["source"]==d["sourceHash"] and row["candidate"]==d.get("candidateHash")
             and d.get("targetHash")==m.pair_hash(t) and d.get("text",t)==t)
@@ -95,7 +135,7 @@ def capture(m,pid,lang,entry,cache,d,now):
     if type(t) is not dict or set(t)!=set(m.pilot.FIELDS):return None
     row=dict(id=pid,language=lang,raw=entry["rawSourceHash"],
              source=entry.get("correctedSourceHash",entry["rawSourceHash"]),
-             approval=fingerprint(d),candidate=d.get("candidateHash"),text=t,savedAt=now)
+             approval=fingerprint(d,t),candidate=d.get("candidateHash"),text=t,savedAt=now)
     if not matches(m,row,d) or not HEX.fullmatch(row["candidate"] or ""):return None
     values=cache.get("translations",{}).get(lang,{})
     raw={f:values.get(f,{}).get("text") for f in m.pilot.FIELDS}

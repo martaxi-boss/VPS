@@ -49,7 +49,7 @@ def decisions(review):
             or not isinstance(review.get("approvals"),list) or len(review["approvals"])>1200):
         raise ValueError("review_manifest_invalid")
     out={}
-    for row in review["approvals"]:
+    for row in [*review["approvals"],*returns.proofs(review)]:
         key=(row.get("id"),row.get("language"))
         if key in out or not isinstance(key[0],str) or key[1] not in pilot.LANGS or row.get("decision")!="approved" or row.get("reviewedFields")!=list(pilot.FIELDS):
             raise ValueError("review_decision_invalid")
@@ -116,9 +116,12 @@ def build(catalog,cache,review,previous=None,*,require_complete=True):
                         and decision.get("rawSourceHash",corrected_hash)==raw_hash
                         and decision.get("targetHash")==pair_hash(target)
                         and decision.get("text",target)==target and accepted(q,target,lang)
-                        and all(inputs[f].get("returnDecision")==returns.fingerprint(decision) for f in pilot.FIELDS)):
+                        and all(inputs[f].get("returnDecision")==returns.fingerprint(decision,target) for f in pilot.FIELDS)):
                     row["translations"][lang]=target;reused+=1;continue
                 pending.append([pid,lang]);continue
+            # Detached proofs may only verify previously published archive
+            # entries with the original approval fingerprint on both fields.
+            if isinstance(decision,returns.Detached):decision=None
             if decision and decision.get("sourceHash")==corrected_hash and decision.get("rawSourceHash",raw_hash)==raw_hash:
                 original=candidate(p,cache,lang)
                 if original and decision.get("candidateHash")==pair_hash(original):
