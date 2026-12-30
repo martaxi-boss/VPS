@@ -34,7 +34,7 @@ def sync_directory(p):
     fd=os.open(p,os.O_DIRECTORY|os.O_NOFOLLOW)
     try: os.fsync(fd)
     finally: os.close(fd)
-EXPECTED_RUNTIME={"sevelora-google-daily.py":"8ae486b9d61bb65893f1ff1c8c3e98af43247e1d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"4e820ad12017336d26e524efe461bbb8bda69bb1","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2","sevelora-google-returns.py":"03da4100e2734d834c22c53201422a9084b6c899"}
+EXPECTED_RUNTIME={"sevelora-google-daily.py":"8ae486b9d61bb65893f1ff1c8c3e98af43247e1d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"4e820ad12017336d26e524efe461bbb8bda69bb1","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2","sevelora-google-returns.py":"f9c99f64debe5bc2669bf7ff9f1da759c5194129"}
 
 def unique(items):
     result=dict(items)
@@ -188,7 +188,8 @@ def preview(d,core,doc,groups,batch,challenge,*,now=None):
             inputs=cache["entries"][i]["translations"][l]
             need(all(inputs[f].get("returnDecision")==m.returns.fingerprint(decision,target)
                      for f in FIELDS),"RECOVERY_BINDING")
-            decision=decision.original(target)
+            proofs.append(m.returns.detach(decision))
+            continue
         active.append(decision)
     merged["approvals"]=active
     merged["returnProofs"]=proofs

@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           echo '2fe29daac982bc6853089c70b47f795c5c440c8ac09fe52eeb3a94fe58c73fa2  qa/sevelora/translation_return_once.py' | sha256sum --check --strict
           echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
-          echo '837fa9835c22894f708f3f016b5652a46209603adc180b1384ae81bfa5804f0b  scripts/sevelora-google-returns.py' | sha256sum --check --strict
+          echo '868b6f7ef625903a8bde6c4ad4a7073938074705c2332f179fe7bfbfd7bb9b10  scripts/sevelora-google-returns.py' | sha256sum --check --strict
           echo '10a1313b3d395483c1c6b42d9a93511df7792b04d805368bf790af25b6c0d8d4  scripts/sevelora-google-promote.py' | sha256sum --check --strict
           echo '237c5102863c605121d1f1b873f7b920d7c31d19f2ec36c6977f59109fcd283e  scripts/sevelora-google-daily.py' | sha256sum --check --strict
           python3 -B -c "import runpy;runpy.run_path('qa/sevelora/translation_return_once.py')['offline_test']()"
@@ -55,7 +55,7 @@ jobs:
           mkdir -m 700 "$dir"
           echo '2fe29daac982bc6853089c70b47f795c5c440c8ac09fe52eeb3a94fe58c73fa2  qa/sevelora/translation_return_once.py' | sha256sum --check --strict
           echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
-          echo '837fa9835c22894f708f3f016b5652a46209603adc180b1384ae81bfa5804f0b  scripts/sevelora-google-returns.py' | sha256sum --check --strict
+          echo '868b6f7ef625903a8bde6c4ad4a7073938074705c2332f179fe7bfbfd7bb9b10  scripts/sevelora-google-returns.py' | sha256sum --check --strict
           echo '10a1313b3d395483c1c6b42d9a93511df7792b04d805368bf790af25b6c0d8d4  scripts/sevelora-google-promote.py' | sha256sum --check --strict
           echo '237c5102863c605121d1f1b873f7b920d7c31d19f2ec36c6977f59109fcd283e  scripts/sevelora-google-daily.py' | sha256sum --check --strict
           cat qa/sevelora/translation_return_once.py > "$dir/program.py"
@@ -65,7 +65,7 @@ jobs:
           print("lock=types.ModuleType('protection')")
           print("exec(compile("+repr(Path("scripts/sevelora-google-interlock-bootstrap.py").read_text())+",'protection','exec'),lock.__dict__)")
           print("before={'sevelora-google-daily.py': '8ae486b9d61bb65893f1ff1c8c3e98af43247e1d', 'sevelora-google-pilot.py': '83dce1b8a0dc5ae1402958e363c3923191336731', 'sevelora-google-promote.py': 'd7cefbb8c6826e2fe14c9faec03730c645a408bb', 'sevelora-google-review-proposals.py': 'ae1951219ff912fb92af55e57c234bab754e9a7a', 'sevelora-translation-integrity.py': '3b4a8e645f355005fbc13e9e194e3a1374817e52', 'sevelora_google_core/__init__.py': 'aa67cbbaa558632066d57a4cd3d3ba48b60e3838', 'sevelora_google_core/content_localization.py': 'd91675b3c7c37a33d74b4599b94b8dcc0805145d', 'sevelora_google_core/language_policy.py': '1e5bef1c413543bcc9552cd3d788232775558ae2', 'sevelora-google-returns.py': '8c67ac736f9367c12045afdcab8eacff6884d3b8'}")
-          print("after={'sevelora-google-daily.py': '8ae486b9d61bb65893f1ff1c8c3e98af43247e1d', 'sevelora-google-pilot.py': '83dce1b8a0dc5ae1402958e363c3923191336731', 'sevelora-google-promote.py': '4e820ad12017336d26e524efe461bbb8bda69bb1', 'sevelora-google-review-proposals.py': 'ae1951219ff912fb92af55e57c234bab754e9a7a', 'sevelora-translation-integrity.py': '3b4a8e645f355005fbc13e9e194e3a1374817e52', 'sevelora_google_core/__init__.py': 'aa67cbbaa558632066d57a4cd3d3ba48b60e3838', 'sevelora_google_core/content_localization.py': 'd91675b3c7c37a33d74b4599b94b8dcc0805145d', 'sevelora_google_core/language_policy.py': '1e5bef1c413543bcc9552cd3d788232775558ae2', 'sevelora-google-returns.py': '03da4100e2734d834c22c53201422a9084b6c899'}")
+          print("after={'sevelora-google-daily.py': '8ae486b9d61bb65893f1ff1c8c3e98af43247e1d', 'sevelora-google-pilot.py': '83dce1b8a0dc5ae1402958e363c3923191336731', 'sevelora-google-promote.py': '4e820ad12017336d26e524efe461bbb8bda69bb1', 'sevelora-google-review-proposals.py': 'ae1951219ff912fb92af55e57c234bab754e9a7a', 'sevelora-translation-integrity.py': '3b4a8e645f355005fbc13e9e194e3a1374817e52', 'sevelora_google_core/__init__.py': 'aa67cbbaa558632066d57a4cd3d3ba48b60e3838', 'sevelora_google_core/content_localization.py': 'd91675b3c7c37a33d74b4599b94b8dcc0805145d', 'sevelora_google_core/language_policy.py': '1e5bef1c413543bcc9552cd3d788232775558ae2', 'sevelora-google-returns.py': 'f9c99f64debe5bc2669bf7ff9f1da759c5194129'}")
           print("changes="+repr({n:Path("scripts",n).read_bytes() for n in ("sevelora-google-promote.py","sevelora-google-returns.py")}))
           PY
           cat >> "$dir/program.py" <<'PY'
