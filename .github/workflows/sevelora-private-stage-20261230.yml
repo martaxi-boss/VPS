@@ -1,0 +1,128 @@
+name: Sevelora - arquivo cifrado exclusivo 30-12-2026
+run-name: Sevelora - preservacao de revisao 30-12 / ${{ inputs.phase }}
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "key, stage (arquivo selado), verify (só leitura do arquivo)"
+        required: true
+        type: choice
+        options: [key, stage, verify]
+      reviewed_commit:
+        description: "SHA integral da revisão protegida já verificada"
+        required: true
+        type: string
+      cert_sha:
+        description: "key: none; stage/verify: SHA256 do certificado público"
+        required: true
+        default: "none"
+        type: string
+      cipher_sha:
+        description: "key: none; stage/verify: SHA256 do CMS cifrado"
+        required: true
+        default: "none"
+        type: string
+      blob_sha:
+        description: "stage: Git SHA do blob exclusivamente cifrado; key/verify: none"
+        required: true
+        default: "none"
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: sevelora-private-stage-20261230
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'martaxi-boss' && github.triggering_actor == 'martaxi-boss' && github.repository == 'martaxi-boss/VPS' && github.repository_id == '1386634013' && github.run_attempt == '1' && inputs.reviewed_commit == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Confirmar a janela da autorização e argumentos antes de qualquer acesso
+        env:
+          PHASE: ${{ inputs.phase }}
+          CERT: ${{ inputs.cert_sha }}
+          CIPHER: ${{ inputs.cipher_sha }}
+          BLOB: ${{ inputs.blob_sha }}
+        run: |
+          set -euo pipefail
+          [ "$(date -u +%s)" -ge "$(date -u -d '2026-12-30T02:09:43Z' +%s)" ]
+          [ "$(date -u +%s)" -lt "$(date -u -d '2026-12-30T03:09:43Z' +%s)" ]
+          if [[ "$PHASE" == key ]]; then [[ "$CERT,$CIPHER,$BLOB" == "none,none,none" ]]; else
+            [[ "$CERT" =~ ^[0-9a-f]{64}$ && "$CIPHER" =~ ^[0-9a-f]{64}$ ]]
+            if [[ "$PHASE" == stage ]]; then [[ "$BLOB" =~ ^[0-9a-f]{40}$ ]]; else [[ "$PHASE" == verify && "$BLOB" == none ]]; fi
+          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/sevelora-google-recovery-stage.py
+          sparse-checkout-cone-mode: false
+      - name: Preparar somente o programa fixado e, quando aplicável, o blob cifrado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PHASE: ${{ inputs.phase }}
+          CERT: ${{ inputs.cert_sha }}
+          CIPHER: ${{ inputs.cipher_sha }}
+          BLOB: ${{ inputs.blob_sha }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-private-archive"
+          mkdir -m 700 "$dir"
+          echo '4091087fb9283bccd081ab8b7a92b1c8b9670854c6a7a56e70ade702aeb32789  scripts/sevelora-google-recovery-stage.py' | sha256sum --check --strict
+          if [[ "$PHASE" == stage ]]; then
+            curl --fail --silent --show-error --max-time 15 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/martaxi-boss/VPS/git/blobs/$BLOB" > "$dir/blob.json"
+          fi
+          python3 -I -B - "$dir" <<'PY' > "$dir/program.py"
+          import base64, hashlib, json, os, pathlib, re, sys
+          dir=pathlib.Path(sys.argv[1]); mode=os.environ["PHASE"]; cert=os.environ["CERT"]; cipher=os.environ["CIPHER"]; blob=os.environ["BLOB"]; encrypted=""
+          if mode=="stage":
+              p=dir/"blob.json"; assert p.stat().st_size<=300000
+              j=json.loads(p.read_bytes()); assert j["encoding"]=="base64" and j["sha"]==blob
+              b=base64.b64decode(j["content"]); assert 0<len(b)<=150000
+              assert hashlib.sha256(b).hexdigest()==cipher and hashlib.sha1(b"blob "+str(len(b)).encode()+b"\x00"+b).hexdigest()==blob
+              encrypted=base64.b64encode(b).decode("ascii"); p.unlink()
+          for k,v in (("MODE",mode),("CERT_SHA",cert),("CIPHER_SHA",cipher),("CIPHER_B64",encrypted)): print(k+" = "+json.dumps(v))
+          print(pathlib.Path("scripts/sevelora-google-recovery-stage.py").read_text(encoding="utf-8"))
+          PY
+          python3 -I -B -c 'import ast,pathlib,sys; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())' "$dir/program.py"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -qq update; sudo apt-get install -y -qq sshpass >/dev/null; fi
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$dir/kh"
+          test "$(ssh-keygen -lf "$dir/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Executar apenas arquivo dedicado, sem importar, publicar ou mudar serviços
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test -n "$SSHPASS"
+          dir="$RUNNER_TEMP/sevelora-private-archive"
+          if ! sshpass -e ssh -T -o ConnectTimeout=15 -o RequestTTY=no -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n /usr/bin/python3 -I -B -' < "$dir/program.py" > "$dir/result" 2>&1; then
+            grep -xE 'SEVELORA_ARCHIVE_REFUSED=[A-Z_]+' "$dir/result" || true
+            echo "Arquivo recusado; nenhuma publicação."; exit 1
+          fi
+      - name: Mostrar somente certificado público ou compromissos de recuperação
+        env:
+          PHASE: ${{ inputs.phase }}
+          CIPHER: ${{ inputs.cipher_sha }}
+        run: |
+          set -euo pipefail
+          python3 -I -B - "$RUNNER_TEMP/sevelora-private-archive/result" <<'PY'
+          import base64,hashlib,os,pathlib,re,sys
+          p=pathlib.Path(sys.argv[1]); assert p.stat().st_size<=16384; lines=p.read_text().splitlines()
+          if os.environ["PHASE"]=="key":
+              assert len(lines)==2 and re.fullmatch("SEVELORA_ARCHIVE_CERT_SHA=[0-9a-f]{64}",lines[0]) and lines[1].startswith("SEVELORA_ARCHIVE_PUBLIC_CERT=")
+              cert=base64.b64decode(lines[1].split("=",1)[1],validate=True)
+              assert cert.startswith(b"-----BEGIN CERTIFICATE-----") and hashlib.sha256(cert).hexdigest()==lines[0].split("=")[1]
+          else:
+              assert lines==["SEVELORA_REVIEW_DURABLE=PASS pairs=56 excluded=32 plan_sha=2acc3cdaa6aeea7f41b80c3c13e6f619af650591729e41648febdb213669591c cipher_sha="+os.environ["CIPHER"]+" production_authorized=false"]
+          print("\n".join(lines))
+          PY
+      - name: Limpar exclusivamente os temporários desta execução
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/sevelora-private-archive"
+          [ ! -d "$dir" ] || { rm -f -- "$dir"/{blob.json,program.py,kh,result}; rmdir -- "$dir"; }
