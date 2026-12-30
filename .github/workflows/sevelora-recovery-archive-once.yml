@@ -1,0 +1,158 @@
+name: Sevelora - preservar duas cópias privadas fora da área de publicação
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-recovery-archive-once.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-recovery-archive-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('sevelora-check-{0}', github.event.number) || 'sevelora-vivelavita-migration' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validar fontes fixas e ensaiar sem rede
+        run: |
+          set -euo pipefail
+          echo '65b8ef83860ab7147b4f94e5a983e959b741404476493511a12dddb4471bef54  qa/sevelora/supplier_sync_plan.py' | sha256sum --check --strict
+          echo '4ef8f5c53da981a4f49d73beb21de058f1b390916dce37bcabf2716348a89d3d  qa/sevelora/deploy-seo-geo.py' | sha256sum --check --strict
+          echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
+          python3 -B -m unittest discover -s qa/sevelora -p 'test_supplier_sync_*.py'
+          python3 -B scripts/test-sevelora-google-interlock-bootstrap.py
+  apply:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'martaxi-boss' && github.triggering_actor == 'martaxi-boss' && github.repository == 'martaxi-boss/VPS' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Verificar merge na main protegida e janela operacional
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(date -u +%F)" = 2026-12-30
+          test "$(date -u +%H)" -lt 23
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha==$sha'
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -e --arg sha "$GITHUB_SHA" '[.[]|select(.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.repo.full_name=="martaxi-boss/VPS" and .user.login=="martaxi-boss")]|length==1'
+      - name: Preparar apenas a operação aprovada e verificar o servidor
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-fixed"
+          mkdir -m 700 "$dir"
+          echo '65b8ef83860ab7147b4f94e5a983e959b741404476493511a12dddb4471bef54  qa/sevelora/supplier_sync_plan.py' | sha256sum --check --strict
+          echo '4ef8f5c53da981a4f49d73beb21de058f1b390916dce37bcabf2716348a89d3d  qa/sevelora/deploy-seo-geo.py' | sha256sum --check --strict
+          echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
+          python3 -I -B - <<'PY' > "$dir/program.py"
+          import pathlib
+          print("import sys,types")
+          for name,path in dict(policy="qa/sevelora/supplier_sync_plan.py",lock="scripts/sevelora-google-interlock-bootstrap.py",release="qa/sevelora/deploy-seo-geo.py").items():
+              print(f"{name}=types.ModuleType('ops_{name}');sys.modules['ops_{name}']={name}")
+              print(f"exec(compile({pathlib.Path(path).read_text()!r},'{name}','exec'),{name}.__dict__)")
+          PY
+          cat >> "$dir/program.py" <<'PY'
+          import os,hashlib,stat,json,re
+          from pathlib import Path
+          CUR='558019d9835b8d2438658516f3bf2d7fc0e1b037'
+          PRE='0eea60bc552aa86cc0c03f44e5ffb47ae86ce3b6'
+          APP='8730d482994445b95c41a9851dc73a140ffbcb80'
+          SCOPE={15:('supplier-selector-only',APP,PRE,'4a0d538a41944f3700067551fcc7f13dc636078f'),
+                 16:('supplier-policy-only',PRE,CUR,APP)}
+          def need(x,name):
+              if not x:raise RuntimeError(name)
+          def check(path):
+              lock.dirsafe(path,0)
+              need(stat.S_IMODE(path.stat().st_mode)==0o700 and {x.name for x in path.iterdir()}=={'held-rollback','approval.json'},'STAGE_INVENTORY')
+              marker=path/'approval.json'
+              st=lock.filesafe(marker,0)
+              need(st.st_nlink==1 and st.st_size<16384 and not st.st_mode&0o077,'STAGE_METADATA')
+              raw=marker.read_bytes()
+              need('selector-'+hashlib.sha256(raw).hexdigest()==path.name,'STAGE_HASH')
+              manifest,evidence=json.loads(raw)
+              n=manifest['source_pr']
+              need(n in SCOPE and policy.validate_plan(manifest,evidence,policy_only=n==16),'STAGE_SCOPE')
+              need(tuple(manifest[k] for k in ('kind','baseline','source_commit','previous_rollback'))==SCOPE[n],'STAGE_CHAIN')
+              held=path/'held-rollback'
+              need(held.resolve()==held and held.is_dir() and {x.name for x in held.iterdir()}=={'app','ops'},'STAGE_RELEASE')
+              need(all((held/k).is_dir() and (held/k).resolve()==held/k for k in ('app','ops')),'STAGE_CONTENTS')
+              return n,path.stat().st_dev,path.stat().st_ino,held.stat().st_ino,marker.stat().st_ino
+          def archive():
+              os.umask(0o077)
+              root=lock.ROOT
+              need(os.geteuid()==0 and root==Path('/srv/projects/Sexshop') and root.resolve()==root,'ROOT')
+              stage=root/'.incoming';infra=root/'infra';target=infra/'.selector-recovery-20261230'
+              lock.dirsafe(infra,0)
+              need(stage.resolve()==stage and stage.is_dir() and stage.stat().st_dev==infra.stat().st_dev,'FILESYSTEM')
+              live=lock.Live()
+              s=live.observe();lock.plan(s,live.now(),True);live.canary(s)
+              def state():
+                  lock.compare(s,live.observe(),live.now(),True)
+                  need(release.read_release_pointers()==(CUR,PRE) and not os.path.lexists(infra/'.supplier-selector-transaction.json'),'RELEASE_STATE')
+                  release.verify_release_ops(root/'releases'/CUR/'ops',root/'releases'/CUR/'ops')
+                  release.direct_listener(3418)
+                  return release.international_source_identity(),lock.run(['systemctl','show','sexshop.service','-p','MainPID','--value'])
+              with lock.exclusive(live.lock,s['lock']):
+                  baseline=state()
+                  need(baseline[0][0]=='e88cf60f4e70029aa9389e94ac6c6c5f62fe34041fb09397bea3d81dbdc786cb','CATALOG_CHANGED')
+                  candidates=[p for p in stage.iterdir() if p.name!='metrics']
+                  need((stage/'metrics').exists() and len(candidates)==2 and not os.path.lexists(target),'PENDING_OTHER_DEPLOYMENT')
+                  checked={p:check(p) for p in candidates}
+                  need({v[0] for v in checked.values()}=={15,16},'TWO_EXACT_STAGES')
+                  need(all(release.no_consumers(p) for p in candidates),'IN_USE')
+                  target.mkdir(mode=0o700)
+                  lock.dirsafe(target,0);lock.syncdir(infra)
+                  moved=[]
+                  try:
+                      for p,proof in checked.items():
+                          dest=target/p.name
+                          need(not os.path.lexists(dest) and check(p)==proof and release.no_consumers(p),'CANDIDATE_CHANGED')
+                          os.rename(p,dest)
+                          moved.append((p,dest))
+                          lock.syncdir(stage);lock.syncdir(target)
+                          need(check(dest)==proof,'MOVE_VERIFY')
+                      need(len(moved)==2 and {p.name for p in stage.iterdir()}=={'metrics'} and state()==baseline,'LIVE_VERIFY')
+                  except BaseException:
+                      for old,new in reversed(moved):
+                          need(check(new)==checked[old] and not os.path.lexists(old),'ROLLBACK_CONFLICT')
+                          os.rename(new,old)
+                          lock.syncdir(stage);lock.syncdir(target)
+                      raise
+              print('RECOVERY_ARCHIVES_INTACT_2_STAGE_METRICS_ONLY_ACTIVE_ROLLBACK_AND_CATALOG_PRESERVED',flush=True)
+          try:
+              archive()
+          except BaseException as e:
+              if isinstance(e,(RuntimeError,ValueError,lock.Refused)) and re.fullmatch('[a-zA-Z_]{1,70}',str(e)):
+                  print('REFUSED_'+str(e),flush=True)
+              print('ARCHIVE_FAILURE_'+type(e).__name__+'_'+str(__import__('traceback').extract_tb(e.__traceback__)[-1].lineno),flush=True)
+              raise SystemExit(1)
+          PY
+          python3 -m py_compile "$dir/program.py"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 update -qq; sudo apt-get install -y -qq sshpass >/dev/null; fi
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$dir/kh"
+          test "$(ssh-keygen -lf "$dir/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Executar uma vez e emitir só o recibo permitido
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-fixed"
+          test -n "$SSHPASS"
+          test "$(date -u +%F)" = 2026-12-30
+          test "$(date -u +%H)" -lt 23
+          status=0
+          sshpass -e ssh -T -o ConnectTimeout=15 -o RequestTTY=no -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n /usr/bin/python3 -I -B -' < "$dir/program.py" > "$dir/result" 2>/dev/null || status=$?
+          grep -Ex 'RECOVERY_ARCHIVES_INTACT_2_STAGE_METRICS_ONLY_ACTIVE_ROLLBACK_AND_CATALOG_PRESERVED|REFUSED_[a-zA-Z_]{1,70}|ARCHIVE_FAILURE_[A-Za-z]{1,60}_[0-9]{1,5}|INTERNATIONAL_SUPPLIER_OPS_PRESERVED=PASS' "$dir/result" || { echo 'NO_VERIFIED_RECEIPT'; exit 1; }
+          test "$status" = 0
