@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-readonly-episode-tracks-20261230",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c','import json,subprocess\\nout={\\'scope\\':\\'Track layout for two controlled titles\\',\\'metrics\\':{}}\\ndef run(a,t=15): return subprocess.run(a,capture_output=True,text=True,timeout=t,cwd=\\'/tmp\\')\\ndef tracks():\\n    q=\"\"\"WITH sources AS (\\n SELECT analysis FROM media_analyses WHERE (analysis->>\\'size\\')::bigint IN (2687233758,832050691) ORDER BY analyzed_at DESC LIMIT 3\\n ) SELECT json_build_object(\\'readonly\\',current_setting(\\'transaction_read_only\\')=\\'on\\',\\n \\'android273\\',(SELECT count(*) FROM devices WHERE client ILIKE \\'%android%\\' AND client_version=\\'2.7.3\\'),\\n \\'android_other\\',(SELECT count(*) FROM devices WHERE client ILIKE \\'%android%\\' AND client_version<>\\'2.7.3\\'),\\n \\'profile\\',(SELECT json_build_array(cache_size_gb,source_cache_preset,prefer_direct_play) FROM settings LIMIT 1),\\n \\'tracks\\',coalesce(json_agg(t),\\'[]\\'::json)) FROM (\\n SELECT a.analysis->>\\'size\\' AS bytes, (a.analysis->>\\'duration\\')::bigint/1000000 AS duration,\\n (SELECT bool_and((z->>\\'index\\')::int=ord-1) FROM jsonb_array_elements(a.analysis->\\'streams\\') WITH ORDINALITY AS s(z,ord)) AS contiguous,\\n (SELECT count(*) FROM jsonb_array_elements(a.analysis->\\'streams\\') z WHERE z->>\\'codecTag\\'=\\'tx3g\\') AS tx3g,\\n (SELECT json_agg(json_build_array(z->>\\'index\\',z->>\\'type\\',z->>\\'codec\\',z->>\\'codecTag\\',z->>\\'attachedPicture\\',z->>\\'forced\\',z->>\\'default\\',z->>\\'hearingImpaired\\',z->>\\'id\\'))\\n FROM jsonb_array_elements(a.analysis->\\'streams\\') z WHERE z->>\\'type\\'<>\\'subtitle\\' OR lower(z->>\\'language\\') IN (\\'por\\',\\'pt\\',\\'pt-pt\\',\\'pt-br\\',\\'pob\\')) AS tracks\\n FROM sources a) t\"\"\"\\n    p=run([\\'runuser\\',\\'-u\\',\\'vivoapk\\',\\'--\\',\\'env\\',\\'PGOPTIONS=-c default_transaction_read_only=on -c search_path=vivoapk_native -c statement_timeout=12000\\',\\'psql\\',\\'-X\\',\\'-w\\',\\'-qAt\\',\\'-v\\',\\'ON_ERROR_STOP=1\\',\\'-h\\',\\'/var/run/postgresql\\',\\'-U\\',\\'vivoapk\\',\\'-d\\',\\'vivoapk\\',\\'-c\\',q],18)\\n    if p.returncode:return False\\n    d=json.loads(p.stdout)\\n    out[\\'metrics\\'][\\'subtitle_observation\\']=d\\n    return d[\\'readonly\\'] and isinstance(d[\\'tracks\\'],list)\\nok=tracks()\\nout[\\'checks\\']={\\'readonly_layout_query\\':ok}\\nout[\\'pass\\']=ok\\nprint(json.dumps(out))\\nraise SystemExit(0 if ok else 1)\\n'],capture_output=True,text=True,timeout=160)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 180000,
+          "idle_timeout_ms": 170000,
+          "limits": {
+            "output_bytes": 12000
+          }
+        }
+      }
+    }
+  ]
+}
