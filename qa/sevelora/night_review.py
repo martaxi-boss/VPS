@@ -34,7 +34,7 @@ def sync_directory(p):
     fd=os.open(p,os.O_DIRECTORY|os.O_NOFOLLOW)
     try: os.fsync(fd)
     finally: os.close(fd)
-EXPECTED_RUNTIME={"sevelora-google-daily.py":"8ae486b9d61bb65893f1ff1c8c3e98af43247e1d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"d7cefbb8c6826e2fe14c9faec03730c645a408bb","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2","sevelora-google-returns.py":"8c67ac736f9367c12045afdcab8eacff6884d3b8"}
+EXPECTED_RUNTIME={"sevelora-google-daily.py":"8ae486b9d61bb65893f1ff1c8c3e98af43247e1d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"4e820ad12017336d26e524efe461bbb8bda69bb1","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2","sevelora-google-returns.py":"03da4100e2734d834c22c53201422a9084b6c899"}
 
 def unique(items):
     result=dict(items)
@@ -126,7 +126,7 @@ def eligible(d,doc,offset):
 def pairkey(row):
     return row["id"],row["language"]
 
-def preview(d,core,doc,groups,batch,challenge):
+def preview(d,core,doc,groups,batch,challenge,*,now=None):
     m=d.m
     source,cache,review,before,queue=(doc[k] for k in ("source","cache","review","overlay","queue"))
     products={p["id"]:p for p in source["products"]}
@@ -169,7 +169,29 @@ def preview(d,core,doc,groups,batch,challenge):
     for a in checked:
         i,l=pairkey(a)
         old[i,l]={**a,"rawSourceHash":m.guard.source_hash(products[i]),"reviewedFields":list(FIELDS)}
-    merged["approvals"]=list(trim(old,1200,lambda k:k[0] in products).values())
+    # When all slots are occupied, keep separate proof metadata only for
+    # decisions bound to an existing, unexpired, privately held target.
+    valid=m.returns.valid_rows(m,doc.get("archive",m.returns.empty(m)),old,
+                                int(time.time()) if now is None else now)
+    active=[]
+    proofs=[]
+    for (i,l),decision in old.items():
+        if i not in products:
+            if (i,l) in valid:
+                proof=m.returns.detach(decision)
+                if proof is not None:proofs.append(proof)
+            continue
+        if isinstance(decision,m.returns.Detached):
+            entry=before["entries"].get(i,{})
+            target=entry.get("translations",{}).get(l)
+            if not target:continue
+            inputs=cache["entries"][i]["translations"][l]
+            need(all(inputs[f].get("returnDecision")==m.returns.fingerprint(decision,target)
+                     for f in FIELDS),"RECOVERY_BINDING")
+            decision=decision.original(target)
+        active.append(decision)
+    merged["approvals"]=active
+    merged["returnProofs"]=proofs
     new,report=m.build(source,cache,merged,before,require_complete=False)
     need(set(map(tuple,new["reviewRequired"]))==pending-scope and set(new["entries"])==set(before["entries"]),"DELTA")
     for i,e in before["entries"].items():
@@ -280,6 +302,14 @@ def serve(lock,core,request,cipher):
             need(f.resolve()==f and f.is_file() and f.stat().st_uid==uid and f.stat().st_nlink==1,"LOCK_PATH")
             h=stack.enter_context(f.open("rb"))
             fcntl.flock(h,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        archive=priv/daily.m.returns.NAME
+        present=os.path.lexists(archive)
+        if present:
+            read(archive,uid,daily.m.returns.MAX_BYTES)
+            paths["archive"]=archive
+        def stable_archive():
+            need(os.path.lexists(archive)==present,"ARCHIVE_MOVED")
+            guard()
         before={}
         for k,p in paths.items():
             need(p.resolve()==p and p.is_file() and p.stat().st_size<=32*1024*1024 and p.stat().st_nlink==1
@@ -336,7 +366,7 @@ def serve(lock,core,request,cipher):
         # The private, transient rollback copy survives an unverified failure.
         backup=pathlib.Path(tempfile.mkdtemp(prefix="sevelora-night-",dir="/run"))
         keyfile.unlink()
-        apply(paths,before,{k:encode(v) for k,v in after.items()},backup/"previous",verify,guard)
+        apply(paths,before,{k:encode(v) for k,v in after.items()},backup/"previous",verify,stable_archive)
         for k in ORDER:(backup/"previous"/k).unlink()
         (backup/"previous").rmdir()
         backup.rmdir()

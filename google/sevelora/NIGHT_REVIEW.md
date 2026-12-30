@@ -86,3 +86,15 @@ ultrapassar grupos já examinados e retidos na mesma execução. Recalcular
 após cada publicação. Eliminar os ficheiros temporários privados da execução.
 Registar apenas totais e problemas. Se faltar stock apto na categoria ou
 houver erros, manter os bloqueios e comunicar a exceção.
+
+## Regresso de artigos substituídos
+
+O manifesto ativo tem capacidade para 1.200 decisões. Ao publicar novas
+traduções, conservar em returnProofs apenas os metadados das decisões
+anteriores que ainda correspondam ao arquivo privado. Não copiar o texto
+para essas provas. Quando o produto regressar, reconstruir em memória a
+decisão exata com o texto do arquivo, verificar novamente a impressão
+digital em ambos os campos, a origem, a marca e a aprovação. Estas provas
+não aprovam candidatos novos. Remover a prova invalida a recuperação.
+Mantêm-se os limites do arquivo de 90 dias, 1.200 pares e 16 MB. Se faltar
+evidência válida, usar o fluxo normal de tradução e revisão.
