@@ -1,9 +1,12 @@
-name: Sevelora - inventario final somente leitura
+name: Sevelora - inventario e higienizacao verificada
 on:
   workflow_run:
     workflows: ['Sevelora - publicar versao validada']
     types: [completed]
     branches: [main]
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-hygiene-inventory.yml']
   pull_request:
     branches: [main]
     paths: ['.github/workflows/sevelora-hygiene-inventory.yml']
@@ -12,7 +15,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '24d3863ce160ce76df88ffc307d7a5f2db398a2d' && github.ref_protected && github.actor == 'martaxi-boss' && github.triggering_actor == 'martaxi-boss' && github.run_attempt == 1) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -25,6 +28,7 @@ jobs:
       - name: Inventory Sevelora release and inactive legacy assets without reading secrets
         shell: bash
         env:
+          APPLY: ${{ github.event_name == 'push' }}
           SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
         run: |
           set -euo pipefail
@@ -38,7 +42,7 @@ jobs:
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
             -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
             -o ConnectTimeout=20 -o ServerAliveInterval=15 \
-            ubuntu@146.59.145.3 'sudo -n python3 -' <<'PYTRAFFIC'
+            ubuntu@146.59.145.3 "sudo -n python3 - '$APPLY'" <<'PYTRAFFIC'
           import json, pathlib, os, re, subprocess
           root=pathlib.Path('/srv/projects/Sexshop')
           assert root.resolve()==root
@@ -89,7 +93,6 @@ jobs:
           assert service['sexshop.service']=='active' and service['sexshop-vivelavita-sync.timer']=='active'
           assert service['sexshop-catalog-sync.timer']!='active' and service['sexshop-catalog-sync.service']!='active'
           print('ACTIVE_SUPPLIER_ISOLATION=PASS')
-          print('INVENTORY_ONLY=PASS no files modified')
           # Aggregate inventory only. Never read credentials, commerce data or visitor logs.
           import hashlib,stat,time
           def command(*args):
@@ -181,7 +184,6 @@ jobs:
                       if stale.search(name):bad+=1
               print("PACKAGE_CHECK="+json.dumps({"active":path==active,"suspect_names":debris,"legacy_names":bad,"broken_links":missing}))
               assert not bad and not missing
-          print("DEEP_HYGIENE_AUDIT=PASS")
           def digest(path):
               return hashlib.sha256(path.read_bytes()).hexdigest()
           def describe(path):
@@ -239,4 +241,99 @@ jobs:
                     "unit_scope":str(root) in content,"previous_listener":"3419" in content,
                     "old_commit":"824dffd" in content,"control_pid":property_of(unit,"ControlPID"),
                     "reverse_refs":len(command("systemctl","list-dependencies","--reverse","--plain","--no-legend",unit).splitlines())}))
+          import sys,fcntl,tarfile,io
+          from datetime import datetime,timezone
+          apply=sys.argv[1]=="true"
+          assert sys.argv[1] in ("true","false") and __debug__ and os.geteuid()==0
+          infra=root/"infra"
+          incoming=root/".incoming/metrics"
+          assert all(d.resolve()==d and d.is_dir() for d in (infra,incoming))
+          lock=infra/".supplier-alignment.lock"
+          assert lock.resolve()==lock and lock.is_file()
+          handle=lock.open("rb")
+          fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+          def baseline():
+              assert os.readlink(root/"current")==current=="releases/d7b87b281f916729c2e52da95da9d0b6c1417312/app"
+              assert (infra/"previous-release.txt").read_text().strip()==previous=="releases/558019d9835b8d2438658516f3bf2d7fc0e1b037/app"
+              assert property_of("sexshop.service","MainPID")==str(pid)
+              assert property_of("sexshop.service","ActiveState")=="active"
+              assert property_of("nginx.service","ActiveState")=="active"
+              command("nginx","-t")
+          baseline()
+          assert not extras and found==units|{unit}
+          assert property_of(unit,"ActiveState")=="failed" and property_of(unit,"UnitFileState")=="transient"
+          assert property_of(unit,"FragmentPath")=="/run/systemd/transient/"+unit and not property_of(unit,"DropInPaths")
+          assert property_of(unit,"MainPID")==property_of(unit,"ControlPID")=="0"
+          assert all(token in content for token in (str(root),"3419","824dffd"))
+          assert command("systemctl","list-dependencies","--reverse","--plain","--no-legend",unit).split()==[unit]
+          assert not any(unit in command("systemctl","cat",u) for u in units)
+          assert not command("ss","-H","-ltn","sport = :3419").strip()
+          installed=pathlib.Path(property_of("sexshop.service","FragmentPath")).resolve()
+          pins={"nginx-http.conf":"65c6d3dbcdb48f66d6e1536da670647c988b6553d6bc419751bd589e0d5b702a",
+                "nginx-https.conf":"325440f0c0aa71e49eefab2a9ffe36468aa697e7873f0afaf276a4997151ce3e",
+                "sexshop.service":"8dac3015573c85cfbe6144654c0c363738065bbdd695835c944c6d7ed5ae0d61"}
+          metrics={"sevelora_metrics.py","install_sevelora_metrics.py"}
+          assert {p.name for p in files(incoming)}==metrics
+          plan={}
+          for path in [infra/n for n in pins]+[incoming/n for n in metrics]:
+              info=describe(path)
+              assert info["links"]==1 and not path.is_mount() and historic_refs(path)==(0,0)
+              assert path not in loaded and path!=installed and str(path) not in nginx
+              assert not any(str(path) in command("systemctl","cat",u) for u in units)
+              if path.name in pins:
+                  assert info["sha"]==pins[path.name] and info["uid"]==0 and info["mode"]=="0o644"
+                  if path.suffix==".conf":
+                      assert ".duckdns.org" in path.read_text() and "sevelora.eu" not in path.read_text()
+                  else:assert digest(installed)==info["sha"]
+              else:
+                  counterpart=infra/path.name
+                  assert counterpart.resolve()==counterpart and counterpart.is_file() and digest(counterpart)==info["sha"]
+              plan[path]=(path.lstat(),path.read_bytes())
+          hold=infra/".pre-midnight-rollback-20261230"
+          archive=hold/"inactive-config.tar.gz"
+          assert hold.is_dir() and hold.resolve()==hold and hold.stat().st_uid==0 and stat.S_IMODE(hold.stat().st_mode)==0o700
+          assert not os.path.lexists(archive)
+          print("EXACT_RETIREMENT_PREFLIGHT=PASS")
+          if apply:
+              now=datetime.now(timezone.utc)
+              assert now.date().isoformat()=="2026-12-30" and 4<=now.minute<=53 and now.hour<=22
+              os.umask(0o077)
+              names=[n for n in pins if n.endswith(".conf")]
+              removed=[]
+              try:
+                  with archive.open("xb") as stream,tarfile.open(fileobj=stream,mode="w:gz") as tar:
+                      for n in names:
+                          data=plan[infra/n][1]
+                          meta=tarfile.TarInfo(n)
+                          meta.mode=0o644
+                          meta.size=len(data)
+                          tar.addfile(meta,io.BytesIO(data))
+                  with tarfile.open(archive,"r:gz") as tar:
+                      assert tar.getnames()==names and stat.S_IMODE(archive.stat().st_mode)==0o600
+                      for n in names:assert tar.extractfile(n).read()==plan[infra/n][1]
+                  baseline()
+                  for path,(st,data) in plan.items():
+                      assert path.resolve()==path and path.lstat().st_ino==st.st_ino and path.lstat().st_nlink==1 and path.read_bytes()==data
+                      assert historic_refs(path)==(0,0)
+                      path.unlink()
+                      removed.append(path)
+                  baseline()
+                  assert property_of(unit,"ActiveState")=="failed" and property_of(unit,"MainPID")=="0"
+                  command("systemctl","reset-failed",unit)
+                  for attempt in range(20):
+                      if not pathlib.Path("/run/systemd/transient",unit).exists():break
+                      time.sleep(.25)
+                  assert not pathlib.Path("/run/systemd/transient",unit).exists() and not files(incoming)
+                  assert not any(os.path.lexists(p) for p in plan)
+                  baseline()
+                  print("RETIRED=2 legacy configs reserved, 3 verified duplicates removed, 1 failed preview reset")
+              except BaseException:
+                  for path in removed:
+                      st,data=plan[path]
+                      with path.open("xb") as stream:
+                          stream.write(data)
+                          os.fchown(stream.fileno(),st.st_uid,st.st_gid)
+                          os.fchmod(stream.fileno(),stat.S_IMODE(st.st_mode))
+                  raise
+          print("DEEP_HYGIENE_AUDIT=PASS")
           PYTRAFFIC
