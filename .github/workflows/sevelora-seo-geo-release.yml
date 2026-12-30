@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 concurrency:
   group: sevelora-vivelavita-migration
   cancel-in-progress: false
@@ -120,17 +121,36 @@ jobs:
           done
           run=$(jq -er .benchmark_ci_run "$a")
           gh api "repos/martaxi-boss/Sexshop/actions/runs/$run" | jq -e --arg sha "$head" '.name=="Homepage performance comparison (isolated)" and .head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"'
-          # A new production publish must be tied to the exact successful
-          # preview of the infrastructure PR that supplied this merge commit.
-          if test "$GITHUB_EVENT_NAME" = "push"; then
+          # Bind the successful preview to the actual PR merge parents. GitHub's
+          # workflow_runs[].pull_requests is a mutable association after merge.
+          if test "$PREVIEW_NEEDED" = true || test "$GITHUB_EVENT_NAME" = push; then
             read -r merge merge_base merge_head extra <<< "$(git rev-list --parents -n1 "$GITHUB_SHA")"
             test "$merge" = "$GITHUB_SHA" && [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && [[ "$merge_head" =~ ^[0-9a-f]{40}$ ]] && test -z "$extra"
-            prs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100" --jq '.[]' | jq -s --arg sha "$GITHUB_SHA" --arg head "$merge_head" --arg repo "$GITHUB_REPOSITORY" '[.[] | select(.merged_at!=null and .merge_commit_sha==$sha and .base.ref=="main" and .head.repo.full_name==$repo and .head.sha==$head)]')
-            test "$(jq length <<< "$prs")" = 1
-            infra_pr=$(jq -er '.[0].number' <<< "$prs")
-            preview_runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/sevelora-seo-geo-release.yml/runs?event=pull_request&head_sha=$merge_head&per_page=100" --jq '.workflow_runs[]' | jq -s --arg head "$merge_head" --arg base "$merge_base" --argjson pr "$infra_pr" '[.[]|select(.head_sha==$head and .event=="pull_request" and .status=="completed" and .conclusion=="success" and any(.pull_requests[]?; .number==$pr and .head.sha==$head and .base.sha==$base))]|sort_by(.id)|reverse')
-            preview_id=$(jq -er '.[0].id' <<< "$preview_runs")
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$preview_id/jobs?filter=latest&per_page=100" | jq -e 'any(.jobs[]; .name=="certify" and .conclusion=="success") and any(.jobs[]; .name=="deploy" and .conclusion=="success" and any(.steps[]; .name=="Transfer exact release and run scoped deployment or isolated preview" and .conclusion=="success"))' >/dev/null
+            git merge-base --is-ancestor "$merge_base" "$merge_head"
+            test "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$merge_head^{tree}")"
+            echo "EXACT_PREVIEW_TREE=PASS"
+          fi
+          if test "$PREVIEW_NEEDED" = true; then
+            test "$merge_base" = "$PR_BASE_SHA"
+            test "$merge_head" = "$(jq -er .pull_request.head.sha "$GITHUB_EVENT_PATH")"
+            test "$(jq -er .pull_request.base.ref "$GITHUB_EVENT_PATH")" = main
+            echo "PREVIEW_PARENTS=PASS"
+          elif test "$GITHUB_EVENT_NAME" = push; then
+            repo="repos/$GITHUB_REPOSITORY"
+            infra_pr=$(gh api "$repo/commits/$GITHUB_SHA/pulls?per_page=100" | jq -er --arg sha "$GITHUB_SHA" --arg head "$merge_head" --arg repo "$GITHUB_REPOSITORY" '
+              [.[] | select(.merged_at!=null and .merge_commit_sha==$sha and .base.ref=="main" and .head.repo.full_name==$repo and .head.sha==$head)]
+              | if length==1 then .[0].number else error("Expected one exact merged PR") end')
+            echo "MERGED_INFRA_PR=$infra_pr"
+            receipt="Isolated preview PR $infra_pr base $merge_base head $merge_head"
+            preview_id=$(gh api "$repo/actions/workflows/sevelora-seo-geo-release.yml/runs?event=pull_request&head_sha=$merge_head&per_page=100" | jq -er --arg head "$merge_head" --arg repo "$GITHUB_REPOSITORY" '
+              [.workflow_runs[]|select(.head_sha==$head and .event=="pull_request" and .head_repository.full_name==$repo)]
+              | max_by(.id) | if .status=="completed" and .conclusion=="success" then .id else error("No current successful PR workflow on this head") end')
+            echo "MATCHED_PREVIEW_RUN=$preview_id"
+            gh api "$repo/actions/runs/$preview_id/jobs?filter=latest&per_page=100" | jq -e --arg receipt "$receipt" '
+              any(.jobs[]; .name=="certify" and .conclusion=="success") and
+              any(.jobs[]; .name=="deploy" and .conclusion=="success" and
+                any(.steps[]; .name=="Transfer exact release and run scoped deployment or isolated preview" and .conclusion=="success") and
+                any(.steps[]; .name==$receipt and .conclusion=="success"))' >/dev/null
             echo "EXACT_MERGED_PREVIEW_CERTIFIED=PASS run=$preview_id"
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -283,6 +303,9 @@ jobs:
           mode=""
           if test "$PREVIEW_ONLY" = "true"; then mode="--preview"; fi
           sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 "sudo -n python3 - $GITHUB_RUN_ID $mode" < qa/sevelora/deploy-seo-geo.py
+      - name: Isolated preview PR ${{ github.event.number }} base ${{ github.event.pull_request.base.sha }} head ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request' && success()
+        run: echo ISOLATED_PREVIEW_RECEIPT=PASS
   retire-release-branch:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: deploy
@@ -327,10 +350,10 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           test "$(gh api "$repo/branches/main" --jq 'select(.protected) | .commit.sha')" = "$GITHUB_SHA"
           open=$(gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[] | .head.ref,.base.ref')
-          for pr in 594 608 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629 630 631; do
+          for pr in 594 608 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629 630 631 632; do
             data=$(gh api "$repo/pulls/$pr")
             branch=$(jq -er --arg repo "$GITHUB_REPOSITORY" 'select(.merged and .base.ref=="main" and .head.repo.full_name==$repo) | .head.ref' <<< "$data")
-            [[ "$branch" =~ ^(chore|feat|fix|ops|proposal)/sevelora-[a-z0-9-]+$ ]]
+            [[ "$branch" =~ ^(chore|feat|fix|ops|proposal|deploy)/sevelora-[a-z0-9-]+$ ]]
             head=$(jq -er '.head.sha' <<< "$data")
             [[ "$head" =~ ^[0-9a-f]{40}$ ]]
             ref="refs/heads/$branch"
