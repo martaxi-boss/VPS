@@ -176,6 +176,25 @@ class SyncHistory(unittest.TestCase):
         self.assertEqual((r["added"],r["removed"],r["replacementCount"],r["filledByReturningOriginal"]),(8,8,38,1))
         self.assertEqual(r["lisbon"],"2026-06-30T00:00:01+01:00")
         self.assertNotIn("private",json.dumps(result))
+    def test_reviewed_delta_uses_exact_receipt_and_digest(self):
+        old={**self.row,"updatedAt":SYNC.ADD_AT,"added":0,"removed":0}
+        posted={**old,"products":[{}]*300,"replacementCount":40,"missingSlots":0,"missingByCategory":{}}
+        r=SYNC.extract([json.dumps(old)],posted,SYNC.ADD_SHA)
+        self.assertEqual(r["receipts"][0]["added"],0)
+        self.assertEqual(r["reviewed_additions"],{"casais":2})
+        self.assertEqual(SYNC.extract([json.dumps(old)],posted,"wrong")["state"],"different_snapshot")
+        later={**old,"updatedAt":"2026-12-31T00:00:03.123Z","added":3,"removed":5}
+        rows=[json.dumps(old),json.dumps(later)]
+        self.assertEqual(SYNC.extract(rows,{**later,"products":[{}]*298})["state"],"matches_catalogue")
+        rows[-1]=json.dumps({**later,"added":4})
+        self.assertEqual(SYNC.extract(rows,{**later,"products":[{}]*298})["state"],"history_gap")
+    def test_reason_counts_only(self):
+        for value,keep in (({"notInThisFeed":1,"outOfStock":1},True),({"onHold":1},False),
+                           ({"secret":2},False),({"eligibleNotAllocated":True},False)):
+            row={**self.row,"allocation":{"vacantOriginalsByCategory":{"casais":value}}}
+            result=SYNC.extract([json.dumps(row)],self.doc)
+            self.assertEqual("vacantOriginalsByCategory" in result["receipts"][0],keep)
+            self.assertNotIn("secret",json.dumps(result))
     def test_different_snapshot_or_history_gap(self):
         raw=json.dumps(self.row)
         self.assertEqual(SYNC.extract([raw],{**self.doc,"replacementCount":5})["state"],"different_snapshot")

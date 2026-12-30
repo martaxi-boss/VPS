@@ -209,12 +209,21 @@ jobs:
               main()
           PYRETRY
           python3 - "$ROOT" <<'PYSYNC'
-          import datetime, json, pathlib, re, subprocess, sys
+          import datetime, hashlib, json, pathlib, re, subprocess, sys
           from zoneinfo import ZoneInfo
           CATS={"casais","anal","estimuladores","aneis","lingerie","masturbadores","feromonas","bem-estar","massagem"}
           def valid_number(x,limit=300):
               return type(x) is int and 0<=x<=limit
-          def extract(lines,doc):
+          # A reviewed same-day addition is separate from the nightly journal.
+          # Bind it to both the exact after-image and the prior aggregate. The
+          # following midnight's delta starts from that after-image, not 298.
+          ADD_AT="2026-12-30T00:00:01.626Z"
+          ADD_SHA="e88cf60f4e70029aa9389e94ac6c6c5f62fe34041fb09397bea3d81dbdc786cb"
+          def original(d):
+              return (d["updatedAt"]==ADD_AT and d["products"]==298 and d["sourceProducts"]==2000
+                      and d["replacementCount"]==38 and d["missingByCategory"]=={"casais":2}
+                      and d["added"]==d["removed"]==0)
+          def extract(lines,doc,source_sha=None):
               rows=[]
               for line in lines:
                   if len(line)>8192 or not line.startswith('{'):continue
@@ -238,15 +247,27 @@ jobs:
                       for key in ("eligibleShortfallByCategory","unfilledDespiteSupplyByCategory"):
                           m=allocation.get(key)
                           if isinstance(m,dict) and set(m)<=CATS and all(valid_number(v) for v in m.values()):out[key]=m
+                      reasons=allocation.get("vacantOriginalsByCategory")
+                      allowed={"notInThisFeed","outOfStock","onHold","eligibleNotAllocated"}
+                      if (isinstance(reasons,dict) and set(reasons)==set(cats)
+                          and all(isinstance(m,dict) and set(m)<=allowed and all(valid_number(v) for v in m.values())
+                                  and sum(m.values())==cats[c] for c,m in reasons.items())):
+                          out["vacantOriginalsByCategory"]=reasons
                       if valid_number(allocation.get("filledByReturningOriginal")):
                           out["filledByReturningOriginal"]=allocation["filledByReturningOriginal"]
                   rows.append(out)
               if not rows:return {"state":"unavailable"}
               last=rows[-1]
+              if (source_sha==ADD_SHA and original(last) and doc["updatedAt"]==ADD_AT
+                      and len(doc["products"])==300 and doc["replacementCount"]==40
+                      and doc["missingSlots"]==0 and doc["missingByCategory"]=={}):
+                  return {"state":"midnight_then_reviewed_refill","receipts":rows[-4:],
+                          "reviewed_additions":{"casais":2},"products_after":300}
               if (last["products"]!=len(doc["products"]) or any(last[k]!=doc[k] for k in
                       ("updatedAt","sourceProducts","missingSlots","missingByCategory","replacementCount"))):
                   return {"state":"different_snapshot"}
-              if len(rows)>1 and rows[-2]["products"]+last["added"]-last["removed"]!=last["products"]:
+              delta=2 if len(rows)>1 and original(rows[-2]) and last["updatedAt"]>ADD_AT else 0
+              if len(rows)>1 and rows[-2]["products"]+delta+last["added"]-last["removed"]!=last["products"]:
                   return {"state":"history_gap","latest":last}
               return {"state":"matches_catalogue","receipts":rows[-4:]}
           def collect(root):
@@ -257,7 +278,7 @@ jobs:
                                      "--since=5 days ago","-u","sexshop-vivelavita-sync.service"],
                                     capture_output=True,timeout=10,check=True)
               if len(result.stdout)>1024*1024 or source.read_bytes()!=raw:return {"state":"unavailable"}
-              return extract(result.stdout.decode("utf8","replace").splitlines(),json.loads(raw))
+              return extract(result.stdout.decode("utf8","replace").splitlines(),json.loads(raw),hashlib.sha256(raw).hexdigest())
           if __name__=="__main__":
               try:receipt=collect(pathlib.Path(sys.argv[1]))
               except Exception:receipt={"state":"unavailable"}
