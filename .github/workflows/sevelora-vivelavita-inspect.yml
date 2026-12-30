@@ -3,6 +3,9 @@ on:
   pull_request:
     branches: [main]
     paths: ['.github/workflows/sevelora-vivelavita-inspect.yml', 'qa/sevelora/public_completeness.py', 'qa/sevelora/test_public_completeness.py', 'qa/sevelora/test_localization_retry_receipt.py']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-vivelavita-inspect.yml']
   workflow_run:
     workflows: ["Sevelora - publicar versao validada"]
     types: [completed]
@@ -17,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inspect:
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'martaxi-boss/VPS' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -205,6 +208,61 @@ jobs:
           if __name__=="__main__":
               main()
           PYRETRY
+          python3 - "$ROOT" <<'PYSYNC'
+          import datetime, json, pathlib, re, subprocess, sys
+          from zoneinfo import ZoneInfo
+          CATS={"casais","anal","estimuladores","aneis","lingerie","masturbadores","feromonas","bem-estar","massagem"}
+          def valid_number(x,limit=300):
+              return type(x) is int and 0<=x<=limit
+          def extract(lines,doc):
+              rows=[]
+              for line in lines:
+                  if len(line)>8192 or not line.startswith('{'):continue
+                  try:d=json.loads(line)
+                  except ValueError:continue
+                  if not isinstance(d,dict) or d.get("status")!="updated":continue
+                  stamp=d.get("updatedAt")
+                  if type(stamp)!=str or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z",stamp):continue
+                  at=datetime.datetime.fromisoformat(stamp[:-1]+"+00:00").astimezone(ZoneInfo("Europe/Lisbon"))
+                  keys=("added","removed","products","replacementCount","missingSlots")
+                  if not all(valid_number(d.get(k)) for k in keys):continue
+                  n=d["products"];cats=d.get("missingByCategory")
+                  if (n<200 or n+d["missingSlots"]!=300 or d["added"]>n or d["replacementCount"]>n
+                      or not valid_number(d.get("sourceProducts"),2000) or d["sourceProducts"]<300
+                      or not isinstance(cats,dict) or not set(cats)<=CATS or not all(valid_number(v) for v in cats.values())
+                      or sum(cats.values())!=d["missingSlots"]):continue
+                  out={k:d[k] for k in (*keys,"sourceProducts","missingByCategory","updatedAt")}
+                  out["lisbon"]=at.isoformat(timespec="seconds")
+                  allocation=d.get("allocation")
+                  if isinstance(allocation,dict):
+                      for key in ("eligibleShortfallByCategory","unfilledDespiteSupplyByCategory"):
+                          m=allocation.get(key)
+                          if isinstance(m,dict) and set(m)<=CATS and all(valid_number(v) for v in m.values()):out[key]=m
+                      if valid_number(allocation.get("filledByReturningOriginal")):
+                          out["filledByReturningOriginal"]=allocation["filledByReturningOriginal"]
+                  rows.append(out)
+              if not rows:return {"state":"unavailable"}
+              last=rows[-1]
+              if (last["products"]!=len(doc["products"]) or any(last[k]!=doc[k] for k in
+                      ("updatedAt","sourceProducts","missingSlots","missingByCategory","replacementCount"))):
+                  return {"state":"different_snapshot"}
+              if len(rows)>1 and rows[-2]["products"]+last["added"]-last["removed"]!=last["products"]:
+                  return {"state":"history_gap","latest":last}
+              return {"state":"matches_catalogue","receipts":rows[-4:]}
+          def collect(root):
+              source=root/"data/vivelavita-catalog.json"
+              if source.resolve()!=source or not source.is_file() or source.stat().st_size>16000000:return {"state":"unavailable"}
+              raw=source.read_bytes()
+              result=subprocess.run(["/usr/bin/journalctl","--no-pager","-q","-o","cat","-n","120",
+                                     "--since=5 days ago","-u","sexshop-vivelavita-sync.service"],
+                                    capture_output=True,timeout=10,check=True)
+              if len(result.stdout)>1024*1024 or source.read_bytes()!=raw:return {"state":"unavailable"}
+              return extract(result.stdout.decode("utf8","replace").splitlines(),json.loads(raw))
+          if __name__=="__main__":
+              try:receipt=collect(pathlib.Path(sys.argv[1]))
+              except Exception:receipt={"state":"unavailable"}
+              print("SEVELORA_SYNC_HISTORY="+json.dumps(receipt,sort_keys=True),flush=True)
+          PYSYNC
           python3 - <<'PYLOG'
           import collections, json, pathlib, re
           path=pathlib.Path('/var/log/nginx/sevelora.access.log')
