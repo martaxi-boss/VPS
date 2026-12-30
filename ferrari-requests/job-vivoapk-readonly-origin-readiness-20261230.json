@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-readonly-origin-readiness-20261230",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c','import json,subprocess\\nout={\\'scope\\':\\'Origin health, aggregate counts and technical parameters only\\',\\'metrics\\':{}}\\ndef run(a,t=15): return subprocess.run(a,capture_output=True,text=True,timeout=t,cwd=\\'/tmp\\')\\ndef sources():\\n    q=\"\"\"WITH inputs AS (\\n          SELECT a.enabled AND u.provider_only AND NOT u.is_disabled AND NOT u.is_administrator\\n                    AND (u.ends_at IS NULL OR u.ends_at>now()) AS eligible,\\n                 i.checked_at, i.fetched_at, (length(i.error)>0) AS failed\\n          FROM iptv_sources i JOIN addons a ON a.id=i.addon_id\\n          LEFT JOIN users u ON u.id=a.owner_id\\n          WHERE a.kind=\\'xtream\\'\\n        ) SELECT json_build_object(\\n        \\'readonly\\', current_setting(\\'transaction_read_only\\')=\\'on\\',\\n        \\'total_sources\\',count(*),\\'enabled_valid\\',count(*) FILTER(WHERE eligible),\\n        \\'successful_last_13h\\',count(*) FILTER(WHERE eligible AND fetched_at>now()-interval \\'13 hours\\'),\\n        \\'errors_on_active\\',count(*) FILTER(WHERE eligible AND failed),\\n        \\'active_ever_fetched\\',count(*) FILTER(WHERE eligible AND fetched_at IS NOT NULL),\\n        \\'checked_last_13h\\',count(*) FILTER(WHERE eligible AND checked_at>now()-interval \\'13 hours\\'),\\n        \\'active_accounts\\',(SELECT count(*) FROM users WHERE provider_only AND NOT is_administrator AND NOT is_disabled AND (ends_at IS NULL OR ends_at>now())),\\n        \\'audio_conversion\\',(SELECT count(*) FROM users WHERE provider_only AND NOT is_disabled AND convert_sound),\\n        \\'recent_devices\\',(SELECT count(*) FROM devices WHERE last_activity_at>now()-interval \\'30 minutes\\'),\\n        \\'clients_web\\',(SELECT count(*) FROM devices WHERE client ILIKE \\'%web%\\'),\\n        \\'clients_android\\',(SELECT count(*) FROM devices WHERE client ILIKE \\'%android%\\'),\\n        \\'clients_android_273\\',(SELECT count(*) FROM devices WHERE client=\\'Jellyfin for Android\\' AND client_version=\\'2.7.3\\'),\\n        \\'technical_mp4\\',(SELECT json_build_object(\\'bitrate\\',analysis->\\'bitrate\\',\\'width\\',analysis->\\'streams\\'->0->\\'width\\',\\'height\\',analysis->\\'streams\\'->0->\\'height\\',\\'audio_channels\\',analysis->\\'streams\\'->2->\\'channels\\',\\'audio_rate\\',analysis->\\'streams\\'->2->\\'sampleRate\\',\\'video_profile\\',CASE WHEN analysis->\\'streams\\'->0->>\\'profile\\' IN (\\'High\\',\\'Main\\',\\'Baseline\\') THEN analysis->\\'streams\\'->0->>\\'profile\\' ELSE \\'other\\' END) FROM media_analyses WHERE analysis->>\\'size\\'=\\'2687233758\\' LIMIT 1)\\n        ) FROM inputs\"\"\"\\n    p=run([\\'runuser\\',\\'-u\\',\\'vivoapk\\',\\'--\\',\\'env\\',\\'PGOPTIONS=-c default_transaction_read_only=on -c search_path=vivoapk_native -c statement_timeout=12000\\',\\'psql\\',\\'-X\\',\\'-w\\',\\'-qAt\\',\\'-v\\',\\'ON_ERROR_STOP=1\\',\\'-h\\',\\'/var/run/postgresql\\',\\'-U\\',\\'vivoapk\\',\\'-d\\',\\'vivoapk\\',\\'-c\\',q],18)\\n    if p.returncode:return False\\n    d=json.loads(p.stdout)\\n    out[\\'metrics\\'][\\'sources\\']=d\\n    return d[\\'readonly\\']\\nok=sources()\\nout[\\'checks\\']={\\'readonly_origin_counters\\':ok}\\nout[\\'pass\\']=ok\\nprint(json.dumps(out))\\nraise SystemExit(0 if ok else 1)\\n'],capture_output=True,text=True,timeout=160)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 180000,
+          "idle_timeout_ms": 170000,
+          "limits": {
+            "output_bytes": 12000
+          }
+        }
+      }
+    }
+  ]
+}
