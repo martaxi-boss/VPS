@@ -182,4 +182,36 @@ jobs:
               print("PACKAGE_CHECK="+json.dumps({"active":path==active,"suspect_names":debris,"legacy_names":bad,"broken_links":missing}))
               assert not bad and not missing
           print("DEEP_HYGIENE_AUDIT=PASS")
+          def digest(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+          def describe(path):
+              st=path.lstat()
+              assert stat.S_ISREG(st.st_mode) and path.resolve()==path and st.st_size<102400
+              return {"uid":st.st_uid,"links":st.st_nlink,"mode":oct(stat.S_IMODE(st.st_mode)),"size":st.st_size,"sha":digest(path)}
+          unit="sevelora-preview-824dffd.service"
+          path=pathlib.Path("/etc/systemd/system")/unit
+          facts={k:property_of(unit,k) for k in ("ActiveState","UnitFileState","LoadState","MainPID","SubState")}
+          if path.is_file():
+              facts.update(describe(path))
+              facts.update({"no_overrides":not property_of(unit,"DropInPaths"),"matching_path":property_of(unit,"FragmentPath")==str(path),
+                            "project_match":str(root) in path.read_text(),"old_revision":"824dffd" in path.read_text(),
+                            "references_live":any(t in path.read_text() for t in (str(root/current),str(root/previous),str(root/"current"))),
+                            "retired_target":not pathlib.Path(property_of(unit,"WorkingDirectory") or "/").exists(),
+                            "reverse_dependencies":len(command("systemctl","list-dependencies","--reverse","--plain","--no-legend",unit).splitlines())})
+          print("PREVIEW_STATUS="+json.dumps(facts))
+          loaded={pathlib.Path(p).resolve() for p in re.findall(r"(?m)^# configuration file ([^\n]+):",nginx)}
+          for n in ("nginx-http.conf","nginx-https.conf","sexshop.service"):
+              path=root/"infra"/n
+              if not path.exists():continue
+              targets=loaded if n.endswith(".conf") else {pathlib.Path(property_of("sexshop.service","FragmentPath")).resolve()}
+              print("INFRA_MEMBER="+json.dumps({"name":n,"loaded":path.resolve() in targets,"symlink":path.is_symlink(),
+                  "same_as_loaded":any(t.is_relative_to(root) and t.is_file() and digest(t)==digest(path) for t in targets),
+                  "stale":bool(stale.search(path.read_text())),"domain":"sevelora.eu" in path.read_text(),
+                  "active_port":"3418" in path.read_text(),**(describe(path) if not path.is_symlink() else {})}))
+          for n in (".translation-before-proofs-20261230",".translation-before-returns-20261230"):
+              p=root/"infra"/n
+              if p.exists():
+                  print("ROLLBACK_CODES="+json.dumps({"name":n,"private":p.stat().st_uid==0 and not p.stat().st_mode&0o077,
+                        "items":len(files(p)) if p.is_dir() else 1}))
+          print("COUNTER_STAGING_IDENTICAL="+str(all(digest(root/"infra"/f)==digest(root/".incoming/metrics"/f) for f in ("sevelora_metrics.py","install_sevelora_metrics.py") if (root/".incoming/metrics"/f).is_file())))
           PYTRAFFIC
