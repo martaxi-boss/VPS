@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "kind": "supplier-selector-only",
+  "application_commit": "8730d482994445b95c41a9851dc73a140ffbcb80",
+  "source_commit": "0eea60bc552aa86cc0c03f44e5ffb47ae86ce3b6",
+  "source_pr_head": "8d51fc8910c1f533ef57cc1f80aaf2f7f6057163",
+  "source_pr": 15,
+  "source_ci_run": 52773702722,
+  "browser_ci_run": 52773702687,
+  "release_run": 52774038171,
+  "release_commit": "9d48dc29930ff274ec86877d58d1833b7ab96aba",
+  "selector_sha256": "f1465b2c1099469f0dd621270eea4adc811430e5d8e755d023107f9c48c19b3d"
+}
