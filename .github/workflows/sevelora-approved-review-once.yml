@@ -1,4 +1,4 @@
-name: Sevelora - publicar exclusivamente as 32 traduções das oito fichas revistas
+name: Sevelora - completar só dois lugares revistos em Casais
 on:
   pull_request:
     branches: [main]
@@ -22,7 +22,7 @@ jobs:
       - name: Validar fontes fixas e ensaiar sem rede
         run: |
           set -euo pipefail
-          echo '50fe7f4ebdae5d9c400736cfa98faefb54a8b6adfa0be0d9d49c8dbc6d85f078  scripts/sevelora-approved-batch.py' | sha256sum --check --strict
+          echo '0706b2a1a0ed3c8b7c4cd83bc48b9ccf2b53de86412729960724b6e3fc9a0713  scripts/sevelora-approved-batch.py' | sha256sum --check --strict
           echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
           python3 -B scripts/test-sevelora-approved-batch.py
           python3 -B scripts/test-sevelora-google-interlock-bootstrap.py
@@ -44,15 +44,15 @@ jobs:
           test "$(date -u +%H)" -lt 23
           gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha==$sha'
           gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -e --arg sha "$GITHUB_SHA" '[.[]|select(.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.repo.full_name=="martaxi-boss/VPS" and .user.login=="martaxi-boss")]|length==1'
-          gh api repos/martaxi-boss/VPS/git/blobs/ac53ad5784c5e451658e919824514e3f72994e7f --jq .content | base64 --decode > "$RUNNER_TEMP/approved.cms"
-          echo "841fe1c9b43c0d275cca0464689ff5f46b14d9970dcb32029517e0bc6cd3da3e  $RUNNER_TEMP/approved.cms" | sha256sum --check --strict
+          gh api repos/martaxi-boss/VPS/git/blobs/83866cc2f4e9137fe5a5edf9b6e291bde4b2b951 --jq .content | base64 --decode > "$RUNNER_TEMP/approved.cms"
+          echo "9c00386e0bc0bc263ca7c336d46fc5747e75d0babdad3401fdbddae8402be308  $RUNNER_TEMP/approved.cms" | sha256sum --check --strict
       - name: Preparar apenas a operação aprovada e verificar o servidor
         run: |
           set -euo pipefail
           umask 077
           dir="$RUNNER_TEMP/sevelora-fixed"
           mkdir -m 700 "$dir"
-          echo '50fe7f4ebdae5d9c400736cfa98faefb54a8b6adfa0be0d9d49c8dbc6d85f078  scripts/sevelora-approved-batch.py' | sha256sum --check --strict
+          echo '0706b2a1a0ed3c8b7c4cd83bc48b9ccf2b53de86412729960724b6e3fc9a0713  scripts/sevelora-approved-batch.py' | sha256sum --check --strict
           echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
           cat scripts/sevelora-approved-batch.py > "$dir/program.py"
           python3 - <<'PY' >> "$dir/program.py"
@@ -89,5 +89,5 @@ jobs:
           test "$(date -u +%H)" -lt 23
           status=0
           sshpass -e ssh -T -o ConnectTimeout=15 -o RequestTTY=no -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n /usr/bin/python3 -I -B -' < "$dir/program.py" > "$dir/result" 2>/dev/null || status=$?
-          grep -Ex 'REVIEW_PUBLISHED_32_PRESERVED_1160_PENDING_0_SITEMAP_1867|REFUSED_[A-Z_]{1,60}|REVIEW_FAILED_[A-Za-z]{1,40}_[0-9]{1,5}' "$dir/result" || { echo 'NO_VERIFIED_RECEIPT'; exit 1; }
+          grep -Ex 'REVIEW_CATALOG_SHA_[a-f0-9]{64}|REVIEW_PUBLISHED_2_PRESERVED_298_APPROVED_1200_PENDING_0_SITEMAP_1879|REFUSED_[A-Z_]{1,60}|REVIEW_FAILED_[A-Za-z]{1,40}_[0-9]{1,5}' "$dir/result" || { echo 'NO_VERIFIED_RECEIPT'; exit 1; }
           test "$status" = 0
