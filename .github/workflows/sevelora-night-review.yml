@@ -158,3 +158,44 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           overwrite: false
+
+  retire-reviewed-request:
+    needs: apply
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'martaxi-boss' && github.triggering_actor == 'martaxi-boss' && github.repository == 'martaxi-boss/VPS' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+      - name: Retirar apenas a branch intacta do pedido concluído
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          row=$(gh api "$repo/commits/$GITHUB_SHA/pulls" | jq -c --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            [.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main" and
+             .head.repo.full_name == $repo and (.head.ref | test("^chore/sevelora-night-[a-z0-9-]+$")))]
+            | if length == 1 then .[0] else empty end')
+          if test -z "$row"; then exit 0; fi
+          branch=$(jq -er .head.ref <<< "$row")
+          head=$(jq -er .head.sha <<< "$row")
+          pr=$(jq -er .number <<< "$row")
+          [[ "$pr" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ ]]
+          ref="refs/heads/$branch"
+          test "$(git ls-remote origin "$ref" | cut -f1)" = "$head" || exit 0
+          test "$(git diff --name-only HEAD^ HEAD)" = qa/sevelora/night-request.json
+          test "$(git ls-remote origin "refs/pull/$pr/head" | cut -f1)" = "$head"
+          git fetch --no-tags --depth=2 origin "refs/pull/$pr/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$head"
+          test "$(git rev-parse "$head^")" = "$(git rev-parse HEAD^)"
+          test "$(git rev-parse "$head^{tree}")" = "$(git rev-parse HEAD^{tree})"
+          gh api "$repo/pulls?state=open&base=$branch" | jq -e 'length==0' >/dev/null || exit 0
+          gh api "$repo/pulls?state=open&head=martaxi-boss:$branch" | jq -e 'length==0' >/dev/null || exit 0
+          git push --force-with-lease="$ref:$head" origin ":$ref"
+          echo NIGHT_MERGED_REF_RETIRED=PASS

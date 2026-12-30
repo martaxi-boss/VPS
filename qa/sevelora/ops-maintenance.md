@@ -130,3 +130,23 @@ Casais passa por renomeação para infra/.pre-midnight-rollback-20261230,
 em reserva privada. Mantê-la juntamente com .selector-recovery-20261230
 até verificar o primeiro ciclo normal após a reposição. O rollback da
 aplicação continua a ser a versão imediatamente anterior à publicação.
+
+## Higiene operacional e medição de pedidos
+
+O inventário exige que existam apenas a versão ativa e a anterior na pasta
+de publicações. Confirma o destino da ligação, o processo, a configuração em
+uso, os temporizadores, os módulos e a ausência de pré-visualizações ou cópias
+do contador na área de transferência. Uma alteração deliberada dos módulos
+ou da estrutura privada exige atualizar as verificações na mesma revisão.
+O inventário apenas lê o estado. As cópias privadas de recuperação ficam
+fora dos caminhos de execução.
+
+Na verificação do ciclo normal, confirmar em conjunto a reserva do seletor,
+a versão anterior à reposição, o arquivo privado das duas configurações
+inativas e as duas reservas de código de tradução. Manter as reservas até
+a conclusão da validação. Preservar sempre o rollback operacional,
+o catálogo corrente, os textos aprovados e a configuração ativa.
+
+A navegação de ensaio usa uma marca própria para a separar do tráfego
+observado. Os relatórios agregados de pedidos não indicam o número de
+pessoas, cliques contabilizados pelo Search Console ou encomendas.

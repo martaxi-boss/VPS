@@ -26,13 +26,17 @@ fornecedor, não mudar a seleção e não abrir ligações de afiliado.
 
 Para cada pedido transferir exclusivamente o conteúdo do JSON indicado para
 `qa/sevelora/night-request.json`. Ler o SHA atual de main, criar commit com
-esse pai e uma branch única no mesmo repositório, abrir PR para main, esperar
+esse pai e uma branch única com o prefixo `chore/sevelora-night-` e sufixo
+alfanumérico minúsculo no mesmo repositório. Abrir PR para main e esperar
 pelos testes offline e VPS SSH Access PR Check. Confirmar que só mudou este
 ficheiro, o resultado é válido, os testes terminaram com sucesso no SHA exato
 e a base não avançou. Integrar por squash com expected_head_sha. Nunca
 contornar proteções, reenviar uma execução antiga ou alterar o workflow.
 Na integração acompanhar o push pelo SHA de merge, workflow
-`sevelora-night-review.yml`, até sucesso incluindo o job apply.
+`sevelora-night-review.yml`, até sucesso incluindo o job apply. Após o sucesso, a limpeza confirma a
+árvore integrada, a referência do PR e a ausência de outros pedidos antes
+de retirar apenas a branch intacta desse pedido. Uma falha de limpeza não
+autoriza uma segunda publicação.
 Usar apenas a janela dos minutos 04 a 50 para integrar. Se a janela fechar,
 aguardar a seguinte e renovar a leitura e a validação de origem se necessário.
 
