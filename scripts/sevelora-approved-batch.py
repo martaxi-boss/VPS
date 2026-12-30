@@ -1,9 +1,8 @@
 """Check the previously sealed review plan before a single bounded promotion."""
 import base64, datetime, gzip, hashlib, io, json, os, pathlib, re, stat, subprocess, sys
 ROOT = pathlib.Path("/var/lib/sevelora-private-review-20261230-2acc3cdaa6aeea7f")
-PLAN_SHA = "3ee660341a4e25c710166a83b3571daf49db2e479879630b680eb431a09d5aad"
-IDS_SHA = "738fa656418e0d59af11a3670d34cd09eb3da25cae54685093c7208ed14685de"
-FILE_SHA = {"activation": "e09daabfbcb356f40ed1e175516b32690023c26009c7455e8844d54228249381", "cache": "e2f64f3851de28b8525e7e0901159908d1e799372b7c8b656a418dcb2a8bf7e9", "overlay": "2238d4180c6d3e166b94e6b82d284f784356ce2bb4286e8400e386c2ec4570fe", "queue": "693833615ce3e342e88099e6cc182e30963b90f1af0113e4f1b1ec8ad74548cf", "review": "04b5afbd2363165fd687a547de074e240b3d2ec2375aefa81aeec8be35a598e3", "source": "d1b486c3547157da5eddbe44eee2558810e2ea9f87469c0e52b872f39a779e07"}
+PLAN_SHA = "16f9fa97e9d8cc27c635fc91b45a4112a70d241c5fa1dbe788f10a4f11679fa1"
+FILE_SHA = {"source":"d1b486c3547157da5eddbe44eee2558810e2ea9f87469c0e52b872f39a779e07","activation":"e09daabfbcb356f40ed1e175516b32690023c26009c7455e8844d54228249381"}
 LANGS = ("es","en","fr","de")
 FIELDS=("name","description")
 MAX_PLAIN=200000
@@ -17,22 +16,15 @@ def h64(x): return type(x) is str and bool(re.fullmatch("[0-9a-f]{64}",x))
 def validate(raw):
     need(0<len(raw)<=MAX_PLAIN and sha(raw)==PLAN_SHA,"PLAN_DIGEST")
     d=json.loads(raw)
-    need(type(d) is dict and set(d)=={"schema","engine","production_authorized","reviewedBy","sourceDigest","fileSha256","pendingIdsSha256","excludedPendingPairs","approvals","sourceCorrections"},"PLAN_SCHEMA")
-    need(d["schema"]==1 and d["engine"]=="google-languageapp:pt-v1:guard-v1:core-c0c60bd0" and d["production_authorized"] is False and d["fileSha256"]==FILE_SHA and d["sourceDigest"]==FILE_SHA["source"] and d["pendingIdsSha256"]==IDS_SHA and d["excludedPendingPairs"]==0 and type(d["reviewedBy"]) is str,"PLAN_SCOPE")
-    rows=d["approvals"]
-    need(type(rows) is list and len(rows)==32,"PAIR_COUNT")
-    for a in rows:
-        need(type(a) is dict and set(a)=={"id","language","rawSourceHash","sourceHash","candidateHash","targetHash","decision","reviewedFields","text"},"PAIR_SCHEMA")
-        need(type(a["id"]) is str and a["language"] in LANGS and a["decision"]=="approved" and a["reviewedFields"]==list(FIELDS) and all(h64(a[k]) for k in ("rawSourceHash","sourceHash","candidateHash","targetHash")),"PAIR_SCOPE")
-        t=a["text"]
-        need(type(t) is dict and set(t)==set(FIELDS) and all(type(t[f]) is str and t[f] for f in FIELDS) and sha(encode([t[f] for f in FIELDS]))==a["targetHash"],"TARGET_DIGEST")
-    pairs={(a["id"],a["language"]) for a in rows}; ids={a[0] for a in pairs}
-    need(len(ids)==8 and len(pairs)==32 and pairs=={(i,l) for i in ids for l in LANGS} and sha(encode(sorted(ids)))==IDS_SHA,"ID_SCOPE")
-    fixes=d["sourceCorrections"]
-    need(type(fixes) is dict and len(fixes)==8 and set(fixes)<=ids,"CORRECTION_SCOPE")
-    for i,c in fixes.items():
-        need(type(c) is dict and set(c)=={"rawSourceHash","proposedSourceHash","source"} and h64(c["rawSourceHash"]) and h64(c["proposedSourceHash"]),"CORRECTION_SCHEMA")
-        need(all(a["rawSourceHash"]==c["rawSourceHash"] and a["sourceHash"]==c["proposedSourceHash"] for a in rows if a["id"]==i),"CORRECTION_HASH")
+    need(set(d)=={"schema","sourceDigest","snapshot","products","reviewed"} and d["schema"]==1 and
+         d["sourceDigest"]==FILE_SHA["source"] and d["snapshot"]=="2026-12-30T15:00:01.427Z","PLAN_SCHEMA")
+    ids=set(d["reviewed"])
+    need(len(ids)==len(d["products"])==2 and ids=={p["id"] for p in d["products"]},"PLAN_SCOPE")
+    for p in d["products"]:
+        need(set(p)=={"id","name","description","brand","sourceCategory","affiliateUrl","image","price","currency","inStock"}
+             and p["inStock"] is True and p["currency"]=="EUR" and 0<p["price"]<=20000,"OFFER")
+        texts=d["reviewed"][p["id"]]
+        need(set(texts)=={"pt-PT",*LANGS} and all(set(t)==set(FIELDS) for t in texts.values()),"LANGUAGES")
     return d
 def directory(p,owner,mode=None):
     need(p.resolve()==p and p.is_dir() and not p.is_symlink(),"UNSAFE_DIRECTORY")
@@ -65,60 +57,102 @@ import contextlib, fcntl, importlib.util, pwd, tempfile, time
 from xml.etree import ElementTree as ET
 
 CERT="c1d869bddca8a2d89b1d29b78a1fe242be832cbde25da227231f798a39068c04"
-CIPHER="841fe1c9b43c0d275cca0464689ff5f46b14d9970dcb32029517e0bc6cd3da3e"
+CIPHER="9c00386e0bc0bc263ca7c336d46fc5747e75d0babdad3401fdbddae8402be308"
 SITE=pathlib.Path("/srv/projects/Sexshop")
-ORDER=("review","queue","overlay")
-def preview(daily,doc,batch):
+ORDER=("cache","review","queue","overlay","source")
+CHECK=r"""
+import {readFileSync} from "node:fs";
+import assert from "node:assert/strict";
+import {catalogHealth} from "./scripts/check-vivelavita-health.mjs";
+import {slots,slotForProduct,approvedCategory} from "./scripts/vivelavita-selection-policy.mjs";
+const [src,items]=JSON.parse(readFileSync(0,'utf8'));
+assert.deepEqual(catalogHealth(src).missingByCategory,{casais:2});
+const occupied=new Set(src.products.map(p=>slotForProduct(p).id));
+const free=[...slots.values()].filter(s=>!occupied.has(s.id));
+assert.equal(free.length,2);
+assert.equal(items.length,2);
+const games=items.map((p,i)=>{
+  assert.equal(free[i].category,'casais');
+  assert.equal(approvedCategory(p.sourceCategory),'casais');
+  assert(!slots.has(p.id)&&p.sourceCategory.includes(' > Jogos Eróticos'));
+  assert.equal(p.inStock,true);
+  return {...p,image:new URL(p.image).href,affiliateUrl:new URL(p.affiliateUrl).href,
+    categories:['casais'],subcategories:['jogos-casais'],audiences:[],selectionSlot:free[i].id};
+});
+const out={...src,products:[...src.products,...games],replacementCount:src.replacementCount+2,
+  missingByCategory:{},missingSlots:0,unreviewedProducts:src.sourceProducts-300};
+const result=catalogHealth(out);
+assert(result.products===300&&result.categories===9&&result.missingSlots===0);
+assert.equal(out.products.filter(p=>p.categories[0]==='casais').length,26);
+assert.equal(out.products.filter(p=>p.id!==p.selectionSlot).length,out.replacementCount);
+process.stdout.write(JSON.stringify(games));
+"""
+def add_games(source,items):
+    games=json.loads(subprocess.run(['/usr/sbin/runuser','-u','ubuntu','--',str(SITE/'runtimes/node26/node'),
+        '--input-type=module','-e',CHECK],cwd=SITE,env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8'},
+        input=encode([source,items]),capture_output=True,check=True,timeout=20).stdout)
+    return games
+
+def preview(daily,doc,batch,add=add_games):
     m=daily.m
     source,cache,review,overlay,queue=(doc[k] for k in ("source","cache","review","overlay","queue"))
     need(daily.validated_previous(overlay) and doc["activation"]=={"schema":1,"engine":m.ENGINE,"enabled":True},"ACTIVATION")
-    need(batch["engine"]==m.ENGINE and len(source["products"])==298,"BASELINE")
+    need(len(source["products"])==298 and source["missingByCategory"]=={"casais":2} and source["sourceProducts"]==2000
+         and source["replacementCount"]==38 and not queue["records"] and
+         cache["sourceCatalogSha256"]==queue["sourceCatalogSha256"]==batch["sourceDigest"],"BASELINE")
     before,rep=m.build(source,cache,review,overlay,require_complete=False)
-    need(before==overlay and rep["approved_pairs"]==1160 and rep["pending_pairs"]==32,"BASELINE_COUNTS")
-    rows={p["id"]:p for p in source["products"]}
-    pending=set(map(tuple,before["reviewRequired"]))
-    key=lambda a:(a["id"],a["language"])
-    scope=set(map(key,batch["approvals"]))
-    need(len(scope)==32 and scope==pending and set(map(key,queue["records"]))==pending,"PENDING_SCOPE")
-    # Only current, previously approved decisions are carried forward. The original
-    # manifest is retained independently, including archived decisions for retired IDs.
-    old=m.decisions(review)
-    kept=[a for (i,l),a in old.items() if i in rows and (i,l) not in pending and
-          a.get("targetHash")==m.pair_hash(before["entries"][i]["translations"][l])]
-    corrections={i:a for i,a in review.get("sourceCorrections",{}).items() if i in rows
-                 and m.editorial_source(rows[i],review) is not rows[i]}
-    for i,fix in batch["sourceCorrections"].items():
-        need(i in rows and (i not in corrections or corrections[i]==fix),"CORRECTION_CONFLICT")
-        corrections[i]=fix
-    merged={**review,"approvals":kept+batch["approvals"],"sourceCorrections":corrections}
-    for a in batch["approvals"]:
-        i,l=key(a);p=rows[i];q=m.editorial_source(p,merged);raw=m.candidate(p,cache,l)
-        need(raw and a["rawSourceHash"]==m.guard.source_hash(p) and a["sourceHash"]==m.guard.source_hash(q)
-             and a["candidateHash"]==m.pair_hash(raw) and a["targetHash"]==m.pair_hash(a["text"])
-             and m.accepted(q,a["text"],l),"PAIR_HASH_OR_GUARD")
-    new,report=m.build(source,cache,merged,overlay,require_complete=False)
-    need(report["approved_pairs"]==1192 and set(map(tuple,new["reviewRequired"]))==pending-scope,"PREVIEW_DELTA")
-    for i,entry in before["entries"].items():
-        if not any((i,l) in scope for l in LANGS):
-            need(new["entries"][i]==entry,"EXISTING_ENTRY_CHANGED")
-    for a in batch["approvals"]:
-        need(new["entries"][a["id"]]["translations"][a["language"]]==a["text"],"TEXT_CHANGED")
-    q=daily.review_queue(source,cache,{**new,"editorialReview":merged})
-    q["sourceCatalogSha256"]=queue["sourceCatalogSha256"]
-    need(len(q["records"])==0 and all(q["counts"][l]["approved"]==298 for l in LANGS),"QUEUE_DELTA")
-    need(q["records"]==[a for a in queue["records"] if key(a) not in scope],"NEWER_PAIRS_CHANGED")
-    repeat,_=m.build(source,cache,merged,new,require_complete=False)
-    need(repeat==new,"NOT_IDEMPOTENT")
-    return dict(review=merged,overlay=new,queue=q)
-
+    need(before==overlay and rep["approved_pairs"]==1192 and rep["pending_pairs"]==0,"BASELINE_COUNTS")
+    games=add(source,batch["products"])
+    ids={p["id"] for p in games}
+    need(len(ids)==len(games)==2 and ids==set(batch["reviewed"]) and not ids.intersection(before["entries"]),"NEW_IDS")
+    for orig,p in zip(batch["products"],games,strict=True):
+        need(all(p[k]==v for k,v in orig.items()) and p["categories"]==["casais"] and
+             p["subcategories"]==["jogos-casais"] and p["inStock"] is True,"COMMERCIAL_DELTA")
+    updated=dict(source,products=source["products"]+games,missingByCategory={},missingSlots=0,
+                 replacementCount=40,unreviewedProducts=1700)
+    saved=sha(encode(updated))
+    cache2,jobs,_=m.pilot.make_plan(updated,cache)
+    need(not any(j["pid"] not in ids for j in jobs),"STALE_CANDIDATES")
+    cache2["sourceCatalogSha256"]=saved
+    approvals=list(m.decisions(review).values())
+    corr=dict(review.get("sourceCorrections",{}))
+    need(not ids.intersection(corr) and not ids.intersection(a["id"] for a in approvals),"REVIEW_CONFLICT")
+    for p in games:
+        i=p["id"];texts=batch["reviewed"][i]
+        need(set(texts)=={"pt-PT",*LANGS},"INCOMPLETE_TRANSLATIONS")
+        for l,t in texts.items():
+            need(m.accepted(p,t,l) and all(m.guard.number_sequence(p[f])==m.guard.number_sequence(t[f]) for f in FIELDS),"TEXT_GUARD")
+        raw=m.guard.source_hash(p)
+        corrected=dict(id=i,brand=p["brand"],**texts["pt-PT"])
+        fixed=m.guard.source_hash(corrected)
+        corr[i]=dict(source=corrected,rawSourceHash=raw,proposedSourceHash=fixed)
+        for l in LANGS:
+            t=texts[l]
+            need(m.accepted(corrected,t,l),"EDITORIAL_GUARD")
+            cache2["entries"][i]["translations"][l]={f:dict(sourceHash=m.pilot.digest([p["brand"],p[f]]),text=t[f],status="review_required") for f in FIELDS}
+            approvals.append(dict(id=i,language=l,decision="approved",reviewedFields=list(FIELDS),
+                 rawSourceHash=raw,sourceHash=fixed,candidateHash=m.pair_hash(t),targetHash=m.pair_hash(t),text=t))
+    merged=dict(review,approvals=approvals,sourceCorrections=corr)
+    new,report=m.build(updated,cache2,merged,overlay,require_complete=True)
+    need(report["approved_pairs"]==1200 and new["reviewRequired"]==[],"PREVIEW_DELTA")
+    need(all(new["entries"][i]==v for i,v in before["entries"].items()),"EXISTING_ENTRY_CHANGED")
+    for i in ids:
+        need(all(new["entries"][i]["translations"][l]==batch["reviewed"][i][l] for l in LANGS),"TEXT_CHANGED")
+    q=daily.review_queue(updated,cache2,{**new,"editorialReview":merged})
+    q["sourceCatalogSha256"]=saved
+    need(not q["records"] and all(q["counts"][l]["approved"]==300 for l in LANGS),"QUEUE_DELTA")
+    planned,pending,_=m.pilot.make_plan(updated,cache2)
+    repeat,_=m.build(updated,planned,merged,new,require_complete=False)
+    need(not pending and repeat==new,"NOT_IDEMPOTENT")
+    return dict(review=merged,overlay=new,queue=q,cache=cache2,source=updated)
 def write_same(path,data):
     st=path.lstat()
-    need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600,"TARGET_METADATA")
+    need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and stat.S_IMODE(st.st_mode) in (0o600,0o640,0o644),"TARGET_METADATA")
     fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=".approved-batch-")
     try:
         with os.fdopen(fd,"wb") as f:
             os.fchown(f.fileno(),st.st_uid,st.st_gid)
-            os.fchmod(f.fileno(),0o600)
+            os.fchmod(f.fileno(),stat.S_IMODE(st.st_mode))
             f.write(data);f.flush();os.fsync(f.fileno())
         os.replace(tmp,path);sync_directory(path.parent)
     finally:
@@ -161,7 +195,7 @@ def canary(catalog,overlay,after):
     rows={p["id"]:p for p in catalog["products"]}
     sitemap=ET.fromstring(get("/sitemap-search.xml"))
     locs=[e.text for e in sitemap.iter() if e.tag.endswith("}loc")]
-    need(len(locs)==len(set(locs))==(1867 if after else 1835),"SITEMAP_COUNT")
+    need(len(locs)==len(set(locs))==(1879 if after else 1867),"SITEMAP_COUNT")
     for l in ("pt-PT",*LANGS):
         d=json.loads(get("/api/catalogo?lang="+l))
         need(d["updatedAt"]==catalog["updatedAt"] and len(d["products"])==len(rows)
@@ -199,6 +233,12 @@ def run_batch(lock):
     io_=lock.Live();s=io_.observe();lock.plan(s,io_.now(),True);io_.canary(s)
     def guard():
         lock.compare(s,io_.observe(),io_.now(),True)
+        need((SITE/"current").readlink()==pathlib.Path("releases/558019d9835b8d2438658516f3bf2d7fc0e1b037/app"),"RELEASE")
+        for name in ("check-vivelavita-health.mjs","vivelavita-selection-policy.mjs","vivelavita-selection.json"):
+            p=SITE/"scripts"/name
+            need(p.resolve()==p and p.is_file() and p.read_bytes()==((SITE/"current").resolve().parent/"ops"/name).read_bytes(),"OPS")
+        need(sha((SITE/"scripts/vivelavita-selection-policy.mjs").read_bytes())=="31002ac2410b0a47df9ebfb535f7b90aaa53c762655a287d6bc20be2d5b63eff","POLICY")
+        need(0<time.time()-datetime.datetime.fromisoformat(batch["snapshot"].replace("Z","+00:00")).timestamp()<7200,"STALE_SUPPLY")
     with lock.exclusive(io_.lock,s["lock"]),contextlib.ExitStack() as stack:
         guard()
         for target in (priv/"refresh",paths["cache"],paths["overlay"]):
@@ -211,12 +251,13 @@ def run_batch(lock):
             need(p.resolve()==p and p.is_file() and p.stat().st_size<=32*1024*1024 and p.stat().st_nlink==1
                  and p.stat().st_uid in (0,uid) and not p.stat().st_mode&0o022,"INPUT_METADATA")
             before[k]=p.read_bytes()
-            need(sha(before[k])==FILE_SHA[k],"DIGEST_"+k.upper())
+            if k in FILE_SHA:need(sha(before[k])==FILE_SHA[k],"DIGEST_"+k.upper())
         catalog,digest=daily.fresh_catalog(paths["source"])
         need(digest==FILE_SHA["source"],"SOURCE_CHANGED")
         doc={k:json.loads(v) for k,v in before.items()}
         after=preview(daily,doc,batch)
         canary(catalog,doc["overlay"],False)
-        def verify(new):canary(catalog,after["overlay"] if new else doc["overlay"],new)
-        apply(paths,before,{k:encode(v) for k,v in after.items()},ROOT/"pre-publish-eight",verify,guard)
-    print("REVIEW_PUBLISHED_32_PRESERVED_1160_PENDING_0_SITEMAP_1867",flush=True)
+        def verify(new):canary(after["source"] if new else catalog,after["overlay"] if new else doc["overlay"],new)
+        apply(paths,before,{k:encode(v) for k,v in after.items()},ROOT/"pre-publish-couples",verify,guard)
+    print("REVIEW_CATALOG_SHA_"+sha(encode(after["source"])),flush=True)
+    print("REVIEW_PUBLISHED_2_PRESERVED_298_APPROVED_1200_PENDING_0_SITEMAP_1879",flush=True)
