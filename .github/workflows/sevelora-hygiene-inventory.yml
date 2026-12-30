@@ -4,12 +4,15 @@ on:
     workflows: ['Sevelora - publicar versao validada']
     types: [completed]
     branches: [main]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-hygiene-inventory.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   audit:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -26,8 +29,11 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS"
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq sshpass >/dev/null
+          if ! command -v sshpass >/dev/null; then
+            opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+            sudo apt-get "${opts[@]}" update -qq
+            sudo apt-get "${opts[@]}" install -y -qq sshpass >/dev/null
+          fi
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
             -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 \
@@ -84,4 +90,96 @@ jobs:
           assert service['sexshop-catalog-sync.timer']!='active' and service['sexshop-catalog-sync.service']!='active'
           print('ACTIVE_SUPPLIER_ISOLATION=PASS')
           print('INVENTORY_ONLY=PASS no files modified')
+          # Aggregate inventory only. Never read credentials, commerce data or visitor logs.
+          import hashlib,stat,time
+          def command(*args):
+              return subprocess.check_output(args,stderr=subprocess.DEVNULL,text=True,timeout=30)
+          def property_of(unit,key):
+              return command("systemctl","show",unit,"-p",key,"--value").strip()
+          def files(path):
+              if not path.exists():return []
+              assert path.is_dir() and path.resolve()==path
+              return list(path.iterdir())
+          def label(s):
+              if len(s)>68 or not re.fullmatch(r"[a-zA-Z0-9._-]+",s):return "other"
+              return re.sub(r"[a-z0-9]{20,}","id",s)
+          for scope in ("","infra","data","data/localization","scripts","runtimes",".incoming/metrics",".geoip"):
+              names=sorted(label(p.name) for p in files(root/scope))
+              print("AREA_INVENTORY="+json.dumps([scope or "project",names[:36],len(names)]))
+          private=root/".private"
+          private_known={"google-localization","google-localization-runtime","google-localization-stage","sevelora-google-url",
+                         "sevelora-google-secret","vivelavita-feed-url","vivelavita-transfer.pem"}
+          working=private/"google-localization"
+          stage=private/"google-localization-stage"
+          expected_stage="eligibility-3296a78042dac65b14ca1b50ff4954b93690191a539a36bc54174eb7d96a4120"
+          known={"candidates.json","review-queue.json","review.json","activation.json","refresh.lock","candidates.json.lock","returning-approved.json"}
+          print("PRIVATE_COUNTS="+json.dumps({"extra_top":sum(p.name not in private_known for p in files(private)),
+           "transfer_material_present":int((private/"vivelavita-transfer.pem").exists()),"stage_expected":int((stage/expected_stage).is_dir()),
+           "other_stages":sum(p.name!=expected_stage for p in files(stage)),"working_other":sum(p.name not in known for p in files(working)),
+           "metrics_staging":len(files(root/".incoming/metrics")),"metrics_config_recovery":len(files(root/".local-metrics/backups")),
+           "night_runs":len(list(pathlib.Path("/run").glob("sevelora-night-*")))}))
+          for key in ("vivelavita-feed-url","sevelora-google-url","sevelora-google-secret"):
+              p=private/key
+              assert p.is_file() and p.resolve()==p and not stat.S_IMODE(p.stat().st_mode)&0o007
+          runtime=private/"google-localization-runtime"
+          expected_runtime={"sevelora-google-daily.py":"8ae486b9d61bb65893f1ff1c8c3e98af43247e1d","sevelora-google-pilot.py":"83dce1b8a0dc5ae1402958e363c3923191336731","sevelora-google-promote.py":"4e820ad12017336d26e524efe461bbb8bda69bb1","sevelora-google-review-proposals.py":"ae1951219ff912fb92af55e57c234bab754e9a7a","sevelora-translation-integrity.py":"3b4a8e645f355005fbc13e9e194e3a1374817e52","sevelora_google_core/__init__.py":"aa67cbbaa558632066d57a4cd3d3ba48b60e3838","sevelora_google_core/content_localization.py":"d91675b3c7c37a33d74b4599b94b8dcc0805145d","sevelora_google_core/language_policy.py":"1e5bef1c413543bcc9552cd3d788232775558ae2","sevelora-google-returns.py":"f9c99f64debe5bc2669bf7ff9f1da759c5194129"}
+          for name,want in expected_runtime.items():
+              p=runtime/name
+              assert p.is_file() and p.resolve()==p and p.stat().st_uid==0 and not p.stat().st_mode&0o022
+              raw=p.read_bytes()
+              assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\x00"+raw).hexdigest()==want
+          extras=[p for p in runtime.rglob("*") if not p.is_dir() and str(p.relative_to(runtime)) not in expected_runtime]
+          print("INSTALLED_MODULES="+json.dumps({"verified":len(expected_runtime),"extra_files":len(extras),"bytecode":sum(p.suffix==".pyc" for p in extras)}))
+          for key in (".selector-recovery-20261230",".pre-midnight-rollback-20261230"):
+              reserve=root/"infra"/key
+              if reserve.exists():
+                  assert reserve.resolve()==reserve and reserve.stat().st_uid==0 and stat.S_IMODE(reserve.stat().st_mode)==0o700
+                  print("PRIVATE_RECOVERY="+key+" entries="+str(len(files(reserve))))
+          units={"sexshop.service","sexshop-vivelavita-sync.timer","sexshop-google-localization-retry.timer",
+                 "sexshop-google-localization.service","sexshop-vivelavita-sync.service"}
+          found={name.split()[0] for name in command("systemctl","list-unit-files","--no-legend","--no-pager","sexshop*","sevelora*").splitlines() if name.strip()}
+          print("UNIT_INVENTORY="+json.dumps({"expected":len(units&found),"extra":[label(n) for n in sorted(found-units)]}))
+          stale=re.compile(r"diversual|sexshop-catalog-sync|feed-transfer\.pem|install-feed-secret|madlad|m2m100|argos|\.selector-recovery|\.pre-midnight|\.incoming/|/releases/[0-9a-f]{40}/",re.I)
+          for u in sorted(units):
+              assert property_of(u,"LoadState")=="loaded" and property_of(u,"NeedDaemonReload")=="no"
+              parsed=command("systemctl","cat",u)
+              assert not stale.search(parsed)
+              if u.endswith(".timer"):
+                  assert property_of(u,"ActiveState")=="active" and property_of(u,"UnitFileState")=="enabled"
+                  assert property_of(u,"NextElapseUSecRealtime") not in ("","n/a")
+              elif u!="sexshop.service":
+                  start=property_of(u,"ExecStart")
+                  assert "flock --shared --no-fork --wait 15 "+str(root/"infra/.supplier-alignment.lock") in start
+                  assert property_of(u,"Result")=="success"
+              print("UNIT_CHECK="+u+" "+property_of(u,"ActiveState")+" overrides="+str(len(property_of(u,"DropInPaths").split())))
+          pid=int(property_of("sexshop.service","MainPID"))
+          cwd=pathlib.Path("/proc",str(pid),"cwd").resolve()
+          assert pid>1 and cwd.is_relative_to(root/current)
+          assert not command("ss","-H","-ltn","sport = :3419").strip()
+          direct=command("ss","-H","-ltn","sport = :3418").splitlines()
+          assert len(direct)==1 and "127.0.0.1:3418" in direct[0]
+          nginx=command("nginx","-T")
+          sections=re.split(r"(?m)^# configuration file [^\n]+:\n",nginx)
+          selected=[x for x in sections if re.search(r"\bserver_name\s+sevelora\.eu\s*;",x)]
+          assert len(selected)==1 and "127.0.0.1:3418" in selected[0] and not stale.search(selected[0])
+          assert "access_log /var/log/nginx/sevelora.access.log combined;" in selected[0]
+          print("SERVER_POINTER_AND_PROXY=PASS")
+          active=root/current
+          ops=active.parent/"ops"
+          for name in ("sync-vivelavita.mjs","parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs","vivelavita-selection-policy.mjs"):
+              a,b=root/"scripts"/name,ops/name
+              assert a.resolve()==a and b.resolve()==b and a.read_bytes()==b.read_bytes()
+          for path in (root/current,root/previous):
+              assert (path/"apps/ecommerce-shop-demo/server.js").is_file()
+              assert (path/"apps/ecommerce-shop-demo/.next/BUILD_ID").is_file()
+              debris=0;bad=0;missing=0
+              for folder,dirs,entries in os.walk(path,followlinks=False):
+                  for name in dirs+entries:
+                      p=pathlib.Path(folder,name)
+                      if p.is_symlink() and not p.exists():missing+=1
+                      if re.search(r"^(?:\.git|\.env(?:\..*)?|\.DS_Store|__pycache__)$|\.(?:old|bak|orig|zip|tgz|tmp|pyc)$",name):debris+=1
+                      if stale.search(name):bad+=1
+              print("PACKAGE_CHECK="+json.dumps({"active":path==active,"suspect_names":debris,"legacy_names":bad,"broken_links":missing}))
+              assert not bad and not missing
+          print("DEEP_HYGIENE_AUDIT=PASS")
           PYTRAFFIC
