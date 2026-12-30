@@ -8,7 +8,6 @@ import json
 import re
 import sys
 import time
-from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
@@ -18,7 +17,6 @@ LANGS = ("es", "en", "fr", "de")
 URLS = {"pt": ROOT + "/api/catalogo?lang=pt-PT",
         **{l: ROOT + "/api/catalogo?lang=" + l for l in LANGS},
         "sitemap": ROOT + "/sitemap-search.xml"}
-ROUTE = re.compile(r"/(?:(pt|es|en|fr|de)/)?produto/([0-9]+(?:-[0-9]+)?)/?\Z")
 PID = re.compile(r"[0-9]+(?:-[0-9]+)?\Z")
 # Approved quotas in the shop's vivelavita-selection.json, blob def13cbb.
 QUOTAS = {"estimuladores":92,"lingerie":50,"anal":40,"masturbadores":25,
@@ -89,20 +87,16 @@ def assess(docs, now):
     ns="{http://www.sitemaps.org/schemas/sitemap/0.9}"
     raw=docs["sitemap"];require(len(raw)<=MAX_BYTES and b"<!DOCTYPE" not in raw.upper())
     tree=ElementTree.fromstring(raw);require(tree.tag==ns+"urlset")
-    routes={l:set() for l in ("base","pt",*LANGS)}
+    editorial={"/inicio","/catalogo","/sobre","/afiliacao"}|{"/categoria/"+s for s in inventory}
+    expected={ROOT+"/guias"+end for end in ("","/primeira-compra","/materiais","/privacidade")}
+    for lang in ("pt",*LANGS):
+        prefix=ROOT+"/"+lang
+        expected.update(prefix+path for path in editorial)
+        expected.update(prefix+"/produto/"+pid for pid in actual[lang])
     urls=tree.findall(ns+"url")
     require(all(len(row.findall(ns+"loc"))==1 for row in urls))
     locs=tree.findall(ns+"url/"+ns+"loc")
-    require(len({loc.text for loc in locs})==len(locs))
-    for loc in locs:
-        u=urlsplit(loc.text or "")
-        require(u.scheme=="https" and u.netloc=="sevelora.eu" and not u.query and not u.fragment)
-        match=ROUTE.fullmatch(u.path)
-        if not match:
-            require("/produto/" not in u.path)
-            continue
-        lang=match[1] or "base";pid=match[2];require(pid not in routes[lang]);routes[lang].add(pid)
-    require(not routes["base"] and all(routes[l]==actual[l] for l in ("pt",*LANGS)))
+    require(len(urls)==len(locs)==len(expected) and {loc.text for loc in locs}==expected)
     fresh=not pt["stale"] and observed.astimezone(LISBON).date()==now.astimezone(LISBON).date()
     gaps={l:len(sets["pt"]-actual[l]) for l in LANGS}
     full=fresh and not vacancies and not any(gaps.values())

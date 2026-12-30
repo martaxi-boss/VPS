@@ -266,6 +266,17 @@ jobs:
           ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$RUNNER_TEMP/kh"
           test "$(ssh-keygen -lf "$RUNNER_TEMP/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15)
+          # Wait on the runner before staging or locking. Both timers run at :00.
+          seconds=$(( $(date -u +%s) % 3600 ))
+          if (( seconds < 300 || seconds >= 3120 )); then
+            delay=$(( (3900 - seconds) % 3600 ))
+            echo "WAIT_OUTSIDE_TIMER_MARGIN_SECONDS=$delay"
+            sleep "$delay"
+          fi
+          test "$(gh api repos/martaxi-boss/Sexshop/branches/main --jq 'select(.protected) | .commit.sha')" = "$(jq -er .source_commit qa/sevelora/release-approval.json)"
+          if test "$PREVIEW_ONLY" = "false"; then
+            test "$(gh api repos/martaxi-boss/VPS/branches/main --jq 'select(.protected) | .commit.sha')" = "$GITHUB_SHA"
+          fi
           stage="/srv/projects/Sexshop/.incoming/seo-geo-$GITHUB_RUN_ID"
           sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 "umask 077; mkdir '$stage'"
           sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/publish/"* ubuntu@146.59.145.3:"$stage/"

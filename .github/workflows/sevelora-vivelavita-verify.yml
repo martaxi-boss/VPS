@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: sevelora-vivelavita-migration
+  group: ${{ github.event_name == 'pull_request' && format('sevelora-public-qa-{0}', github.event.number) || 'sevelora-vivelavita-migration' }}
   cancel-in-progress: false
 jobs:
   verify:
@@ -127,7 +127,7 @@ jobs:
           assert all(urlsplit(u).scheme=='https' and urlsplit(u).netloc=='sevelora.eu' and not urlsplit(u).query for u in urls)
           class Audit(HTMLParser):
               def __init__(self):
-                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0;self.in_ld=False;self.ld_text='';self.schemas=[];self.invalid_ld=0;self.alts={};self.duplicate_alts=0;self.lang='';self.affiliate=[]
+                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0;self.in_ld=False;self.ld_text='';self.schemas=[];self.invalid_ld=0;self.alts={};self.duplicate_alts=0;self.lang='';self.affiliate=[];self.related=[];self.comparing=False
               def handle_starttag(self,tag,attrs):
                   a=dict(attrs)
                   if tag=='meta':
@@ -139,10 +139,13 @@ jobs:
                       label=a['hreflang'].lower();self.duplicate_alts+=int(label in self.alts);self.alts[label]=norm(a.get('href',''))
                   elif tag=='a' and (urlsplit(a.get('href','')).hostname=='www.vivelavita.com' or 'sponsored' in a.get('rel','').split()):
                       self.affiliate.append((a.get('href',''),a.get('rel','')))
+                  elif tag=='section' and 'buying-notes' in a.get('class','').split():self.comparing=True
+                  elif tag=='a' and self.comparing and '/produto/' in a.get('href',''):self.related.append(a['href'])
                   elif tag=='h1':self.h1+=1
                   elif tag=='title':self.in_title=True
                   elif tag=='script' and a.get('type')=='application/ld+json':self.ld+=1;self.in_ld=True;self.ld_text=''
               def handle_endtag(self,tag):
+                  if tag=='section':self.comparing=False
                   if tag=='title':self.in_title=False
                   if tag=='script' and self.in_ld:
                       self.in_ld=False
@@ -167,6 +170,15 @@ jobs:
                   prefix=urlsplit(u).path.split('/')[1] if urlsplit(u).path else ''
                   language_ok=prefix not in locales or a.lang==locales[prefix][0]
                   href_ok=not a.duplicate_alts and (not international or a.alts==(cluster or {}))
+                  if not legacy and '/produto/' in u:
+                      lang=locales[prefix][0]
+                      items=api_snapshot[lang]
+                      pid=u.rsplit('/',1)[1]
+                      options={base+'/'+prefix+'/produto/'+i for i,p in items.items()
+                               if i!=pid and p['inStock'] and p['categories']==items[pid]['categories']
+                               and p.get('contentLanguage','pt-PT')==lang}
+                      actual={base+h for h in a.related}
+                      assert len(actual)==len(a.related)==min(3,len(options)) and actual<=options and actual<=expected_urls
                   product_url_ok=all(norm(d.get('url',''))==norm(u) for d in a.schemas if isinstance(d,dict) and d.get('@type')=='Product')
                   product_links_ok='/produto/' not in u or (bool(a.affiliate) and all(valid_link(h,r) for h,r in a.affiliate))
                   return {'url':u,'http':code,'language_ok':language_ok,'hreflang_ok':href_ok,'product_url_ok':product_url_ok,'product_links_ok':product_links_ok,'redirect':norm(final)!=norm(u),'canonical':len(a.canon)==1 and norm(a.canon[0])==norm(u),'noindex':'noindex' in (a.meta.get('robots','')+' '+hdr).lower(),'title':a.title.strip(),'description':a.meta.get('description','').strip(),'h1':a.h1,'ld':a.ld,'og_image':a.meta.get('og:image')==base+'/share-image','og_url':norm(a.meta.get('og:url',''))==norm(u),'hsts':hsts,'invalid_ld':a.invalid_ld,'breadcrumb':any(isinstance(d,dict) and d.get('@type')=='BreadcrumbList' for d in a.schemas),'product_schema':sum(isinstance(d,dict) and d.get('@type')=='Product' for d in a.schemas),'invalid_product':sum(isinstance(d,dict) and d.get('@type')=='Product' and (d.get('hasAdultConsideration')!='https://schema.org/SexualContentConsideration' or d.get('offers',{}).get('seller',{}).get('name')!='ViveLaVita' or d.get('offers',{}).get('priceCurrency')!='EUR') for d in a.schemas)}
@@ -204,6 +216,7 @@ jobs:
           if not legacy:
               assert homepage.alts==expected_clusters[home_url]
               print('ADAPTIVE_CANONICAL=PASS language='+homepage.lang)
+              print('RELATED_PRODUCTS_CHECKED='+str(sum('/produto/' in x['url'] for x in ok)))
           assert len(ok)==len(urls) and all(x['description'] and x['h1']==1 and x['ld']>0 and x['invalid_ld']==0 and x['og_image'] and x['og_url'] and x['hsts'] and x['invalid_product']==0 for x in ok),'SEO completeness failed'
           # The adaptive original and its explicitly localized landing pages may share
           # metadata in the same language. Never allow duplicates across different content.
