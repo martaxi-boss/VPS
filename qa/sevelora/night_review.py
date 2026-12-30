@@ -259,7 +259,11 @@ def canary(catalog,overlay):
     rows={p["id"]:p for p in catalog["products"]}
     sitemap=ET.fromstring(get("/sitemap-search.xml"))
     locs=[e.text for e in sitemap.iter() if e.tag.endswith("}loc")]
-    need(len(locs)==len(set(locs))==79+6*len(rows)-len(overlay["reviewRequired"]),"SITEMAP_COUNT")
+    categories={slug for p in rows.values() for slug in p["categories"]}
+    fixed=4+(1+len(LANGS))*(4+len(categories))
+    total=fixed+(1+len(LANGS))*len(rows)-len(overlay["reviewRequired"])
+    need(len(locs)==len(set(locs))==total,"SITEMAP_COUNT")
+    need(not any(v.startswith("https://sevelora.eu/produto/") for v in locs),"SITEMAP_ALIAS")
     for l in ("pt-PT",*LANGS):
         d=json.loads(get("/api/catalogo?lang="+l))
         need(d["updatedAt"]==catalog["updatedAt"] and len(d["products"])==len(rows)

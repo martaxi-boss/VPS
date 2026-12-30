@@ -33,8 +33,9 @@
           "/api/"
         ],
         "googlebot_samples": [
-          "/",
-          "/catalogo",
+          "/pt/catalogo",
+          "/guias",
+          "/guias/materiais",
           "/pt/inicio",
           "/es/inicio",
           "/fr/inicio",
@@ -44,16 +45,6 @@
       },
       "pagination": {
         "paths": [
-          "/catalogo",
-          "/categoria/estimuladores",
-          "/categoria/anal",
-          "/categoria/masturbadores",
-          "/categoria/aneis",
-          "/categoria/casais",
-          "/categoria/bem-estar",
-          "/categoria/massagem",
-          "/categoria/feromonas",
-          "/categoria/lingerie",
           "/pt/catalogo",
           "/pt/categoria/estimuladores",
           "/pt/categoria/anal",
@@ -141,7 +132,6 @@
         "public_paths": [
           "/",
           "/catalogo",
-          "/guias",
           "/sobre",
           "/afiliacao"
         ],

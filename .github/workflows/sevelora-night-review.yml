@@ -28,7 +28,7 @@ jobs:
       - name: Validar contrato independente e fontes
         run: |
           set -euo pipefail
-          echo 'e79755345daa6e04dcabf3a2893fe3e21adc39290e13885e69836ef2994254d3  qa/sevelora/night_review.py' | sha256sum --check --strict
+          echo '44f16e008b53cc983a8f6d11631c15a074261524697c6bfd09eef5430a5b6791  qa/sevelora/night_review.py' | sha256sum --check --strict
           echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
           echo 'e06ba639a47b72987f1454991f78502267c00ed74aa6b399b0b16c4e5e8ba1ac  .review-core/growth_engine/catalog_review.py' | sha256sum --check --strict
           python3 -I -B - <<'PYTHON'
@@ -58,7 +58,7 @@ jobs:
       - name: Validar contrato independente e fontes
         run: |
           set -euo pipefail
-          echo 'e79755345daa6e04dcabf3a2893fe3e21adc39290e13885e69836ef2994254d3  qa/sevelora/night_review.py' | sha256sum --check --strict
+          echo '44f16e008b53cc983a8f6d11631c15a074261524697c6bfd09eef5430a5b6791  qa/sevelora/night_review.py' | sha256sum --check --strict
           echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
           echo 'e06ba639a47b72987f1454991f78502267c00ed74aa6b399b0b16c4e5e8ba1ac  .review-core/growth_engine/catalog_review.py' | sha256sum --check --strict
           python3 -I -B - <<'PYTHON'

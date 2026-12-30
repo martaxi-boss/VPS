@@ -117,3 +117,16 @@ ativa. Revalidar a geração atual em cópia isolada e confirmar que o ensaio
 sem histórico não reativa a funcionalidade. Preservar os dados e os preços
 atuais. Qualquer revogação editorial também exige retirar a decisão e
 revalidar o texto publicado e a fila da mesma geração.
+
+## Consolidação dos endereços de pesquisa
+
+O mapa contém as cinco rotas explícitas de cada página aprovada, a página
+dos guias e três guias individuais. Uma ficha pendente perde apenas as
+variantes sem aprovação. Os endereços adaptativos conservam o acesso e
+apontam para o idioma apresentado. O destino de x-default é o português.
+
+Na primeira publicação deste formato, a versão anterior à correção de
+Casais passa por renomeação para infra/.pre-midnight-rollback-20261230,
+em reserva privada. Mantê-la juntamente com .selector-recovery-20261230
+até verificar o primeiro ciclo normal após a reposição. O rollback da
+aplicação continua a ser a versão imediatamente anterior à publicação.

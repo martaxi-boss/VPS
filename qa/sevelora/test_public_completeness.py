@@ -15,12 +15,14 @@ def fixture(n=300,pending=0,stamp="2026-12-28T00:00:01Z"):
     meta["replacementCount"]=0
     categories=[cname for cname,quota in c.QUOTAS.items() for _ in range(quota)]
     result={}
+    for path in ("/guias","/guias/primeira-compra","/guias/materiais","/guias/privacidade"):add(path)
     for lang in ("pt",*c.LANGS):
+        for path in ("inicio","catalogo","sobre","afiliacao"):add("/"+lang+"/"+path)
+        for slug in sorted(set(categories[:n])):add("/"+lang+"/categoria/"+slug)
         out=[]
         for i,pid in enumerate(ids):
             p={"id":pid,"selectionSlot":pid,"categories":[categories[i]],"price":12,"currency":"EUR","inStock":True}
-            if lang=="pt":add("/produto/"+pid)
-            elif i<n-pending:p["contentLanguage"]=lang
+            if lang!="pt" and i<n-pending:p["contentLanguage"]=lang
             if lang=="pt" or "contentLanguage" in p:add("/"+lang+"/produto/"+pid)
             out.append(p)
         result[lang]={**meta,"products":out}
@@ -30,6 +32,12 @@ def fixture(n=300,pending=0,stamp="2026-12-28T00:00:01Z"):
 class Coverage(unittest.TestCase):
     def test_complete(self):
         r=c.assess(fixture(),NOW);self.assertEqual((r["state"],r["pending_pairs"]),("complete",0))
+        self.assertEqual(r["sitemap_urls"],1569)
+    def test_same_size_alias_or_missing_guide_fails(self):
+        for path in (b"/guias/materiais",b"/pt/catalogo",b"/en/categoria/aneis",b"/pt/produto/10000"):
+            d=fixture()
+            d["sitemap"]=d["sitemap"].replace(path+b"<",b"/produto/10000<")
+            with self.assertRaises(ValueError):c.assess(d,NOW)
     def test_actual_category_quota_and_slot_identity(self):
         d=fixture(298)
         for l in ("pt",*c.LANGS):d[l]["products"][0]["categories"]=["casais"]
