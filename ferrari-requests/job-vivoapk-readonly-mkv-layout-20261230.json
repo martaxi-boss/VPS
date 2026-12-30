@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-readonly-mkv-layout-20261230",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c','import datetime,hashlib,json,os,re,stat,subprocess\\nfrom pathlib import Path\\nR=Path(\\'/srv/projects/Vivoapk\\')\\nP=R/\\'private\\'\\nN=R/\\'connector-native/vivoapk\\'\\nH=\\'915ef36ec5ae4ec0842a0dea8c82f4ebece2539040eb6298caed84114486f2b0\\'\\nout={\\'scope\\':\\'VivoAPK subtitle order and language counters on matching durations, read only\\',\\'source\\':\\'67d0f24fd4fca4c3eb8dd0570fe667c16289a495\\',\\'native_tree\\':\\'46c5fc995802043bee29d09a6099925a2f75fe5f\\',\\'active_sha256\\':H,\\'checks\\':{},\\'metrics\\':{},\\'findings\\':{}}\\ndef run(a,t=15): return subprocess.run(a,capture_output=True,text=True,timeout=t,cwd=\\'/tmp\\')\\ndef digest(p):\\n    with p.open(\\'rb\\') as f: return hashlib.file_digest(f,\\'sha256\\').hexdigest()\\ndef ck(k,fn):\\n    try: out[\\'checks\\'][k]=bool(fn())\\n    except Exception: out[\\'checks\\'][k]=False\\ndef active(n): return run([\\'systemctl\\',\\'is-active\\',n],8).returncode==0\\ndef proc():\\n    p=run([\\'systemctl\\',\\'show\\',\\'vivoapk-bridge.service\\',\\'-p\\',\\'MainPID\\',\\'--value\\'],8)\\n    pid=p.stdout.strip()\\n    return p.returncode==0 and pid.isdigit() and int(pid)>0 and N.is_file() and not N.is_symlink() and Path(\\'/proc/\\'+pid+\\'/exe\\').resolve()==N and digest(N)==digest(Path(\\'/proc/\\'+pid+\\'/exe\\'))==H\\nck(\\'active_binary_exact\\',proc)\\ndef order():\\n    q=\"\"\"WITH samples AS (SELECT a.version_id, (a.analysis->>\\'duration\\')::bigint/1000000 AS ms, a.analysis as av\\n      FROM media_analyses a WHERE (a.analysis->>\\'duration\\')::bigint/1000000000 BETWEEN 4805 AND 4806 AND a.analysis->>\\'format\\' LIKE \\'matroska%\\' LIMIT 2)\\n    SELECT json_build_object(\\'readonly\\',current_setting(\\'transaction_read_only\\')=\\'on\\',\\n      \\'trailing_png\\',(SELECT count(*) FROM media_analyses WHERE analysis->>\\'format\\' LIKE \\'matroska%\\' AND analysis->\\'streams\\'->-1->>\\'codec\\'=\\'png\\' AND coalesce(analysis->\\'streams\\'->-1->>\\'attachedPicture\\',\\'false\\')!=\\'true\\'),\\n      \\'items\\',coalesce(json_agg(t),\\'[]\\'::json)) FROM (\\n      SELECT a.ms,(SELECT json_agg(json_build_array(x->>\\'index\\',x->>\\'type\\',x->>\\'codec\\',x->>\\'codecTag\\',\\n               x->>\\'profile\\',x->>\\'width\\',x->>\\'height\\',x->>\\'pixelFormat\\',x->>\\'frameRate\\',x->>\\'timeBase\\',x->>\\'channels\\',x->>\\'attachedPicture\\',\\n               coalesce((m.extracted->\\'tracks\\'->>(x->>\\'index\\')) ILIKE \\'%uczes%\\',false),\\n               coalesce((m.extracted->\\'tracks\\'->>(x->>\\'index\\')) ILIKE \\'%aproxim%\\',false)) ORDER BY ord)\\n        FROM jsonb_array_elements(a.av->\\'streams\\') WITH ORDINALITY AS s(x,ord)\\n        WHERE x->>\\'type\\'!=\\'subtitle\\' OR x->>\\'language\\' IN (\\'pol\\',\\'por\\',\\'rum\\')) AS streams\\n      FROM samples a LEFT JOIN media_subtitles m ON m.version_id=a.version_id) t\"\"\"\\n    p=run([\\'runuser\\',\\'-u\\',\\'vivoapk\\',\\'--\\',\\'env\\',\\'PGOPTIONS=-c default_transaction_read_only=on -c search_path=vivoapk_native -c statement_timeout=12000\\',\\'psql\\',\\'-X\\',\\'-w\\',\\'-qAt\\',\\'-v\\',\\'ON_ERROR_STOP=1\\',\\'-h\\',\\'/var/run/postgresql\\',\\'-U\\',\\'vivoapk\\',\\'-d\\',\\'vivoapk\\',\\'-c\\',q],18)\\n    if p.returncode:return False\\n    d=json.loads(p.stdout)\\n    out[\\'metrics\\'][\\'order\\']=d\\n    return d[\\'readonly\\']\\nck(\\'track_order_readonly\\',order)\\nout[\\'timestamp_utc\\']=datetime.datetime.now(datetime.timezone.utc).isoformat()\\nout[\\'pass\\']=all(out[\\'checks\\'].values())\\nprint(json.dumps(out,separators=(\\',\\',\\':\\')),flush=True)\\nraise SystemExit(0 if out[\\'pass\\'] else 1)\\n'],capture_output=True,text=True,timeout=160)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 180000,
+          "idle_timeout_ms": 170000,
+          "limits": {
+            "output_bytes": 12000
+          }
+        }
+      }
+    }
+  ]
+}
