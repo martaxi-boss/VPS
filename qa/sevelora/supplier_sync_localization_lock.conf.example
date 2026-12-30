@@ -1,0 +1,5 @@
+# PROPOSTA NÃO INSTALADA. Não aplicar sem aprovação de bootstrap independente.
+# A unidade de tradução mantém User, Group, isolamento e credenciais.
+[Service]
+ExecStart=
+ExecStart=/usr/bin/flock --shared --no-fork --wait 15 /srv/projects/Sexshop/infra/.supplier-alignment.lock /usr/bin/python3 /srv/projects/Sexshop/.private/google-localization-runtime/sevelora-google-daily.py
