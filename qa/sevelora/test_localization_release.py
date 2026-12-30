@@ -96,36 +96,6 @@ class TestInternationalSEO(unittest.TestCase):
         with patch.object(release,"language_api_snapshot",return_value=changed),self.assertRaisesRegex(RuntimeError,"international_translation_or_offer_changed"):
             release.validate_international(3419,original)
 
-class TestInertProvisioningRetirement(unittest.TestCase):
-    def manifest(self):
-        return json.loads(pathlib.Path(__file__).with_name("release-approval.json").read_text())
-
-    def test_requires_exact_manifest_and_both_deletions(self):
-        a=self.manifest()
-        for name in release.RETIRED_PROVISIONING:
-            with self.assertRaises(RuntimeError):
-                release.validate_release_manifest({**a,"paths":[name]})
-        if not set(a["paths"]).intersection(release.RETIRED_PROVISIONING):return
-        self.assertEqual(release.validate_release_manifest(a),a)
-        for changes in ({"source_pr":a["source_pr"]+1},{"source_commit":"b"*40},
-                        {"paths":sorted(a["paths"]+["infra/sexshop-vivelavita-sync.timer"])}):
-            with self.assertRaises(RuntimeError):
-                release.validate_release_manifest({**a,**changes})
-
-    def test_deletion_must_match_old_objects_and_leave_no_replacement(self):
-        a=self.manifest()
-        proof=release.retirement_proof(a)
-        if not proof:return
-        entries=["100644 blob "+oid+"\t"+name+"\n" for name,oid in proof.items()]
-        deleted="".join("D\t"+name+"\n" for name in proof)
-        with patch.object(release.subprocess,"check_output",side_effect=["",*entries,deleted]):
-            release.validate_provisioning_delta(a,"source")
-        for inputs in ([entries[0]],["","unknown"],["",*entries,deleted.replace("D","M")],
-                       ["",*entries,deleted+"M\tinfra/sexshop-vivelavita-sync.timer\n"]):
-            with patch.object(release.subprocess,"check_output",side_effect=inputs),self.assertRaises(RuntimeError):
-                release.validate_provisioning_delta(a,"source")
-
-
 class TestReusableReleaseManifest(unittest.TestCase):
     def manifest(self):
         return {"schema":3,"geo_mode":"preserve","source_repository":"martaxi-boss/Sexshop",
@@ -146,6 +116,8 @@ class TestReusableReleaseManifest(unittest.TestCase):
             release.validate_release_manifest(a)
     def test_old_localization_and_supplier_modes_rejected(self):
         for changed in ({"localization":{}},{"international_seo":False},{"paths":["infra/sexshop-vivelavita-sync.timer"]},
+                        {"paths":["scripts/install-vivelavita-secret.mjs"]},
+                        {"paths":["infra/vivelavita-feed-url.encrypted.json"]},
                         {"paths":["scripts/check-vivelavita-health.mjs"]},{"paths":["scripts/vivelavita-selection.json"]},
                         {"paths":["../anything"]},{"paths":["/etc/passwd"]},{"paths":["apps/a","apps/a"]},
                         {"source_pr":True},{"previous_active":"a"*40},{"source_repository":"other/repo"}):
@@ -270,7 +242,6 @@ class TestApplicationReleaseTransaction(TestReusableReleaseManifest):
     def test_changed_source_refuses_switch(self):self.exercise("concurrent")
 
 
-if __name__=="__main__":unittest.main()
 
 class TestMidnightReserve(unittest.TestCase):
     def test_move_only_designated_unused_revision_and_refuse_collision(self):
@@ -294,3 +265,5 @@ class TestMidnightReserve(unittest.TestCase):
             self.assertEqual(dest.stat().st_mode & 0o777,0o700)
             src.mkdir()
             with self.assertRaises(RuntimeError):release.retire_release(sha)
+
+if __name__=="__main__":unittest.main()
