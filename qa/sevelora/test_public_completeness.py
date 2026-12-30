@@ -12,11 +12,13 @@ def fixture(n=300,pending=0,stamp="2026-12-28T00:00:01Z"):
     ids=[str(i+10000) for i in range(n)]
     meta={"merchantId":"vivelavita","feedId":"pt-top2000","stale":False,"updatedAt":stamp,
           "missingByCategory":{"casais":300-n} if n!=300 else {},"missingSlots":300-n}
+    meta["replacementCount"]=0
+    categories=[cname for cname,quota in c.QUOTAS.items() for _ in range(quota)]
     result={}
     for lang in ("pt",*c.LANGS):
         out=[]
         for i,pid in enumerate(ids):
-            p={"id":pid}
+            p={"id":pid,"selectionSlot":pid,"categories":[categories[i]],"price":12,"currency":"EUR","inStock":True}
             if lang=="pt":add("/produto/"+pid)
             elif i<n-pending:p["contentLanguage"]=lang
             if lang=="pt" or "contentLanguage" in p:add("/"+lang+"/produto/"+pid)
@@ -28,6 +30,35 @@ def fixture(n=300,pending=0,stamp="2026-12-28T00:00:01Z"):
 class Coverage(unittest.TestCase):
     def test_complete(self):
         r=c.assess(fixture(),NOW);self.assertEqual((r["state"],r["pending_pairs"]),("complete",0))
+    def test_actual_category_quota_and_slot_identity(self):
+        d=fixture(298)
+        for l in ("pt",*c.LANGS):d[l]["products"][0]["categories"]=["casais"]
+        with self.assertRaises(ValueError):c.assess(d,NOW)
+        d=fixture()
+        for l in ("pt",*c.LANGS):d[l]["products"][0]["selectionSlot"]="10001"
+        with self.assertRaises(ValueError):c.assess(d,NOW)
+    def test_replacement_and_offer_parity(self):
+        d=fixture()
+        for l in ("pt",*c.LANGS):
+            d[l]["products"][-1]["selectionSlot"]="80000"
+            d[l]["replacementCount"]=1
+        self.assertEqual(c.assess(d,NOW)["replacements_by_category"],{"casais":1})
+        d["es"]["products"][0]["price"]+=1
+        with self.assertRaises(ValueError):c.assess(d,NOW)
+        d=fixture()
+        for l in ("pt",*c.LANGS):d[l]["products"][0]["inStock"]=False
+        with self.assertRaises(ValueError):c.assess(d,NOW)
+    def test_mixed_totals_and_duplicates_outside_products(self):
+        d=fixture()
+        d["fr"]["replacementCount"]=1
+        with self.assertRaises(ValueError):c.assess(d,NOW)
+        d=fixture()
+        tree=ET.fromstring(d["sitemap"])
+        ns="{http://www.sitemaps.org/schemas/sitemap/0.9}"
+        for _ in range(2):
+            ET.SubElement(ET.SubElement(tree,ns+"url"),ns+"loc").text="https://sevelora.eu/pt/"
+        d["sitemap"]=ET.tostring(tree,encoding="utf-8")
+        with self.assertRaises(ValueError):c.assess(d,NOW)
     def test_fallback_not_counted(self):
         r=c.assess(fixture(299,14),NOW)
         self.assertEqual((r["state"],r["products"],r["pending_pairs"]),("incomplete",299,56))

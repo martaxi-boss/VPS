@@ -57,3 +57,9 @@ Both scheduled services take the same shared lock for their complete command.
 Use the exclusive lock for protected publication with at least five minutes of
 margin to both timers. Preserve the retained previous release and the older
 private stage until the next real supplier sync has been verified.
+
+The second supplier receipt in policy-release.json links the couples-game
+mapping to its immediately preceding selector release. Maintenance checks
+validate each merge, the file lists, browser and build results, completed
+VPS operations, both installed file hashes and the exact rollback pointer.
+This chain only applies to read-only checks of the historical application.

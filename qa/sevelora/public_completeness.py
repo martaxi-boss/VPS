@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
+from collections import Counter
 import json
 import re
 import sys
@@ -19,8 +20,10 @@ URLS = {"pt": ROOT + "/api/catalogo?lang=pt-PT",
         "sitemap": ROOT + "/sitemap-search.xml"}
 ROUTE = re.compile(r"/(?:(pt|es|en|fr|de)/)?produto/([0-9]+(?:-[0-9]+)?)/?\Z")
 PID = re.compile(r"[0-9]+(?:-[0-9]+)?\Z")
-CATEGORIES = {"casais", "anal", "estimuladores", "aneis", "lingerie", "masturbadores",
-              "feromonas", "bem-estar", "massagem"}
+# Approved quotas in the shop's vivelavita-selection.json, blob def13cbb.
+QUOTAS = {"estimuladores":92,"lingerie":50,"anal":40,"masturbadores":25,
+          "aneis":22,"bem-estar":22,"feromonas":15,"massagem":8,"casais":26}
+CATEGORIES = set(QUOTAS)
 MAX_BYTES = 16 * 1024 * 1024
 LISBON = ZoneInfo("Europe/Lisbon")
 
@@ -64,11 +67,34 @@ def assess(docs, now):
     cats=pt["missingByCategory"]
     require(isinstance(cats,dict) and set(cats)<=CATEGORIES and all(type(n) is int and n>=0 for n in cats.values()))
     require(type(pt["missingSlots"]) is int and pt["missingSlots"]==vacancies==sum(cats.values()))
+    require(sum(QUOTAS.values())==300)
+    slots=set();inventory=Counter();replacements=Counter();offers={}
+    for p in pt["products"]:
+        slot=p["selectionSlot"]
+        require(isinstance(slot,str) and PID.fullmatch(slot) and slot not in slots)
+        slots.add(slot)
+        require(isinstance(p["categories"],list) and len(p["categories"])==1)
+        category=p["categories"][0];require(category in QUOTAS)
+        inventory[category]+=1
+        if slot!=p["id"]:replacements[category]+=1
+        require(p["inStock"] is True and p["currency"]=="EUR" and type(p["price"]) in (int,float) and 0<p["price"]<=20000)
+        offers[p["id"]]={k:v for k,v in p.items() if k not in ("name","description","contentLanguage")}
+    require(all(inventory[k]+cats.get(k,0)==v for k,v in QUOTAS.items()))
+    require(type(pt["replacementCount"]) is int and pt["replacementCount"]==sum(replacements.values()))
+    for lang in LANGS:
+        require(all(docs[lang][k]==pt[k] for k in ("replacementCount","missingSlots","missingByCategory")))
+        for p in docs[lang]["products"]:
+            require(p.get("contentLanguage","pt-PT") in ("pt-PT",lang))
+            require({k:v for k,v in p.items() if k not in ("name","description","contentLanguage")}==offers[p["id"]])
     ns="{http://www.sitemaps.org/schemas/sitemap/0.9}"
     raw=docs["sitemap"];require(len(raw)<=MAX_BYTES and b"<!DOCTYPE" not in raw.upper())
     tree=ElementTree.fromstring(raw);require(tree.tag==ns+"urlset")
     routes={l:set() for l in ("base","pt",*LANGS)}
-    for loc in tree.findall(ns+"url/"+ns+"loc"):
+    urls=tree.findall(ns+"url")
+    require(all(len(row.findall(ns+"loc"))==1 for row in urls))
+    locs=tree.findall(ns+"url/"+ns+"loc")
+    require(len({loc.text for loc in locs})==len(locs))
+    for loc in locs:
         u=urlsplit(loc.text or "")
         require(u.scheme=="https" and u.netloc=="sevelora.eu" and not u.query and not u.fragment)
         match=ROUTE.fullmatch(u.path)
@@ -82,6 +108,8 @@ def assess(docs, now):
     full=fresh and not vacancies and not any(gaps.values())
     return {"state":"complete" if full else "incomplete","snapshot_utc":observed.astimezone(timezone.utc).isoformat(),
             "todays_snapshot":fresh,"products":len(sets["pt"]),"target":300,
+            "categories":dict(inventory),"replacements_by_category":dict(replacements),
+            "sitemap_urls":len(tree.findall(ns+"url/"+ns+"loc")),
             "vacancies_by_category":cats,"localized":{l:len(actual[l]) for l in LANGS},
             "pending_pairs":sum(gaps.values()),"missing_by_language":gaps,"public_sitemap_matches":True}
 
