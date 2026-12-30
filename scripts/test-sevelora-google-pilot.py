@@ -89,7 +89,7 @@ payload=wf.split("<<'PY'\n",1)[1].rsplit("\n          PY",1)[0]
 ast.parse(textwrap.dedent(payload))
 line=next(x.strip() for x in payload.splitlines() if x.strip().startswith("EXPECTED_RUNTIME="))
 expected=ast.literal_eval(line.split("=",1)[1])
-assert set(expected)==set(["sevelora-google-daily.py","sevelora-google-pilot.py","sevelora-google-promote.py","sevelora-google-review-proposals.py","sevelora-translation-integrity.py","sevelora_google_core/__init__.py","sevelora_google_core/content_localization.py","sevelora_google_core/language_policy.py"])
+assert set(expected)==set(["sevelora-google-returns.py","sevelora-google-daily.py","sevelora-google-pilot.py","sevelora-google-promote.py","sevelora-google-review-proposals.py","sevelora-translation-integrity.py","sevelora_google_core/__init__.py","sevelora_google_core/content_localization.py","sevelora_google_core/language_policy.py"])
 for n,want in expected.items():
     raw=(Path(__file__).parent/n).read_bytes()
     assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==want,n

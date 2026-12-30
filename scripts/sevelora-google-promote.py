@@ -12,6 +12,7 @@ def load(name,path):
     spec=importlib.util.spec_from_file_location(name,HERE/path)
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
+returns=load("returns","sevelora-google-returns.py")
 pilot=load("pilot","sevelora-google-pilot.py")
 guard=load("guard","sevelora-translation-integrity.py")
 PROFILE={"mode":"translated_overlay","source_language":"pt-PT","target_languages":["es","en","fr","de"],
@@ -103,6 +104,21 @@ def build(catalog,cache,review,previous=None,*,require_complete=True):
         prior=previous["entries"].get(pid,{}) if compatible else {}
         for lang in pilot.LANGS:
             decision=reviewed.get((pid,lang))
+            inputs=cache.get("entries",{}).get(pid,{}).get("translations",{}).get(lang,{})
+            if any("returnDecision" in inputs.get(f,{}) for f in pilot.FIELDS):
+                # These are previously published targets, not provider outputs.
+                # Independently recheck every decision on every run. Do not
+                # let previous-overlay reuse override withdrawal or a hold.
+                target=candidate(p,cache,lang)
+                if (compatible and [pid,lang] not in previous.get("reviewRequired",[])
+                        and p.get("inStock") is True and target and decision
+                        and decision.get("sourceHash")==corrected_hash
+                        and decision.get("rawSourceHash",corrected_hash)==raw_hash
+                        and decision.get("targetHash")==pair_hash(target)
+                        and decision.get("text",target)==target and accepted(q,target,lang)
+                        and all(inputs[f].get("returnDecision")==returns.fingerprint(decision) for f in pilot.FIELDS)):
+                    row["translations"][lang]=target;reused+=1;continue
+                pending.append([pid,lang]);continue
             if decision and decision.get("sourceHash")==corrected_hash and decision.get("rawSourceHash",raw_hash)==raw_hash:
                 original=candidate(p,cache,lang)
                 if original and decision.get("candidateHash")==pair_hash(original):
