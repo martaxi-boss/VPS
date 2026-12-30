@@ -119,6 +119,7 @@ print("SYNTHETIC_NIGHT_PASS 1160+32, 8 held, PT guard, replay, CMS roundtrip, co
 full=dict(review,approvals=copy.deepcopy(approvals))
 del full["approvals"][0]["text"]
 custom=full["approvals"][1]
+custom["legacyNote"]="a private historical annotation"
 custom["text"]=dict(name="Marca reviewed item",description="Marca: dimension 20 cm.")
 custom["targetHash"]=m.pair_hash(custom["text"])
 initial=m.build(cat,cache,full,require_complete=True)[0]
@@ -142,6 +143,7 @@ published=b.preview(d,core,stage,selection,b.make_batch(dict(snapshot=token,grou
 new_review=published["review"]
 proofs=new_review["returnProofs"]
 assert len(new_review["approvals"])==1200 and len(proofs)==64
+assert "legacyNote" not in repr(proofs) and "historical annotation" not in repr(proofs)
 assert all("text" not in p["metadata"] and "description" not in p["metadata"] for p in proofs)
 assert not published["queue"]["records"]
 assert not m.returns.valid_rows(m,archive,m.decisions(new_review),stamp+m.returns.TTL)

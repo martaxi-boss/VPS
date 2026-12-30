@@ -20,46 +20,52 @@ PID=re.compile(r"[0-9]+(?:-[0-9]+)?\Z")
 
 
 class Detached(dict):
-    """Metadata of an evicted approval. Insufficient to approve a candidate."""
-    def __init__(self,metadata,with_text):
-        super().__init__(metadata)
-        self.with_text=with_text
-
-    def original(self,text):
-        return dict(self,text=text) if self.with_text else dict(self)
+    """No target text. Only verifiable against a restored, marked pair."""
+    def __init__(self,proof):
+        super().__init__(proof["metadata"])
+        self.proof=proof
 
 
 def detach(decision):
-    # The target stays exclusively in the bounded expiring archive. Rebuild
-    # the exact decision only when the original target is available again.
-    meta={k:v for k,v in decision.items() if k!="text"}
-    allowed={"id","language","decision","reviewedFields","sourceHash","rawSourceHash",
-             "targetHash","candidateHash","reviewedBy","checks"}
-    if (set(meta)-allowed or type(meta.get("id")) is not str or not PID.fullmatch(meta["id"])
+    # Older approvals can contain additional annotations. Commit to the
+    # complete original, but never transfer annotations or text to a proof.
+    if isinstance(decision,Detached):return decision.proof
+    fields=("id","language","decision","reviewedFields","sourceHash","rawSourceHash",
+            "candidateHash","targetHash")
+    meta={k:decision[k] for k in fields if k in decision}
+    if (type(meta.get("id")) is not str or not PID.fullmatch(meta["id"])
             or not all(type(meta.get(k)) is str and HEX.fullmatch(meta[k])
                        for k in ("sourceHash","targetHash","candidateHash"))
-            or ("rawSourceHash" in meta and not HEX.fullmatch(meta["rawSourceHash"]))
-            or ("checks" in meta and meta["checks"]!=["meaning","language","facts"])
-            or ("reviewedBy" in meta and meta["reviewedBy"]!="delegated-semantic-review-v1")):
+            or ("rawSourceHash" in meta and not HEX.fullmatch(meta["rawSourceHash"]))):
         return None
-    return {"metadata":meta,"withText":decision.with_text if isinstance(decision,Detached) else "text" in decision}
+    proof={"metadata":meta,"approval":fingerprint(decision)}
+    return dict(proof,binding=fingerprint(proof))
 
 
 def proofs(review):
     items=review.get("returnProofs",[])
-    if not isinstance(items,list) or len(items)>MAX_PAIRS:raise ValueError("invalid_return_proofs")
+    # Up to one catalogue of active, restored decisions, plus at most one
+    # catalogue of dormant proofs. Each underlying private text has its own cap.
+    if not isinstance(items,list) or len(items)+len(review["approvals"])>2*MAX_PAIRS:
+        raise ValueError("invalid_return_proofs")
     for item in items:
-        if (type(item) is not dict or set(item)!={"metadata","withText"} or type(item["withText"]) is not bool
-                or type(item["metadata"]) is not dict or detach(item["metadata"]) is None
-                or "text" in item["metadata"]):
+        if (type(item) is not dict or set(item)!={"metadata","approval","binding"}
+                or type(item["approval"]) is not str or not HEX.fullmatch(item["approval"])
+                or type(item["metadata"]) is not dict
+                or item["binding"]!=fingerprint(dict(metadata=item["metadata"],approval=item["approval"]))):
             raise ValueError("invalid_return_proof")
-        yield Detached(item["metadata"],item["withText"])
+        expected=detach(item["metadata"])
+        if expected is None or expected["metadata"]!=item["metadata"]:
+            raise ValueError("invalid_return_metadata")
+        yield Detached(item)
 
 
 def fingerprint(decision,text=None):
     if isinstance(decision,Detached):
         if text is None:raise ValueError("target_required_for_detached_approval")
-        decision=decision.original(text)
+        # Callers separately recheck the published target digest against
+        # the frozen metadata, and the original fingerprint on both fields.
+        return decision.proof["approval"]
     raw=json.dumps(decision,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
     return hashlib.sha256(raw).hexdigest()
 
