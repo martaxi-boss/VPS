@@ -102,3 +102,22 @@ digital em ambos os campos, a origem, a marca e a aprovação. Estas provas
 não aprovam candidatos novos. Remover a prova invalida a recuperação.
 Mantêm-se os limites do arquivo de 90 dias, 1.200 pares e 16 MB. Se faltar
 evidência válida, usar o fluxo normal de tradução e revisão.
+
+## Comprovativo público de reserva
+
+Se o ambiente da revisão não conseguir abrir a montra, consultar pelo
+GitHub as execuções recentes de `sevelora-midnight-health.yml` na main
+protegida. A recolha das 00h05 de Lisboa pode demorar a iniciar. Ler apenas
+o resultado agregado `SEVELORA_PUBLIC_COMPLETENESS=` do job public concluído
+com sucesso. Confirmar o repositório, o SHA e o evento schedule de hoje.
+Exigir snapshot_utc de hoje em Lisboa, todays_snapshot e public_sitemap_matches
+verdadeiros, checked_utc de há menos de dez minutos e os totais por língua
+e categoria. Verificar sempre os campos pending_pairs, products e state.
+O sucesso da recolha por si só não comprova cobertura completa.
+
+Após uma publicação, aceitar apenas uma verificação pública posterior.
+A recolha por workflow_run segue o pedido integrado com sucesso. Confirmar
+a correspondência com a execução que acabou de publicar e a mesma geração
+do catálogo. Sem confirmação atual, comunicar a falha. Não reutilizar dados
+anteriores, repetir o pedido ao fornecedor ou publicar com base numa
+contagem. A revisão exige sempre o lote privado e as validações individuais.

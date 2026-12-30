@@ -6,6 +6,9 @@ on:
     branches: [main]
   schedule:
     - cron: '17 * * * *'
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-local-metrics.yml']
   push:
     branches: [main]
     paths: ['.github/workflows/sevelora-local-metrics.yml']
@@ -16,24 +19,32 @@ concurrency:
   group: sevelora-local-metrics
   cancel-in-progress: false
 jobs:
+  verify:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate immutable counter and tests without server access
+        shell: bash
+        run: &verify |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/source/scripts" "$RUNNER_TEMP/source/tests"
+          for file in scripts/sevelora_metrics.py scripts/install_sevelora_metrics.py tests/test_sevelora_metrics.py; do
+            curl -fsS --retry 2 --max-time 30 "https://raw.githubusercontent.com/martaxi-boss/Sexshop/466511a3f714fb483165cbda0ed03158f879e764/$file" -o "$RUNNER_TEMP/source/$file"
+          done
+          test "$(git hash-object "$RUNNER_TEMP/source/scripts/sevelora_metrics.py")" = 8f94a66d4252e0109d201799c02375cadb1806ad
+          test "$(git hash-object "$RUNNER_TEMP/source/scripts/install_sevelora_metrics.py")" = a53ef2be29767d7a8a1d4261b1de5376c31eec88
+          test "$(git hash-object "$RUNNER_TEMP/source/tests/test_sevelora_metrics.py")" = 30e74b01af2b564cde8e40e9d1148c9f0a8ea605
+          python3 -m unittest discover -s "$RUNNER_TEMP/source/tests" -p test_sevelora_metrics.py -v
   contador:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Fetch reviewed project scripts at fixed commit
         if: github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/source/scripts" "$RUNNER_TEMP/source/tests"
-          for file in scripts/sevelora_metrics.py scripts/install_sevelora_metrics.py tests/test_sevelora_metrics.py; do
-            curl -fsS --retry 2 --max-time 30 "https://raw.githubusercontent.com/martaxi-boss/Sexshop/cf0dd346ad465cf20a4f9ed7fc9a9a18db12a4d5/$file" -o "$RUNNER_TEMP/source/$file"
-          done
-          test "$(git hash-object "$RUNNER_TEMP/source/scripts/sevelora_metrics.py")" = 0570533ee0d6973889fba79c925121108a28b0ab
-          test "$(git hash-object "$RUNNER_TEMP/source/scripts/install_sevelora_metrics.py")" = a53ef2be29767d7a8a1d4261b1de5376c31eec88
-          test "$(git hash-object "$RUNNER_TEMP/source/tests/test_sevelora_metrics.py")" = cb7f6b77076a3988a47549e6e2f642f2ebf1674e
-          python3 -m unittest discover -s "$RUNNER_TEMP/source/tests" -p test_sevelora_metrics.py -v
+        run: *verify
       - name: Verify existing pinned SSH host
         shell: bash
         run: |
@@ -58,16 +69,76 @@ jobs:
           set -euo pipefail
           test -n "$SSHPASS"
           opts=(-o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20 -o ServerAliveInterval=15)
-          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'test -L /srv/projects/Sexshop/current && mkdir -p /srv/projects/Sexshop/.incoming/metrics'
-          sshpass -e scp "${opts[@]}" "$RUNNER_TEMP/source/scripts/sevelora_metrics.py" "$RUNNER_TEMP/source/scripts/install_sevelora_metrics.py" ubuntu@146.59.145.3:/srv/projects/Sexshop/.incoming/metrics/
-          sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'sudo -n bash -s' <<'REMOTE'
+          counter=$(base64 -w0 "$RUNNER_TEMP/source/scripts/sevelora_metrics.py")
+          installer=$(base64 -w0 "$RUNNER_TEMP/source/scripts/install_sevelora_metrics.py")
+          [[ "$counter" =~ ^[a-zA-Z0-9+/]+=*$ && "$installer" =~ ^[a-zA-Z0-9+/]+=*$ ]]
+          {
+            printf 'counter=%s\ninstaller=%s\n' "$counter" "$installer"
+            cat <<'REMOTE'
           set -euo pipefail
           ROOT=/srv/projects/Sexshop
           ACTIVE=$(readlink "$ROOT/current")
           LOWCOST=$(sha256sum /srv/projects/lowcost-europa/deploy/nginx/lowcost-europa.eu.conf | cut -d' ' -f1)
-          install -m 755 -o ubuntu -g ubuntu "$ROOT/.incoming/metrics/sevelora_metrics.py" "$ROOT/infra/sevelora_metrics.py"
-          install -m 755 -o ubuntu -g ubuntu "$ROOT/.incoming/metrics/install_sevelora_metrics.py" "$ROOT/infra/install_sevelora_metrics.py"
-          python3 "$ROOT/infra/install_sevelora_metrics.py"
+          python3 -I -B - "$counter" "$installer" <<'INSTALL_COUNTER'
+          from pathlib import Path
+          from datetime import datetime, timezone, timedelta
+          import base64, hashlib, json, os, pwd, stat, sys, tempfile
+          root=Path("/srv/projects/Sexshop")
+          infra=root/"infra"
+          incoming=root/".incoming/metrics"
+          assert __debug__ and infra.resolve()==infra and incoming.resolve()==incoming
+          assert incoming.is_dir() and not any(incoming.iterdir())
+          def oid(data):
+              return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\x00"+data).hexdigest()
+          old="0570533ee0d6973889fba79c925121108a28b0ab"
+          new="8f94a66d4252e0109d201799c02375cadb1806ad"
+          helper="a53ef2be29767d7a8a1d4261b1de5376c31eec88"
+          account=pwd.getpwnam("ubuntu")
+          counter=infra/"sevelora_metrics.py"
+          installer=infra/"install_sevelora_metrics.py"
+          pending={}
+          for path,src,expected,known in ((counter,sys.argv[1],new,{old,new}),(installer,sys.argv[2],helper,{helper})):
+              data=base64.b64decode(src,validate=True)
+              assert oid(data)==expected
+              if os.path.lexists(path):
+                  status=path.lstat()
+                  assert path.resolve()==path and stat.S_ISREG(status.st_mode) and status.st_nlink==1
+                  assert status.st_uid==account.pw_uid and not status.st_mode&0o022
+                  previous=path.read_bytes()
+                  assert oid(previous) in known
+                  if data==previous:continue
+              pending[path]=data
+          if counter in pending and counter.exists():
+              # A single closed interval. Never print raw requests or per-page details.
+              end=datetime.now(timezone.utc)-timedelta(seconds=10)
+              def aggregate(code,expected):
+                  assert oid(code)==expected
+                  ns={"__name__":"counter_test"}
+                  exec(compile(code,"verified_counter","exec"),ns)
+                  report=ns["summarize"](Path("/var/log/nginx"),now=end)
+                  return {key:report["totals"][key] for key in ("page_requests","direct_unknown","google","qa_requests")}
+              before=aggregate(counter.read_bytes(),old)
+              after=aggregate(pending[counter],new)
+              print("SAME_WINDOW_COUNTER="+json.dumps({"end":end.isoformat(),"days":7,"before":before,"after":after}))
+          for path,data in pending.items():
+              fd,tmp=tempfile.mkstemp(dir=infra,prefix=".counter-")
+              try:
+                  with os.fdopen(fd,"wb") as stream:
+                      stream.write(data)
+                      stream.flush()
+                      os.fchown(fd,account.pw_uid,account.pw_gid)
+                      os.fchmod(fd,0o755)
+                      os.fsync(fd)
+                  assert Path(tmp).read_bytes()==data
+                  os.replace(tmp,path)
+              finally:
+                  Path(tmp).unlink(missing_ok=True)
+          assert oid(counter.read_bytes())==new and oid(installer.read_bytes())==helper
+          assert not any(incoming.iterdir())
+          print("COUNTER_STAGING_EMPTY=PASS")
+          INSTALL_COUNTER
+          unset counter installer
+          python3 -I -B "$ROOT/infra/install_sevelora_metrics.py"
           # Nginx gracefully replaces its workers after reload; wait for the new log.
           for attempt in $(seq 1 10); do
             curl -fsS --retry 2 --max-time 20 --resolve sevelora.eu:443:127.0.0.1 -A 'SeveloraMetricsCheck/1.0' https://sevelora.eu/ -o /dev/null
@@ -87,6 +158,7 @@ jobs:
           systemctl is-active --quiet lowcost-europa.service
           echo PROJECT_ISOLATION=PASS
           REMOTE
+          } | sshpass -e ssh -T "${opts[@]}" ubuntu@146.59.145.3 'sudo -n bash -s'
       - name: Read sanitized private aggregate
         shell: bash
         env:
@@ -105,7 +177,7 @@ jobs:
           for file in "$ROOT/infra/sevelora_metrics.py" "$ROOT/infra/install_sevelora_metrics.py" "$ROOT/.local-metrics/recording-started.txt" /var/log/nginx/sevelora.access.log; do
             test -f "$file" && test ! -L "$file"
           done
-          test "$(git hash-object "$ROOT/infra/sevelora_metrics.py")" = 0570533ee0d6973889fba79c925121108a28b0ab
+          test "$(git hash-object "$ROOT/infra/sevelora_metrics.py")" = 8f94a66d4252e0109d201799c02375cadb1806ad
           test "$(git hash-object "$ROOT/infra/install_sevelora_metrics.py")" = a53ef2be29767d7a8a1d4261b1de5376c31eec88
           systemctl is-active --quiet sexshop.service
           systemctl is-active --quiet lowcost-europa.service
