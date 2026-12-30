@@ -112,8 +112,9 @@ def identical_stage(baseline,staged,t):
     for folder in (directory(baseline),directory(staged)):
         require({p.name for p in folder.iterdir()}=={"app","ops"},"unexpected_release_content")
     a,b=directory(baseline/"ops"),directory(staged/"ops")
-    required={OPS,"parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs",
+    required={"sync-vivelavita.mjs","parse-csv.mjs","vivelavita-selection.json","check-vivelavita-health.mjs",
               "vivelavita-selection-policy.mjs","sexshop-vivelavita-sync.timer"}
+    require(OPS in {"sync-vivelavita.mjs","vivelavita-selection-policy.mjs"},"unexpected_selector")
     require({p.name for p in a.iterdir()}=={p.name for p in b.iterdir()}==required,
             "unexpected_operations_inventory")
     for name in sorted(required):

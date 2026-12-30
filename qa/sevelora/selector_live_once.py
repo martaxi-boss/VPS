@@ -1,18 +1,19 @@
-"""Exact selector-only adapter. Called by the protected, pinned main workflow."""
+"""Exact policy-only adapter. Called by the protected, pinned main workflow."""
 import hashlib, json, os, pathlib, re, shutil, stat, subprocess, time
 from pathlib import Path
-BASE='8730d482994445b95c41a9851dc73a140ffbcb80'
-BACK='4a0d538a41944f3700067551fcc7f13dc636078f'
-HEAD='8d51fc8910c1f533ef57cc1f80aaf2f7f6057163'
-OLD='bdd1455c86af31d45e4dd703ef32394add8c9763'
-NEW='142057f7f39fea26ba87973c07e822e8b4d45e2f'
-OLD256='94f155747192f74f162bd617ea67c14aa221df9d7e7a5e174b875f48e6fb7bb4'
-NEW256='f1465b2c1099469f0dd621270eea4adc811430e5d8e755d023107f9c48c19b3d'
+BASE='0eea60bc552aa86cc0c03f44e5ffb47ae86ce3b6'
+BACK='8730d482994445b95c41a9851dc73a140ffbcb80'
+HEAD='533751f6a1865764cf10bf4d03718cea78fd681e'
+OLD='a20be267a0a30f51ac59aec06f00df7693106b60'
+NEW='27c3b48e473f07618c866dd7c0a1c7986db12798'
+OLD256='9320fe73fc22b97e94a2a30d72a2fe01fc72b1931a300692946354aae4f2ed65'
+NEW256='31002ac2410b0a47df9ebfb535f7b90aaa53c762655a287d6bc20be2d5b63eff'
 def digest(b):return hashlib.sha256(b).hexdigest()
 def blob(b):return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
 def need(x,name):
     if not x:raise ValueError(name)
 def promote(f,tx,policy,lock,release,proof,code):
+    f.OPS="vivelavita-selection-policy.mjs"
     root=lock.ROOT
     need(os.geteuid()==0 and root==Path('/srv/projects/Sexshop') and root.resolve()==root,'scope')
     os.umask(0o077)
@@ -32,19 +33,34 @@ def promote(f,tx,policy,lock,release,proof,code):
     release.verify_release_ops(old/'ops',old/'ops')
     target=proof['source_main']
     need(target==APPROVED_SHA and proof['source_pr_head']==HEAD,'approval_scope')
-    plan=dict(schema=1,kind="supplier-selector-only",repository="martaxi-boss/Sexshop",baseline=BASE,previous_rollback=BACK,
-              source_commit=target,pr_head=HEAD,source_pr=15,before_blob=OLD,after_blob=NEW,paths=list(policy.PATHS),
-              provider_requests_extra=0,change_timer=False,change_overlay=False,change_selection_policy=False)
+    plan=dict(schema=1,kind="supplier-policy-only",repository="martaxi-boss/Sexshop",baseline=BASE,previous_rollback=BACK,
+              source_commit=target,pr_head=HEAD,source_pr=16,before_blob=OLD,after_blob=NEW,paths=list(policy.POLICY_PATHS),
+              provider_requests_extra=0,change_timer=False,change_overlay=False,change_selection_policy=True)
     proof.update(live=BASE,live_rollback=BACK,live_sync_blob=blob(before),new_sync_blob=blob(code))
-    policy.validate_plan(plan,proof)
+    policy.validate_plan(plan,proof,policy_only=True)
     record=json.dumps([plan,proof],sort_keys=True).encode()
     ticket_id=digest(record)
     parent=f.directory(root/'.incoming')
     stage=parent/('selector-'+ticket_id)
     need(not os.path.lexists(stage) and not os.path.lexists(root/'infra/.supplier-selector-transaction.json'),'existing_stage')
     need(not os.path.lexists(root/'releases'/target),'duplicate_target')
-    # Identical application bytes. The already running web process remains on those
-    # bytes in the retained rollback tree. No restart, no new feed, no web deploy.
+    # Do not retire a directory still serving web traffic. If the previous
+    # supplier-only operation left the web process on the older copy, move
+    # the service onto the byte-identical current app before the swap.
+    older=root/'releases'/BACK
+    if not release.no_consumers(older):
+        with lock.exclusive(me.lock,s['lock']):
+            need(protected(me.lock) and release.read_release_pointers()==(BASE,BACK),'stale_baseline')
+            active_pid=lock.run(['systemctl','show','sexshop.service','-p','MainPID','--value'])
+            need(active_pid.isdigit() and int(active_pid)>1 and
+                 Path('/proc',active_pid,'cwd').resolve().is_relative_to(older/'app'),'older_in_use')
+            need(f.tree_digest(older/'app')==f.tree_digest(old/'app'),'different_application')
+            initial_web=release.language_api_snapshot(3418)
+            release.run('systemctl','restart','sexshop.service')
+            release.ready(3418);release.direct_listener(3418)
+            need(release.language_api_snapshot(3418)==initial_web and release.language_api_snapshot(3418,True)==initial_web,'baseline_web')
+            print("SELECTOR_WEB_BASELINE_REALIGNED",flush=True)
+    need(release.no_consumers(older),'retired_tree_in_use')
     app=f.tree_digest(old/'app')
     pid=lock.run(['systemctl','show','sexshop.service','-p','MainPID','--value'])
     need(pid.isdigit() and int(pid)>1,'service_pid')
@@ -72,7 +88,7 @@ def promote(f,tx,policy,lock,release,proof,code):
         return release.language_api_snapshot(3418,True)==snap and release.language_api_snapshot(3418)==snap
     def approval(marker,ticket):
         return (ticket==t and marker==stage/'approval.json' and marker.stat().st_uid==0
-                and f.regular(marker).read_bytes()==record and policy.validate_plan(plan,proof))
+                and f.regular(marker).read_bytes()==record and policy.validate_plan(plan,proof,policy_only=True))
     def verified_stage(a,b,ticket):
         return f.identical_stage(a,b,ticket) and f.fingerprint(b/'ops'/f.OPS)==NEW256
     need(shutil.disk_usage(parent).free>512*1024*1024,'insufficient_space')
