@@ -69,6 +69,9 @@ jobs:
           print('SEVELORA_PORTUGAL_PROFILE=PASS')
           print('REUSABLE_INTERNATIONAL_APPROVAL=PASS schema='+str(a['schema']))
           PY
+          # Fail if the paired read-only workflow stops sharing the application lock.
+          grep -Fxq '  group: sevelora-core-seo-public' .github/workflows/sevelora-core-seo.yml
+          grep -Fxq '  queue: max' .github/workflows/sevelora-core-seo.yml
           python3 -m unittest discover -s .seo-core/tests -p 'test_*.py'
           python3 -m unittest discover -s qa/sevelora -p 'test_localization_release.py'
           a=qa/sevelora/release-approval.json
@@ -207,6 +210,12 @@ jobs:
   deploy:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && needs.certify.outputs.preview_needed == 'true')
     needs: certify
+    # A full Core crawl must never span a live application restart. Preview
+    # only touches loopback, and the supplier and review timers are independent.
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'sevelora-core-seo-public' || format('sevelora-preview-{0}', github.run_id) }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:

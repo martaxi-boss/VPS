@@ -31,7 +31,7 @@ jobs:
           main=$(gh api "$repo/branches/main" --jq 'select(.protected) | .commit.sha')
           [[ "$main" =~ ^[0-9a-f]{40}$ ]]
           # A new batch needs reviewed PR numbers in this exact workflow.
-          # An empty batch checks and retires only the current maintenance PR.
+          # Leave this empty when only the current maintenance branch is in scope.
           prs=()
           if test "$GITHUB_EVENT_NAME" = push; then
             test "$GITHUB_SHA" = "$main"
