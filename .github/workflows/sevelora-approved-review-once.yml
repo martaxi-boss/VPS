@@ -1,0 +1,90 @@
+name: Sevelora - publicar exclusivamente as 56 traduções revistas
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-approved-review-once.yml', 'scripts/sevelora-approved-batch.py', 'scripts/test-sevelora-approved-batch.py']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-approved-review-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('sevelora-check-{0}', github.event.number) || 'sevelora-vivelavita-migration' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validar fontes fixas e ensaiar sem rede
+        run: |
+          set -euo pipefail
+          echo '549a94b5406f905b704fcb8db95371e67c153768015730d2143609b46810ee76  scripts/sevelora-approved-batch.py' | sha256sum --check --strict
+          echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
+          python3 -B scripts/test-sevelora-approved-batch.py
+          python3 -B scripts/test-sevelora-google-interlock-bootstrap.py
+  apply:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'martaxi-boss' && github.triggering_actor == 'martaxi-boss' && github.repository == 'martaxi-boss/VPS' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Verificar merge na main protegida e janela operacional
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(date -u +%F)" = 2026-12-30
+          test "$(date -u +%H)" -lt 23
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha==$sha'
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -e --arg sha "$GITHUB_SHA" '[.[]|select(.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.repo.full_name=="martaxi-boss/VPS" and .user.login=="martaxi-boss")]|length==1'
+      - name: Preparar apenas a operação aprovada e verificar o servidor
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-fixed"
+          mkdir -m 700 "$dir"
+          echo '549a94b5406f905b704fcb8db95371e67c153768015730d2143609b46810ee76  scripts/sevelora-approved-batch.py' | sha256sum --check --strict
+          echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
+          cat scripts/sevelora-approved-batch.py > "$dir/program.py"
+          python3 - <<'PY' >> "$dir/program.py"
+          import pathlib
+          print("import types")
+          print("protection=types.ModuleType('protection')")
+          print("exec(compile("+repr(pathlib.Path("scripts/sevelora-google-interlock-bootstrap.py").read_text())+",'protection','exec'),protection.__dict__)")
+          PY
+          cat >> "$dir/program.py" <<'PY'
+          try:
+              run_batch(protection)
+          except BaseException as e:
+              for err in (e,e.__cause__):
+                  if isinstance(err,(Refused,protection.Refused)) and re.fullmatch("[A-Z_]{1,60}",str(err)):
+                      print("REFUSED_"+str(err),flush=True)
+              print("REVIEW_FAILED_"+type(e).__name__+"_"+str(__import__("traceback").extract_tb(e.__traceback__)[-1].lineno),flush=True)
+              sys.exit(1)
+          PY
+          python3 -m py_compile "$dir/program.py"
+          if ! command -v sshpass >/dev/null; then sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 update -qq; sudo apt-get install -y -qq sshpass >/dev/null; fi
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$dir/kh"
+          test "$(ssh-keygen -lf "$dir/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+      - name: Executar uma vez e emitir só o recibo permitido
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-fixed"
+          test -n "$SSHPASS"
+          test "$(date -u +%F)" = 2026-12-30
+          test "$(date -u +%H)" -lt 23
+          status=0
+          sshpass -e ssh -T -o ConnectTimeout=15 -o RequestTTY=no -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n /usr/bin/python3 -I -B -' < "$dir/program.py" > "$dir/result" 2>/dev/null || status=$?
+          grep -Ex 'REVIEW_PUBLISHED_56_PRESERVED_1104_PENDING_32_SITEMAP_1835|REFUSED_[A-Z_]{1,60}|REVIEW_FAILED_[A-Za-z]{1,40}_[0-9]{1,5}' "$dir/result" || { echo 'NO_VERIFIED_RECEIPT'; exit 1; }
+          test "$status" = 0
