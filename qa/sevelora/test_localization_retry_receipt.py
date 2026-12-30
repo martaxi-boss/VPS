@@ -158,5 +158,33 @@ class Receipt(unittest.TestCase):
                          {"state":"inconclusive","reason":"selected_unit_properties_unavailable_or_invalid"})
 
 
+SYNC=types.ModuleType("offline_sync_history")
+snippet=re.search(r"(?ms)^ +python3 - \"\$ROOT\" <<'PYSYNC'\n(.*?)^ +PYSYNC$",TEXT)
+exec(compile(textwrap.dedent(snippet.group(1)), "synthetic_sync_history", "exec"),SYNC.__dict__)
+
+class SyncHistory(unittest.TestCase):
+    def setUp(self):
+        self.row=dict(status="updated",added=8,removed=8,products=298,replacementCount=38,
+                      sourceProducts=2000,missingSlots=2,missingByCategory={"casais":2},
+                      updatedAt="2026-06-29T23:00:01.626Z",private="must-not-leak")
+        self.doc={**self.row,"products":[{}]*298}
+    def test_receipt_separates_new_and_retained(self):
+        row={**self.row,"allocation":{"filledByReturningOriginal":1,"private":"secret"}}
+        result=SYNC.extract(["not a record",json.dumps(row)],self.doc)
+        self.assertEqual(result["state"],"matches_catalogue")
+        r=result["receipts"][0]
+        self.assertEqual((r["added"],r["removed"],r["replacementCount"],r["filledByReturningOriginal"]),(8,8,38,1))
+        self.assertEqual(r["lisbon"],"2026-06-30T00:00:01+01:00")
+        self.assertNotIn("private",json.dumps(result))
+    def test_different_snapshot_or_history_gap(self):
+        raw=json.dumps(self.row)
+        self.assertEqual(SYNC.extract([raw],{**self.doc,"replacementCount":5})["state"],"different_snapshot")
+        old={**self.row,"products":299,"missingSlots":1,"missingByCategory":{"casais":1}}
+        self.assertEqual(SYNC.extract([json.dumps(old),raw],self.doc)["state"],"history_gap")
+    def test_unknown_text_never_reported(self):
+        for changes in ({"added":True},{"added":"secret"},{"removed":-1},{"missingByCategory":{"secret":2}},
+                        {"updatedAt":"secret"},{"sourceProducts":2001}):
+            self.assertEqual(SYNC.extract([json.dumps({**self.row,**changes})],self.doc),{"state":"unavailable"})
+
 if __name__=="__main__":
     unittest.main()
