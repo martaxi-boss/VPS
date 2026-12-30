@@ -32,17 +32,25 @@ jobs:
           ref: 8730d482994445b95c41a9851dc73a140ffbcb80
           path: fixture-shop-baseline
           persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: martaxi-boss/Sexshop
+          ref: 558019d9835b8d2438658516f3bf2d7fc0e1b037
+          path: fixture-shop-active
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '26'
+      - name: Verify the deployed selector including both exact couples game paths
+        run: node fixture-shop-active/scripts/vivelavita-catalog-test.mjs
       - name: Rehearse three midnight cycles with offline supplier and translator
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 qa/sevelora/supplier_sync_midnight_rehearsal.py --selector fixture-shop-selector
+        run: python3 qa/sevelora/supplier_sync_midnight_rehearsal.py --selector fixture-shop-active
       - name: Rehearse exact returning approval, bounded archive and failures (offline)
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 qa/sevelora/supplier_sync_returning_rehearsal.py --selector fixture-shop-selector
+        run: python3 qa/sevelora/supplier_sync_returning_rehearsal.py --selector fixture-shop-active
       - name: Compare exact baseline and candidate on identical fictional input
         run: node qa/sevelora/supplier_sync_shadow_test.mjs fixture-shop-baseline fixture-shop-selector
       - name: Validate synthetic contracts, actual temporary files and rollback

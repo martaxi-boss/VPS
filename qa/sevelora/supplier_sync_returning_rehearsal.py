@@ -1,7 +1,7 @@
 """Rehearse stockout and re-entry with the real selector and worker.
 
 Everything is fictitious; archive is staged only in a disposable directory.
-The existing worker remains unchanged, and no new service reads real data.
+Run the installed algorithm first, then isolate the old proposal as a regression fixture.
 """
 import argparse
 import copy
@@ -38,6 +38,121 @@ assert.ok(!absent.products.some(p=>p.id===victim.id)&&!held.products.some(p=>p.i
 assert.ok(returned.products.some(p=>p.id===victim.id));
 process.stdout.write(JSON.stringify({initial,absent,held,returned,changed,victim:victim.id}));
 """
+
+
+def integrated(selector):
+    import os
+    fx=json.loads(subprocess.run(["node","--input-type=module","-e",NODE],cwd=selector,
+                                 check=True,capture_output=True,text=True).stdout)
+    pid=fx["victim"]
+    with tempfile.TemporaryDirectory() as name:
+        root=Path(name);priv=root/".private/google-localization";priv.mkdir(parents=True)
+        data=root/"data";(data/"localization").mkdir(parents=True)
+        creds=root/"fake";creds.mkdir()
+        (creds/"google-url").write_text("fictional");(creds/"google-secret").write_text("fictional")
+        src=data/"vivelavita-catalog.json";out=data/"localization/vivelavita-catalog.json.translations.json"
+        cache=priv/"candidates.json";review=priv/"review.json";queue=priv/"review-queue.json"
+        archive=priv/m.returns.NAME
+        m.pilot.save(priv/"activation.json",{"schema":1,"engine":m.ENGINE,"enabled":True})
+        prior,jobs,_=m.pilot.make_plan(fx["initial"],{})
+        complete(prior,jobs);m.pilot.save(cache,prior)
+        approved=decisions(fx["initial"],prior)
+        # The approved English text differs from the original machine output.
+        en=next(x for x in approved["approvals"] if x["id"]==pid and x["language"]=="en")
+        target={"name":"Marca reviewed item","description":"Marca: dimension 20 cm."}
+        en.update(text=target,targetHash=m.pair_hash(target))
+        m.pilot.save(review,approved)
+        published=m.build(fx["initial"],prior,approved,require_complete=True)[0]
+        m.pilot.save(out,published)
+        def run_day(day,total,pending,expected_jobs=0):
+            c=fx[day]
+            m.pilot.save(src,c);before=src.read_bytes(),review.read_bytes()
+            called=[]
+            def fake(args):
+                cat,_=m.pilot.load_catalog(src)
+                planned,todo,_=m.pilot.make_plan(cat,m.read(cache))
+                called.append(len(todo));complete(planned,todo)
+                # A changed translation response cannot satisfy an old review.
+                for j in todo:
+                    if j["field"]=="name":
+                        planned["entries"][j["pid"]]["translations"][j["lang"]]["name"]["text"]="Marca alternate item"
+                m.pilot.save(cache,planned)
+            stats=daily.refresh(root,creds,invoke=fake,now=datetime.fromisoformat(c["updatedAt"].replace("Z","+00:00")))
+            check.assertEqual(called,[expected_jobs] if expected_jobs else [])
+            check.assertEqual((stats["approved_pairs"],stats["pending_pairs"]),(total,pending))
+            check.assertEqual((src.read_bytes(),review.read_bytes()),before)
+            check.assertEqual(len(m.read(queue)["records"]),pending)
+            return m.read(out)
+        run_day("initial",1200,0)
+        check.assertFalse(archive.exists())
+        frozen={p:p.read_bytes() for p in (out,cache,review,queue)}
+        replace=os.replace
+        def fail_archive(a,b):
+            if Path(b)==archive:raise OSError("fixture disk")
+            replace(a,b)
+        with patch.object(os,"replace",side_effect=fail_archive):
+            with check.assertRaises(OSError):run_day("absent",1196,0)
+        check.assertEqual(frozen,{p:p.read_bytes() for p in frozen})
+        def fail_cache(a,b):
+            if Path(b)==cache:raise OSError("fixture disk")
+            replace(a,b)
+        with patch.object(os,"replace",side_effect=fail_cache):
+            with check.assertRaises(OSError):run_day("absent",1196,0)
+        check.assertEqual(frozen,{p:p.read_bytes() for p in frozen})
+        saved=archive.read_bytes()
+        first=run_day("absent",1196,0)
+        check.assertNotIn(pid,first["entries"]);check.assertNotIn(pid,m.read(cache)["entries"])
+        check.assertEqual(saved,archive.read_bytes())
+        check.assertEqual(stat.S_IMODE(archive.stat().st_mode),0o600)
+        records=m.read(archive)
+        check.assertEqual(len(records["entries"]),4)
+        for row in records["entries"]:
+            check.assertEqual(set(row),{"id","language","text","approval","source","raw","candidate","savedAt"})
+            check.assertEqual(row["text"],published["entries"][pid]["translations"][row["language"]])
+        check.assertFalse(records["production_authorized"])
+        absent={p:p.read_bytes() for p in (out,cache,review,queue,archive)}
+        def reset():
+            for path,data in absent.items():path.write_bytes(data)
+        run_day("held",1196,0)
+        check.assertEqual(run_day("returned",1200,0),published)
+        check.assertEqual(run_day("returned",1200,0),published)
+        check.assertEqual(m.read(archive)["entries"],[])
+        withdrawn=copy.deepcopy(approved)
+        withdrawn["approvals"]=[d for d in withdrawn["approvals"] if d["id"]!=pid]
+        m.pilot.save(review,withdrawn)
+        check.assertFalse(run_day("returned",1196,4)["entries"][pid]["translations"])
+        reset();m.pilot.save(review,withdrawn)
+        run_day("returned",1196,4,8)
+        check.assertFalse(m.read(archive)["entries"])
+        reset();run_day("changed",1196,4,8)
+        reset();bad=copy.deepcopy(records);bad["entries"][0]["text"]["description"]="Fictional 90 cm."
+        m.pilot.save(archive,bad)
+        # All other languages still recover. Only one goes to the translator.
+        recovered=run_day("returned",1199,1,2)
+        check.assertNotIn(bad["entries"][0]["language"],recovered["entries"][pid]["translations"])
+        reset();archive.write_bytes(b"corrupt")
+        run_day("returned",1196,4,8)
+        check.assertEqual(archive.read_bytes(),b"corrupt")
+        reset();archive.chmod(0o644)
+        with check.assertRaises(ValueError):m.returns.read_private(m,archive)
+        archive.chmod(0o600)
+        today=records["entries"][0]["savedAt"]
+        check.assertFalse(m.returns.valid_rows(m,records,m.decisions(approved),today+m.returns.TTL))
+        check.assertEqual(len(m.returns.valid_rows(m,records,m.decisions(approved),today+m.returns.TTL-1)),4)
+        m.returns.expire(m,priv,approved,today+m.returns.TTL-3600)
+        check.assertFalse(m.read(archive)["entries"])
+        with patch.object(m.returns,"MAX_PAIRS",2):
+            check.assertEqual(len(m.returns.bound(m,dict(enumerate(records["entries"])))["entries"]),2)
+        with patch.object(m.returns,"MAX_BYTES",512):
+            check.assertLessEqual(len(m.pilot.encode(m.returns.bound(m,dict(enumerate(records["entries"]))))),512)
+        with patch.object(m.returns,"checkpoint",wraps=m.returns.checkpoint):
+            reset()
+            with check.assertRaisesRegex(ValueError,"generation_changed_restart"):
+                def changed():
+                    raise ValueError("generation_changed_restart")
+                m.returns.checkpoint(m,priv,fx["returned"],m.read(cache),first,approved,today,changed)
+            check.assertEqual(archive.read_bytes(),saved)
+        print("INTEGRATED_RETURN=PASS approved targets only, 300->299->300, no provider, withdrawal, change, hold, expiry and failed writes")
 
 
 def run(selector):
@@ -226,4 +341,9 @@ def run(selector):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--selector",type=Path,required=True)
-    run(p.parse_args().selector)
+    selector=p.parse_args().selector
+    integrated(selector)
+    # Isolate the pre-upgrade failure and the original candidate-based proposal.
+    # No production switch or activation parameter disables the real checkpoint.
+    with patch.object(m.returns,"checkpoint",side_effect=lambda mod,private,catalog,cache,*rest:cache):
+        run(selector)

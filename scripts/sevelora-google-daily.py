@@ -90,6 +90,9 @@ def refresh(root,credentials,*,invoke=None,now=None):
         if not candidate_only:
             previous=m.read(output)
             if not validated_previous(previous):raise ValueError("initial_approval_missing")
+            manifest=m.read(review,True)
+            stamp=int((now or datetime.now(timezone.utc)).timestamp())
+            m.returns.expire(m,private,manifest,stamp)
         c,sha=fresh_catalog(source,now)
         failed=False
         with m.pilot.exclusive_cache(cache):
@@ -100,6 +103,13 @@ def refresh(root,credentials,*,invoke=None,now=None):
             if (old.get("mode")!=m.pilot.MODE or old.get("schema")!=1 or old.get("production_authorized") is not False
                     or not isinstance(old.get("entries"),dict) or not old["entries"]):
                 raise ValueError("candidate_bootstrap_missing")
+            if not candidate_only:
+                def stable():
+                    if (sha!=hashlib.sha256(source.read_bytes()).hexdigest()
+                            or manifest!=m.read(review,True) or previous!=m.read(output)
+                            or activation!=m.read(private/"activation.json")):
+                        raise ValueError("generation_changed_restart")
+                old=m.returns.checkpoint(m,private,c,old,previous,manifest,stamp,stable)
             planned,pending,_=m.pilot.make_plan(c,old)
             planned["sourceCatalogSha256"]=sha
             if sha!=hashlib.sha256(source.read_bytes()).hexdigest():
@@ -118,6 +128,7 @@ def refresh(root,credentials,*,invoke=None,now=None):
                     os.environ.pop("SEVELORA_GOOGLE_URL",None);os.environ.pop("SEVELORA_SECRET",None)
         # Publication validates each pair and prunes removed/stale products
         # even after a provider failure. No machine candidate is approved.
+        if not candidate_only:stable()
         c,sha=fresh_catalog(source,now)
         if candidate_only:
             staged=review_queue(c,m.read(cache),{"entries":{},"reviewRequired":[]})
