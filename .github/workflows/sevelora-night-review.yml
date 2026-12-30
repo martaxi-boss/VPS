@@ -1,0 +1,160 @@
+name: Sevelora - revisão incremental delegada
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-night-review.yml', 'qa/sevelora/night-request.json', 'qa/sevelora/night_review.py', 'qa/sevelora/test_night_review.py', 'scripts/sevelora-google-interlock-bootstrap.py']
+  push:
+    branches: [main]
+    paths: ['qa/sevelora/night-request.json']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('sevelora-check-{0}', github.event.number) || 'sevelora-vivelavita-migration' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: martaxi-boss/Core-sites
+          ref: c9766a86062e7d359e5afc76f410e30ad6159bd5
+          path: .review-core
+          persist-credentials: false
+      - name: Validar contrato independente e fontes
+        run: |
+          set -euo pipefail
+          echo 'aa3b16b4b05ac1e35b7bf1833c4dccb2c4041c8a88e56747e39338e6034e7d0f  qa/sevelora/night_review.py' | sha256sum --check --strict
+          echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
+          echo 'e06ba639a47b72987f1454991f78502267c00ed74aa6b399b0b16c4e5e8ba1ac  .review-core/growth_engine/catalog_review.py' | sha256sum --check --strict
+          python3 -I -B - <<'PYTHON'
+          import runpy, pathlib
+          m=runpy.run_path("qa/sevelora/night_review.py")
+          p=pathlib.Path("qa/sevelora/night-request.json")
+          assert p.is_file() and not p.is_symlink() and p.stat().st_size<16384
+          m["check_request"](m["parse"](p.read_bytes()))
+          PYTHON
+          python3 -I -B qa/sevelora/test_night_review.py .review-core
+  apply:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor == 'martaxi-boss' && github.triggering_actor == 'martaxi-boss' && github.repository == 'martaxi-boss/VPS' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: martaxi-boss/Core-sites
+          ref: c9766a86062e7d359e5afc76f410e30ad6159bd5
+          path: .review-core
+          persist-credentials: false
+      - name: Validar contrato independente e fontes
+        run: |
+          set -euo pipefail
+          echo 'aa3b16b4b05ac1e35b7bf1833c4dccb2c4041c8a88e56747e39338e6034e7d0f  qa/sevelora/night_review.py' | sha256sum --check --strict
+          echo '5761f279038b2a619accdc0100d76a259ad3d6b01b12a6b3ce5e2ee938d7a98b  scripts/sevelora-google-interlock-bootstrap.py' | sha256sum --check --strict
+          echo 'e06ba639a47b72987f1454991f78502267c00ed74aa6b399b0b16c4e5e8ba1ac  .review-core/growth_engine/catalog_review.py' | sha256sum --check --strict
+          python3 -I -B - <<'PYTHON'
+          import runpy, pathlib
+          m=runpy.run_path("qa/sevelora/night_review.py")
+          p=pathlib.Path("qa/sevelora/night-request.json")
+          assert p.is_file() and not p.is_symlink() and p.stat().st_size<16384
+          m["check_request"](m["parse"](p.read_bytes()))
+          PYTHON
+
+      - name: Confirmar pedido pelo proprietário e preparar operação fechada
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-fixed"
+          mkdir -m 700 "$dir"
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha==$sha'
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -e --arg sha "$GITHUB_SHA" '[.[]|select(.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.repo.full_name=="martaxi-boss/VPS" and .user.login=="martaxi-boss")]|length==1'
+          req=qa/sevelora/night-request.json
+          op="$(jq -er .action "$req")"
+          if [[ "$op" != probe ]]; then
+            test "$(git diff --name-only HEAD^ HEAD)" = "$req"
+          fi
+          echo "op=$op" >> "$GITHUB_OUTPUT"
+          : > "$dir/reply"
+          if [[ "$op" = publish ]]; then
+            blob="$(jq -er .blob "$req")"
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" --jq .content | base64 --decode > "$dir/reply"
+            test "$(stat -c %s "$dir/reply")" -le 2000000
+            test "$(git hash-object "$dir/reply")" = "$blob"
+            test "$(sha256sum "$dir/reply" | cut -d' ' -f1)" = "$(jq -er .sha256 "$req")"
+          fi
+          python3 -I -B - "$dir" <<'PYTHON'
+          import base64, pathlib, sys
+          root=pathlib.Path(sys.argv[1])
+          def module(name,file):
+              source=pathlib.Path(file).read_text()
+              return f"{name}=types.ModuleType('{name}')\nexec({source!r},{name}.__dict__)\n"
+          script="import types, base64, sys, re\n"
+          script+=module("lock","scripts/sevelora-google-interlock-bootstrap.py")
+          script+=module("core",".review-core/growth_engine/catalog_review.py")
+          script+=module("night","qa/sevelora/night_review.py")
+          for name,path in [("request",pathlib.Path("qa/sevelora/night-request.json")),("cipher",root/"reply")]:
+              script+=f"{name}=base64.b64decode({base64.b64encode(path.read_bytes())!r},validate=True)\n"
+          script+="""
+          try:night.serve(lock,core,night.parse(request),cipher)
+          except Exception as exc:
+              code=str(exc) if isinstance(exc,night.Refused) else type(exc).__name__
+              if re.fullmatch("[a-zA-Z0-9_]{1,60}",code):print("NIGHT_REFUSED_"+code,file=sys.stderr)
+              sys.exit(1)
+          """
+          compile(script,"night","exec")
+          (root/"program.py").write_text(script)
+          PYTHON
+          if ! command -v sshpass >/dev/null; then sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 update -qq; sudo apt-get install -y -qq sshpass >/dev/null; fi
+          ssh-keyscan -T 15 -t ed25519 146.59.145.3 2>/dev/null > "$dir/kh"
+          test "$(ssh-keygen -lf "$dir/kh" -E sha256 | awk '{print $2}')" = 'SHA256:Q7y5zs6sXWHtznlMQS/IQjcqPKdr7YEku1hWlNLvdxc'
+
+      - name: Executar com bloqueio exclusivo e saída validada
+        env:
+          SSHPASS: ${{ secrets.VPS_SSH_PASSWORD }}
+          OP: ${{ steps.prepare.outputs.op }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/sevelora-fixed"
+          test -n "$SSHPASS"
+          status=0
+          sshpass -e ssh -T -o ConnectTimeout=15 -o RequestTTY=no -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/kh" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 ubuntu@146.59.145.3 'sudo -n /usr/bin/python3 -I -B -' < "$dir/program.py" > "$dir/result" 2>"$dir/errors" || status=$?
+
+          if [[ "$status" != 0 ]]; then
+            grep -Ex 'NIGHT_REFUSED_[A-Za-z0-9_]{1,60}' "$dir/errors" || true
+            exit 1
+          fi
+          if [[ "$OP" != read ]]; then
+            test "$(wc -l < "$dir/result")" = 1
+            grep -Ex 'NIGHT_REVIEW_OK products=[0-9]+ pending=[0-9]+ eligible_products=[0-9]+ published=[0-9]+ remaining=[0-9]+' "$dir/result"
+            exit 0
+          fi
+          test -s "$dir/result"
+          test "$(stat -c %s "$dir/result")" -le 2000000
+          openssl cms -cmsout -print -inform DER -in "$dir/result" -noout > "$dir/meta"
+          grep -q 'id-smime-ct-authEnvelopedData' "$dir/meta"
+          test "$(grep -c 'd.ktri:' "$dir/meta")" -eq 1
+          grep -q 'rsaesOaep' "$dir/meta"
+          grep -q 'aes-256-gcm' "$dir/meta"
+          mv "$dir/result" "$dir/sealed.cms"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: steps.prepare.outputs.op == 'read'
+        with:
+          name: night-review-sealed
+          path: ${{ runner.temp }}/sevelora-fixed/sealed.cms
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false

@@ -42,7 +42,7 @@ deve notificar sem tratar a pendência como falha de catálogo.
 
 Usar a fila privada já gerada na VPS para confrontar o nome e a descrição PT
 com o candidato. Distinguir falta de candidato, correções estruturais e revisão
-de significado. Registar uma decisão humana explícita por par, vinculada à
+de significado. Registar uma decisão editorial explícita por par, vinculada à
 origem atual, ao candidato e ao texto final que foi efetivamente lido.
 Manter as correções editoriais existentes e a evidência da aprovação inicial.
 Em revisão contínua, manter apenas decisões ativas no manifesto corrente,
@@ -55,3 +55,8 @@ Não confundir geração automática de candidatos com aprovação automática.
 Até à revisão, a ficha continua na montra em PT e não entra como tradução
 indexável nos outros idiomas. Não é necessário redeploy para diagnosticar um
 texto pendente nem retraduzir todo o catálogo para o resolver.
+
+Para o ciclo incremental, o responsável autorizou em 30 de dezembro de 2026
+a revisão semântica individual delegada a IA e a promoção automática apenas
+de decisões validadas. Ver [procedimento e limites](NIGHT_REVIEW.md).
+A aprovação inicial e as exceções continuam separadas.
