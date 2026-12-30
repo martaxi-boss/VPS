@@ -1,5 +1,11 @@
 const assert=require('node:assert/strict');
 const BASE='https://sevelora.eu';
+function qaUrl(path){
+  const u=new URL(path,BASE);
+  assert.equal(u.origin,BASE);
+  u.searchParams.set('_sevelora_qa','navigation-v1');
+  return u.href;
+}
 const marker='SEVELORA_COMPATIBILITY_PASS';
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 function snapshot(){
@@ -47,7 +53,7 @@ async function runSuite(driver,{mobile=false,label}){
   let results=[];
   async function visit(path){
     const start=Date.now();
-    const status=await driver.open(BASE+path);
+    const status=await driver.open(qaUrl(path));
     assert.equal(status,200,'HTTP '+path+': '+status);
     let s;
     for(let i=0;i<30;i++){
@@ -74,4 +80,4 @@ async function runSuite(driver,{mobile=false,label}){
   await visit('/pt/afiliacao');
   console.log(marker+'='+JSON.stringify({platform:label,ua:catalog.ua,pages:results.length,search:true,merchantRequests:0,results}));
 }
-module.exports={BASE,snapshot,runSuite,delay};
+module.exports={BASE,qaUrl,snapshot,runSuite,delay};

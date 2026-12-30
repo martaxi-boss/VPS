@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const {join}=require('node:path');
-const {snapshot,runSuite}=require('./compatibility-common.cjs');
+const {qaUrl,snapshot,runSuite}=require('./compatibility-common.cjs');
 const pw=require(process.env.PLAYWRIGHT_MODULE);
 (async()=>{
   const mode=process.env.QA_BROWSER||'chrome',mobile=process.env.QA_MOBILE==='true';
@@ -50,7 +50,7 @@ const pw=require(process.env.PLAYWRIGHT_MODULE);
         await page.getByRole('button',{name:'Limpar pesquisa'}).click();
         await page.locator('.real-product-card').first().waitFor({state:'visible',timeout:15000});
         assert.equal(await input.inputValue(),'');
-        await page.goto('https://sevelora.eu/pt/categoria/estimuladores',{waitUntil:'domcontentloaded'});
+        await page.goto(qaUrl('/pt/categoria/estimuladores'),{waitUntil:'domcontentloaded'});
         const filter=page.locator('.retail-subnav a[href*="tipo="]').first();
         await Promise.all([page.waitForURL(u=>u.pathname==='/pt/catalogo'&&u.searchParams.has('tipo'),{timeout:20000}),filter.click()]);
         await page.locator('.real-product-card').first().waitFor({state:'visible',timeout:15000});
