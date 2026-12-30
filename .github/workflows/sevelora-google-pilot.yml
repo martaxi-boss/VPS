@@ -32,3 +32,4 @@ jobs:
           python3 scripts/test-sevelora-google-review-proposals.py
           python3 scripts/test-sevelora-google-daily.py
           python3 -B scripts/test-sevelora-google-review-envelope.py
+          python3 -B scripts/test-sevelora-google-interlock-preflight.py
