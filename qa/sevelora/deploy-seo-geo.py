@@ -40,40 +40,6 @@ APPROVAL_FIELDS={"schema","geo_mode","source_repository","source_commit","source
                  "browser_ci_run","benchmark_ci_run","paths","international_seo"}
 
 
-# A separate immutable receipt covers ONLY removal of the two inert
-# provisioning artifacts. No supplier, timer or application runtime path
-# qualifies. The release workflow checks Git object IDs and deletion status.
-RETIRED_PROVISIONING={
-    "infra/vivelavita-feed-url.encrypted.json":"25ce79c4ada27ce119cfd32e3cc55a672c631584",
-    "scripts/install-vivelavita-secret.mjs":"fde7b59a3da0939a5d64a1be1584324611f388ae",
-}
-RETIREMENT_MANIFEST_SHA256="4fc6250415ee6cbc1b883565dd9a0a641f43e1f41d101f6a2d867a2680e2c411"
-
-def retirement_proof(manifest):
-    if not set(manifest["paths"]).intersection(RETIRED_PROVISIONING):
-        return {}
-    raw=json.dumps(manifest,sort_keys=True,separators=(",",":")).encode()
-    need(set(RETIRED_PROVISIONING).issubset(manifest["paths"])
-         and hashlib.sha256(raw).hexdigest()==RETIREMENT_MANIFEST_SHA256,
-         "unapproved_provisioning_change")
-    return RETIRED_PROVISIONING
-
-
-def validate_provisioning_delta(manifest,source):
-    proof=retirement_proof(manifest)
-    def git(*args):
-        return subprocess.check_output(["git","-C",str(source),*args],text=True).splitlines()
-    base,target=manifest["previous_active"],manifest["source_commit"]
-    need(not git("ls-tree","-r",target,"--",*RETIRED_PROVISIONING),"retired_provisioning_reintroduced")
-    if proof:
-        for name,oid in proof.items():
-            need(git("ls-tree",base,"--",name)==["100644 blob "+oid+"\t"+name],
-                 "unrecognized_provisioning_source")
-        changed=git("diff","--no-renames","--name-status",base,target,"--","infra/","scripts/install-vivelavita-secret.mjs")
-        need(sorted(changed)==sorted("D\t"+n for n in proof),"unsafe_provisioning_delta")
-        print("EXACT_RETIRED_PROVISIONING=PASS")
-
-
 def validate_release_manifest(manifest,allow_historical=False):
     """Schema 3 authorizes only a new application release over international production.
     Schema 2 may be inspected as unchanged historical evidence, never deployed.
@@ -96,10 +62,9 @@ def validate_release_manifest(manifest,allow_historical=False):
          all(part not in ("",".","..",".git") for part in p.split("/"))
          for p in paths),"invalid_reviewed_paths")
     need(paths==sorted(set(paths)),"duplicate_or_unsorted_paths")
-    retired=retirement_proof(manifest)
     need(not any(p.startswith(("infra/","packages/","scripts/sync-","scripts/vivelavita-"))
-         or p in ("scripts/parse-csv.mjs","scripts/check-vivelavita-health.mjs")
-         for p in paths if p not in retired),"supplier_or_platform_change_requires_separate_review")
+         or p in ("scripts/parse-csv.mjs","scripts/check-vivelavita-health.mjs","scripts/install-vivelavita-secret.mjs")
+         for p in paths),"supplier_or_platform_change_requires_separate_review")
     return manifest
 
 
@@ -644,6 +609,9 @@ def deploy(stage,preview_only=False):
         clean_exact(stage)
         need(read_release_pointers()==(target,old),"release_inventory")
         need({p.name for p in (ROOT/".incoming").iterdir()}=={"metrics"},"staging_inventory")
+        counter_stage=ROOT/".incoming/metrics"
+        need(counter_stage.resolve()==counter_stage and counter_stage.is_dir()
+             and not any(counter_stage.iterdir()),"counter_staging_not_empty")
         active();need(geo_identity()==geo and lowcost_identity()==lowcost,"other_project_or_geo_changed")
         print("SEVELORA_ACTIVE_COMMIT="+target,flush=True)
         print("SEVELORA_ROLLBACK_RELEASE=releases/"+old+"/app",flush=True)
