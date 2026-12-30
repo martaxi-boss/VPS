@@ -69,6 +69,9 @@ jobs:
           print('SEVELORA_PORTUGAL_PROFILE=PASS')
           print('REUSABLE_INTERNATIONAL_APPROVAL=PASS schema='+str(a['schema']))
           PY
+          # Fail if the paired read-only workflow stops sharing the application lock.
+          grep -Fxq '  group: sevelora-core-seo-public' .github/workflows/sevelora-core-seo.yml
+          grep -Fxq '  queue: max' .github/workflows/sevelora-core-seo.yml
           python3 -m unittest discover -s .seo-core/tests -p 'test_*.py'
           python3 -m unittest discover -s qa/sevelora -p 'test_localization_release.py'
           a=qa/sevelora/release-approval.json
@@ -198,6 +201,7 @@ jobs:
               previous,active=active,policy['source_commit']
               print("namespace['need'](namespace['hashlib'].sha256((namespace['ROOT']/'scripts/vivelavita-selection-policy.mjs').read_bytes()).hexdigest()=="+repr(policy["policy_sha256"])+",'policy_hash_mismatch')")
           print("namespace['inspect_installed_release']("+repr(active)+","+repr(previous)+")")
+          print('import os,pathlib,subprocess,re,datetime\n# Read only the bounded tail of the dedicated log and emit aggregate counts.\nservice="sexshop.service"\nstart=subprocess.check_output(["systemctl","show",service,"--property=ActiveEnterTimestamp","--value"],text=True,env={**os.environ,"TZ":"UTC","LC_ALL":"C"}).strip()\nbase=datetime.datetime.strptime(start,"%a %Y-%m-%d %H:%M:%S UTC").replace(tzinfo=datetime.timezone.utc)\np=pathlib.Path("/var/log/nginx/sevelora.access.log")\nassert p.is_file() and p.resolve()==p\ncounts=dict(total_502=0,core_502=0,core_at_restart=0,other_at_restart=0,exact_ok_after=0)\nwith p.open("rb") as f:\n    f.seek(max(0,p.stat().st_size-16*1024*1024))\n    for line in f:\n        m=re.search(rb\'\\[([^\\]]+)\\] "GET ([^ ]+) HTTP/[^"]+" (\\d{3}) \',line)\n        if not m or m[3] not in (b"200",b"502"):continue\n        if m[3]==b"200" and m[2]!=b"/pt/produto/9024825":continue\n        stamp=datetime.datetime.strptime(m[1].decode("ascii"),"%d/%b/%Y:%H:%M:%S %z")\n        if m[3]==b"200" and stamp>base:\n            counts["exact_ok_after"]+=1\n        if m[3]!=b"502":continue\n        counts["total_502"]+=1\n        own=b"SEO-Growth-Core/" in line\n        counts["core_502"]+=int(own)\n        if abs((stamp-base).total_seconds())<=6:\n            counts["core_at_restart" if own else "other_at_restart"]+=1\nprint("BOUNDED_SEVELORA_502="+str(counts))\nfor attempt in range(3):\n    status=subprocess.check_output(["curl","-q","--resolve","sevelora.eu:443:127.0.0.1","--max-time","15","-sS","-A","SeveloraMetricsCheck/Recovery","-o","/dev/null","-w","%{http_code}","https://sevelora.eu/pt/produto/9024825"],text=True)\n    assert status=="200"\nprint("PRODUCT_RECHECK_HTTP_200=3")\n')
           PY
           sshpass -e ssh -T -o PreferredAuthentications=password -o PubkeyAuthentication=no \
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/kh" \
@@ -207,6 +211,12 @@ jobs:
   deploy:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository && needs.certify.outputs.preview_needed == 'true')
     needs: certify
+    # A full Core crawl must never span a live application restart. Preview
+    # only touches loopback, and the supplier and review timers are independent.
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'sevelora-core-seo-public' || format('sevelora-preview-{0}', github.run_id) }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
