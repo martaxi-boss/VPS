@@ -44,3 +44,16 @@ A concurrent source update invalidates the release snapshot. On rollback
 restore only the previous application pointer, not an earlier supplier
 catalogue. Validate the restored release against its current data. Preserve
 one verified rollback and existing exact-path cleanup safeguards.
+
+## Selector-only release of 30 December 2026
+
+The application approval is immutable. The installed selector has its own receipt
+in supplier-release.json (run 52774038171). For maintenance reads on that same
+application, verify both histories, the two-file delta, the installed selector
+digest and both live pointers. For any new application publication use the real
+current release and rollback. This receipt never grants deploy permission.
+
+Both scheduled services take the same shared lock for their complete command.
+Use the exclusive lock for protected publication with at least five minutes of
+margin to both timers. Preserve the retained previous release and the older
+private stage until the next real supplier sync has been verified.
