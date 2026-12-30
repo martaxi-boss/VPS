@@ -43,7 +43,9 @@ jobs:
           - {os: ubuntu-24.04, browser: webkit, label: iphone-webkit-emulation, device: "iPhone 13", mobile: "true"}
           - {os: ubuntu-24.04, browser: chromium, label: android-chromium-emulation, device: "Pixel 7", mobile: "true"}
     name: ${{ matrix.label }}
-    runs-on: ${{ matrix.os }}
+    # Keep every browser assertion. A rerun after queue expiry uses the other
+    # standard Apple pool without reserving any additional simultaneous jobs.
+    runs-on: ${{ matrix.os == 'macos-15' && github.run_attempt == 1 && 'macos-26' || matrix.os }}
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v5.1.0
@@ -85,7 +87,7 @@ jobs:
           retention-days: 7
   macos-safari:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor == 'martaxi-boss') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
-    runs-on: macos-15
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-15' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5.1.0
@@ -114,7 +116,7 @@ jobs:
           if-no-files-found: warn
   ios-safari:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor == 'martaxi-boss') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
-    runs-on: macos-15
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-15' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5.1.0
