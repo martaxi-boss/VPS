@@ -1,15 +1,8 @@
 {
-  "schema": 3,
-  "geo_mode": "preserve",
-  "source_repository": "martaxi-boss/Sexshop",
-  "source_commit": "d7b87b281f916729c2e52da95da9d0b6c1417312",
-  "source_pr_head": "1deb6a2c109cf3cd2fcd7a3b84c452b0a1b290be",
-  "previous_active": "558019d9835b8d2438658516f3bf2d7fc0e1b037",
-  "previous_rollback": "0eea60bc552aa86cc0c03f44e5ffb47ae86ce3b6",
-  "source_pr": 17,
-  "source_ci_run": 52795788294,
-  "browser_ci_run": 52795788148,
   "benchmark_ci_run": 52795434981,
+  "browser_ci_run": 52795788148,
+  "geo_mode": "preserve",
+  "international_seo": true,
   "paths": [
     ".github/workflows/assemble-sevelora.yml",
     "apps/ecommerce-shop-demo/src/app/categoria/[slug]/page.tsx",
@@ -36,5 +29,12 @@
     "scripts/pagination-smoke.mjs",
     "scripts/smoke.mjs"
   ],
-  "international_seo": true
+  "previous_active": "558019d9835b8d2438658516f3bf2d7fc0e1b037",
+  "previous_rollback": "0eea60bc552aa86cc0c03f44e5ffb47ae86ce3b6",
+  "schema": 3,
+  "source_ci_run": 52795788294,
+  "source_commit": "d7b87b281f916729c2e52da95da9d0b6c1417312",
+  "source_pr": 17,
+  "source_pr_head": "1deb6a2c109cf3cd2fcd7a3b84c452b0a1b290be",
+  "source_repository": "martaxi-boss/Sexshop"
 }
