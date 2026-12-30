@@ -1,0 +1,35 @@
+name: Sevelora - repetir Chrome e Firefox em macOS
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-desktop-recheck.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor == 'martaxi-boss'
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Confirm identical test code to deployed release
+        run: |
+          set -euo pipefail
+          echo "adc0db28970a12660f27fbbdb852905a894fc604477a4b225c71f2472703a4cb  qa/sevelora/playwright.cjs" | shasum -a 256 -c -
+          echo "88ef04490df07661b0a9edf26409ff9f83a52f97d779290e739270b0ae15d789  qa/sevelora/compatibility-common.cjs" | shasum -a 256 -c -
+          npm install --prefix "$RUNNER_TEMP/qa" playwright@1.58.2
+      - name: Chrome on macOS
+        run: |
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/qa/node_modules/playwright"
+          QA_BROWSER=chrome QA_LABEL=macos-chrome node qa/sevelora/playwright.cjs
+      - name: Firefox on macOS
+        if: '!cancelled()'
+        run: |
+          "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install firefox
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/qa/node_modules/playwright"
+          QA_BROWSER=firefox QA_LABEL=macos-firefox node qa/sevelora/playwright.cjs
