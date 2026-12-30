@@ -209,17 +209,25 @@ def language_api_snapshot(port,public=False):
     data={}
     for prefix,language,code in INTERNATIONAL_LOCALES:
         headers,body=fetch(port,"/api/catalogo?lang="+language,public=public)
-        need(headers.get("content-language")==language and "no-store" in headers.get("cache-control",""),"international_api_headers")
         rows=json.loads(body)["products"]
         need(isinstance(rows,list) and 200<=len(rows)<=300 and len({p["id"] for p in rows})==len(rows),"international_api_count")
         need(all(p.get("contentLanguage","pt-PT") in ("pt-PT",language) and
                  all(isinstance(p.get(k),str) and p[k].strip() for k in ("name","description")) for p in rows),"international_api_language")
+        # The API declares every language actually rendered, in first-use order.
+        # A partial translation must declare both languages and retain the PT text.
+        declared=[v.strip() for v in headers.get("content-language","").split(",")]
+        actual={p.get("contentLanguage","pt-PT") for p in rows}
+        cache={v.strip().lower() for v in headers.get("cache-control","").split(",")}
+        need(len(declared)==len(actual) and set(declared)==actual and
+             {"private","no-store"}<=cache and "public" not in cache,"international_api_headers")
         data[language]=rows
     source={p["id"]:p for p in data["pt-PT"]}
     for language,rows in data.items():
         need({p["id"] for p in rows}==set(source),"international_api_identity")
         for p in rows:
             expected=source[p["id"]]
+            if p.get("contentLanguage","pt-PT")=="pt-PT":
+                need(all(p[k]==expected[k] for k in ("name","description")),"international_api_fallback_text")
             need({k:v for k,v in p.items() if k not in ("name","description","contentLanguage")}==
                  {k:v for k,v in expected.items() if k not in ("name","description","contentLanguage")},"international_api_offer")
     return data

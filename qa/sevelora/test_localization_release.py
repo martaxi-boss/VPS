@@ -47,6 +47,28 @@ class TestInternationalSEO(unittest.TestCase):
         rows=[{"id":str(i),"name":"source","description":"source text","categories":[release.CATEGORIES[i%9]],"price":12}
               for i in range(300)]
         return {lang:[{**p,"contentLanguage":lang} for p in rows] for _,lang,_ in release.INTERNATIONAL_LOCALES}
+    def read_mixed(self,header,cache="private, no-store",change_text=False):
+        snapshot=self.sample()
+        snapshot["fr"][0].pop("contentLanguage")
+        if change_text:snapshot["fr"][0]["name"]="unreviewed"
+        def get(port,path,public=False):
+            lang=path.split("=")[-1]
+            return {"content-language":header if lang=="fr" else lang,
+                    "cache-control":cache},json.dumps({"products":snapshot[lang]})
+        with patch.object(release,"fetch",side_effect=get):
+            return release.language_api_snapshot(3418)
+    def test_mixed_api_matches_rendered_languages(self):
+        for header in ("pt-PT, fr","fr, pt-PT"):
+            actual=self.read_mixed(header)
+            self.assertEqual(len(release.international_paths(actual)[0]),1878)
+    def test_misdeclared_languages_or_cache_rejected(self):
+        for header in ("","fr","pt-PT","fr, pt-PT, de","fr, fr, pt-PT","pt-PT,fr,"):
+            with self.assertRaisesRegex(RuntimeError,"international_api_headers"):self.read_mixed(header)
+        for cache in ("private","no-store","public, private, no-store","private, x-no-store"):
+            with self.assertRaisesRegex(RuntimeError,"international_api_headers"):self.read_mixed("fr, pt-PT",cache)
+    def test_false_fallback_rejected(self):
+        with self.assertRaisesRegex(RuntimeError,"international_api_fallback_text"):
+            self.read_mixed("pt-PT, fr",change_text=True)
     def test_exact_fully_approved_count(self):
         urls,groups=release.international_paths(self.sample())
         self.assertEqual(len(urls),1879)
