@@ -30,16 +30,25 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           main=$(gh api "$repo/branches/main" --jq 'select(.protected) | .commit.sha')
           [[ "$main" =~ ^[0-9a-f]{40}$ ]]
-          prs=(594 608 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629 630 631)
+          # A new batch needs reviewed PR numbers in this exact workflow.
+          # An empty batch can only retire the maintenance PR's own branch.
+          prs=()
           if test "$GITHUB_EVENT_NAME" = push; then
             test "$GITHUB_SHA" = "$main"
             own=$(gh api "$repo/commits/$main/pulls" | jq -er --arg sha "$main" --arg repo "$GITHUB_REPOSITORY" '
-               [.[]|select(.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.repo.full_name==$repo and .head.ref=="chore/sevelora-retire-integrated-refs")]
+               [.[]|select(.merged_at!=null and .base.ref=="main" and .merge_commit_sha==$sha and .head.repo.full_name==$repo and (.head.ref|test("^chore/sevelora-[a-z0-9-]+$")))]
                | if length==1 then .[0].number else error("Expected the maintenance merge") end')
             prs+=("$own")
           else
             test "$GITHUB_EVENT_NAME" = pull_request
             test "$(jq -er .pull_request.base.sha "$GITHUB_EVENT_PATH")" = "$main"
+            branch=$(jq -er .pull_request.head.ref "$GITHUB_EVENT_PATH")
+            [[ "$branch" =~ ^chore/sevelora-[a-z0-9-]+$ ]]
+            head=$(jq -er .pull_request.head.sha "$GITHUB_EVENT_PATH")
+            [[ "$head" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$main" "$head"
+            test "$(git rev-parse "$head^{tree}")" = "$(git rev-parse "$GITHUB_SHA^{tree}")"
+            echo "MAINTENANCE_PREVIEW_TREE=PASS"
           fi
           plan="$RUNNER_TEMP/ref-plan"
           : > "$plan"
