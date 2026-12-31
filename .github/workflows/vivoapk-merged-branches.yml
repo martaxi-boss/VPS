@@ -48,6 +48,7 @@ jobs:
             head=$(jq -er .pull_request.head.sha "$GITHUB_EVENT_PATH")
             [[ "$head" =~ ^[0-9a-f]{40}$ ]]
             test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$head"
+            test "$(git rev-parse "$GITHUB_SHA^2")" = "$head"
             git merge-base --is-ancestor "$main" "$head"
             test "$(git rev-parse "$head^{tree}")" = "$(git rev-parse "$GITHUB_SHA^{tree}")"
             echo "MAINTENANCE_PREVIEW_TREE=PASS"
