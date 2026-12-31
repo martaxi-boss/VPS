@@ -5,6 +5,8 @@ from decimal import Decimal
 from html.parser import HTMLParser
 from http.client import HTTPException
 from urllib.request import build_opener, Request
+from urllib.error import HTTPError
+from urllib.parse import urljoin
 import json
 import time
 
@@ -67,6 +69,39 @@ def load(path):
             if attempt:
                 raise
             time.sleep(2)
+
+
+def check_retired_alias(path, opener=None):
+    """Check only the first hop; never follow an arbitrary Location."""
+    url = ROOT + path
+    if opener is None:
+        opener = build_opener(NoRedirect())
+    try:
+        with opener.open(Request(url, method='HEAD', headers={'User-Agent':'Sevelora-completeness/2.0'}), timeout=12):
+            require(False)
+    except HTTPError as exc:
+        try:
+            require(exc.code in (301, 308) and
+                    urljoin(url, exc.headers.get('Location', '')) == ROOT + '/pt' + path)
+        finally:
+            exc.close()
+
+
+def verify_retired_aliases(catalog, probe=check_retired_alias):
+    rows = catalog['products']
+    require(not catalog['stale'] and 0 < len(rows) <= 300)
+    paths = {'/catalogo','/sobre','/afiliacao'}
+    ids = set()
+    for row in rows:
+        pid = row['id']
+        require(isinstance(pid,str) and PID.fullmatch(pid) and pid not in ids and
+                len(row['categories']) == 1 and row['categories'][0] in CATEGORIES)
+        ids.add(pid)
+        paths.add('/produto/'+pid)
+        paths.add('/categoria/'+row['categories'][0])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(probe, sorted(paths)))
+    return len(paths)
 
 
 def price(row):
@@ -134,5 +169,7 @@ def verify(catalog, fetch=load):
 if __name__ == '__main__':
     initial = read('pt')
     result = verify(initial)
+    aliases = verify_retired_aliases(initial)
     require(initial == read('pt'))
+    print('SEVELORA_RETIRED_ALIAS=PASS count='+str(aliases))
     print('SEVELORA_ORGANIC_HTML=PASS '+json.dumps(result,sort_keys=True))

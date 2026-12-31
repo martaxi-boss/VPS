@@ -216,6 +216,7 @@ class TestApplicationReleaseTransaction(TestReusableReleaseManifest):
                 mock("validate_existing_international",side_effect=baseline)
                 mock("international_source_identity",side_effect=identity)
                 mock("validate_international",side_effect=validate)
+                aliases=mock("validate_retired_aliases")
                 mock("no_consumers",return_value=True)
                 mock("clean_exact",side_effect=cleanup)
                 stack.enter_context(patch.object(release.subprocess,"Popen"))
@@ -233,6 +234,7 @@ class TestApplicationReleaseTransaction(TestReusableReleaseManifest):
                     release.deploy(stage)
                     self.assertEqual(release.read_release_pointers(),(target,old))
                     self.assertFalse(stage.exists())
+                self.assertEqual(aliases.call_count,3 if mode=="publish" else 1)
                 restarts=[x for x in run.call_args_list if x.args[:2]==("systemctl","restart")]
                 self.assertEqual(len(restarts),{"preview":0,"publish":1,"rollback":2,"concurrent":0}[mode])
                 self.assertFalse((root/"releases"/target).exists() if mode!="publish" else (root/"releases"/retired).exists())
@@ -267,3 +269,27 @@ class TestMidnightReserve(unittest.TestCase):
             with self.assertRaises(RuntimeError):release.retire_release(sha)
 
 if __name__=="__main__":unittest.main()
+
+class TestRetiredAliasProof(unittest.TestCase):
+    def test_exact_location_and_no_temporary_redirect(self):
+        for status, location, ok in (
+            (308, "/pt/catalogo?pagina=2", True),
+            (301, release.BASE+"/pt/catalogo?pagina=2", True),
+            (302, "/pt/catalogo?pagina=2", False),
+            (308, "/pt/catalogo", False),
+            (308, "https://other.invalid/pt/catalogo?pagina=2", False),
+        ):
+            response=f"HTTP/2 {status}\r\nlocation: {location}\r\n\r\n".encode()
+            with patch.object(release,"run",return_value=response) as cmd:
+                if ok:
+                    release.check_retired_alias(3418,"/catalogo?pagina=2",True)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        release.check_retired_alias(3418,"/catalogo?pagina=2",True)
+                self.assertNotIn("-L",cmd.call_args.args)
+    def test_public_and_preview_scope(self):
+        snapshot=TestInternationalSEO().sample()
+        with patch.object(release,"check_retired_alias") as check:
+            release.validate_retired_aliases(3419,snapshot)
+            self.assertEqual(check.call_count,22)
+            self.assertIn((3419,"/catalogo?pagina=2",False),[c.args for c in check.call_args_list])

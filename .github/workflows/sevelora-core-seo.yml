@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: martaxi-boss/Core-sites
-          ref: 82c192d081a2b8b8f5bd568e92e2408cb51385b6
+          ref: 07534f4b85ee0eec6e6d56ef51a3fadba1ccb795
           path: .seo-core
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -33,7 +33,7 @@ jobs:
           python-version: '3.12'
       - name: Validate approved core and external site configuration
         env:
-          CORE_SHA: 82c192d081a2b8b8f5bd568e92e2408cb51385b6
+          CORE_SHA: 07534f4b85ee0eec6e6d56ef51a3fadba1ccb795
           PYTHONPATH: ${{ github.workspace }}/.seo-core
           PYTHONDONTWRITEBYTECODE: '1'
         run: |

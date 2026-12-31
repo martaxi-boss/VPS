@@ -19,7 +19,7 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin
 
 ROOT = Path("/srv/projects/Sexshop")
 UNIT = "sexshop.service"
@@ -258,6 +258,29 @@ def international_paths(snapshot,legacy=False):
     urls={norm(BASE+path) for path in (land|product|{"/guias"} if legacy else GUIDES)}
     urls.update(norm(BASE+dest) for labels in groups.values() for dest in labels.values())
     return urls,groups
+
+
+def check_retired_alias(port,path,public=False):
+    base=BASE if public else "http://127.0.0.1:"+str(port)
+    command=["curl","-sS","--noproxy","*","--max-time","20","-I","-A",QA]
+    if public:command.extend(["--resolve","sevelora.eu:443:127.0.0.1"])
+    result=run(*command,base+path).decode("latin-1").splitlines()
+    need(bool(result) and re.fullmatch(r"HTTP/\S+ (301|308)(?: .*)?",result[0]) is not None,"retired_alias_status")
+    locations=[line.split(":",1)[1].strip() for line in result[1:] if line.lower().startswith("location:")]
+    need(len(locations)==1 and urljoin(base+path,locations[0])==base+"/pt"+path,"retired_alias_location")
+
+
+def validate_retired_aliases(port,snapshot,public=False):
+    _,groups=international_paths(snapshot)
+    # Every active category and representative active product in each category.
+    sample=set()
+    for category in CATEGORIES:
+        first=next((p for p in snapshot["pt-PT"] if category in p["categories"]),None)
+        if first:sample.add("/produto/"+first["id"])
+    paths=sample|{p for p in groups if p!="/" and not p.startswith("/produto/")}
+    for path in sorted(paths):check_retired_alias(port,path,public)
+    check_retired_alias(port,"/catalogo?pagina=2",public)
+    print("INTERNATIONAL_RETIRED_ALIAS=PASS scope="+("tls" if public else "preview")+" count="+str(len(paths)+1),flush=True)
 
 
 def validate_international(port,snapshot,public=False,legacy=False):
@@ -555,6 +578,7 @@ def deploy(stage,preview_only=False):
             ready(3419);direct_listener(3419)
             validate_geo_routes(3419)
             validate_international(3419,snapshot);validate_titles(3419)
+            validate_retired_aliases(3419,snapshot)
             unchanged("international_source_changed_during_preview")
             stop_preview(process);process=None
             if preview_only:
@@ -575,6 +599,7 @@ def deploy(stage,preview_only=False):
                 validate_geo_routes(3418,public=public)
                 validate_international(3418,snapshot,public=public)
                 validate_titles(3418,public=public)
+                validate_retired_aliases(3418,snapshot,public=public)
             unchanged("international_source_changed_during_publish")
             active()
             need(geo_identity()==geo and lowcost_identity()==lowcost,"other_project_or_geo_changed")
