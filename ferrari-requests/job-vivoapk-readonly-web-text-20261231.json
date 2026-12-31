@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "vivoapk-readonly-web-text-20261231",
+  "kind": "rea-mcp",
+  "mcp_requests": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "capture_process_scenario",
+        "arguments": {
+          "executable": "/srv/projects/skill-universal/runtimes/python3.12/bin/python3.12",
+          "arguments": [
+            "-c",
+            "import subprocess\np=subprocess.run(['sudo','-n','--','/usr/bin/python3','-I','-B','-c','import datetime,hashlib,json,os,re,stat,subprocess\\nfrom pathlib import Path\\nR=Path(\\'/srv/projects/Vivoapk\\')\\nP=R/\\'private\\'\\nN=R/\\'connector-native/vivoapk\\'\\nH=\\'92cf7356e611cd01cba9ff70e0607677df18266786e4a94e7b63de97ce17f6c5\\'\\nout={\\'scope\\':\\'VivoAPK Web subtitle availability for matching technical samples, read only\\',\\'source\\':\\'4be1635cd256b323b5ccc556b6c14789792e51b9\\',\\'native_tree\\':\\'2b1e8aabc381658559fa0b967dd4e813fe475370\\',\\'active_sha256\\':H,\\'checks\\':{},\\'metrics\\':{},\\'findings\\':{}}\\ndef run(a,t=15): return subprocess.run(a,capture_output=True,text=True,timeout=t,cwd=\\'/tmp\\')\\ndef digest(p):\\n    with p.open(\\'rb\\') as f: return hashlib.file_digest(f,\\'sha256\\').hexdigest()\\ndef ck(k,fn):\\n    try: out[\\'checks\\'][k]=bool(fn())\\n    except Exception: out[\\'checks\\'][k]=False\\ndef active(n): return run([\\'systemctl\\',\\'is-active\\',n],8).returncode==0\\ndef proc():\\n    p=run([\\'systemctl\\',\\'show\\',\\'vivoapk-bridge.service\\',\\'-p\\',\\'MainPID\\',\\'--value\\'],8)\\n    pid=p.stdout.strip()\\n    return p.returncode==0 and pid.isdigit() and int(pid)>0 and N.is_file() and not N.is_symlink() and Path(\\'/proc/\\'+pid+\\'/exe\\').resolve()==N and digest(N)==digest(Path(\\'/proc/\\'+pid+\\'/exe\\'))==H\\nck(\\'active_binary_exact\\',proc)\\n\\ndef web_state():\\n    q=\"\"\"WITH samples AS (SELECT version_id,analysis av, (analysis->>\\'duration\\')::bigint/1000000 ms\\n    FROM media_analyses WHERE (analysis->>\\'duration\\')::bigint/1000000000 IN (1283,1284,1285,1289,3304,4805,4806,3263,3264,2167) ORDER BY 3 LIMIT 10)\\n    SELECT json_build_object(\\'readonly\\',current_setting(\\'transaction_read_only\\')=\\'on\\',\\n      \\'web\\',(SELECT count(*) FROM devices WHERE client ILIKE \\'%web%\\'),\\n      \\'items\\',coalesce(json_agg(t),\\'[]\\'::json)) FROM (\\n      SELECT a.ms,a.av->>\\'format\\' AS format,a.av->>\\'size\\' AS bytes,\\n      (i.version_id IS NOT NULL) AS has_index,cardinality(i.located) AS located,cardinality(i.awaiting) AS awaiting,\\n      EXISTS(SELECT 1 FROM jsonb_array_elements(m.extracted->\\'covered\\') span WHERE (span->>0)::bigint<=0 AND (span->>1)::bigint>=a.ms) AS complete,\\n      jsonb_array_length(m.extracted->\\'covered\\') AS intervals,\\n      (SELECT json_agg(json_build_object(\\'n\\',x->>\\'index\\',\\'codec\\',x->>\\'codec\\',\\'lang\\',x->>\\'language\\',\\n             \\'located\\',(x->>\\'index\\')::int=ANY(i.located),\\'awaiting\\',(x->>\\'index\\')::int=ANY(i.awaiting),\\n             \\'stored\\',octet_length(sub.data),\\'saved_format\\',sub.format,\\'cues\\',jsonb_array_length(coalesce(m.extracted->\\'tracks\\'->(x->>\\'index\\'),\\'[]\\'::jsonb)),\\n             \\'at606\\',EXISTS(SELECT 1 FROM jsonb_array_elements(m.extracted->\\'tracks\\'->(x->>\\'index\\')) c WHERE (c->>\\'s\\')::int <=606264 AND (c->>\\'e\\')::int>606264)) ORDER BY ord)\\n        FROM jsonb_array_elements(a.av->\\'streams\\') WITH ORDINALITY AS s(x,ord)\\n        LEFT JOIN media_subtitle_tracks sub ON sub.version_id=a.version_id AND sub.stream=(x->>\\'index\\')::int\\n        WHERE x->>\\'type\\'=\\'subtitle\\' AND lower(x->>\\'language\\') IN (\\'por\\',\\'pt\\',\\'pt-pt\\',\\'pt-br\\',\\'pob\\',\\'eng\\',\\'en\\')) AS streams\\n      FROM samples a LEFT JOIN media_subtitles m ON m.version_id=a.version_id LEFT JOIN media_subtitle_index i ON i.version_id=a.version_id) t\"\"\"\\n    p=run([\\'runuser\\',\\'-u\\',\\'vivoapk\\',\\'--\\',\\'env\\',\\'PGOPTIONS=-c default_transaction_read_only=on -c search_path=vivoapk_native -c statement_timeout=12000\\',\\'psql\\',\\'-X\\',\\'-w\\',\\'-qAt\\',\\'-v\\',\\'ON_ERROR_STOP=1\\',\\'-h\\',\\'/var/run/postgresql\\',\\'-U\\',\\'vivoapk\\',\\'-d\\',\\'vivoapk\\',\\'-c\\',q],18)\\n    if p.returncode:return False\\n    d=json.loads(p.stdout)\\n\\n    out[\\'metrics\\'][\\'web\\']=d\\n    return d[\\'readonly\\']\\nck(\\'web_availability_readonly\\',web_state)\\nout[\\'timestamp_utc\\']=datetime.datetime.now(datetime.timezone.utc).isoformat()\\nout[\\'pass\\']=all(out[\\'checks\\'].values())\\nprint(json.dumps(out,separators=(\\',\\',\\':\\')),flush=True)\\nraise SystemExit(0 if out[\\'pass\\'] else 1)\\n'],capture_output=True,text=True,timeout=160)\nprint(p.stdout,flush=True)\nraise SystemExit(p.returncode)\n"
+          ],
+          "working_directory": "/srv/projects/skill-universal",
+          "timeout_ms": 180000,
+          "idle_timeout_ms": 170000,
+          "limits": {
+            "output_bytes": 12000
+          }
+        }
+      }
+    }
+  ]
+}
