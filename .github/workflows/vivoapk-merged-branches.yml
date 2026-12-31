@@ -64,6 +64,10 @@ jobs:
               echo '::error::Add the new VivoAPK request first. Remove completed requests in a separate change.'
               exit 1
             fi
+            if [[ "$intended" == *$'\n'* ]]; then
+              echo '::error::The transport accepts only one new request per execution.'
+              exit 1
+            fi
             echo "MAINTENANCE_PREVIEW_TREE=PASS"
           fi
           plan="$RUNNER_TEMP/ref-plan"
