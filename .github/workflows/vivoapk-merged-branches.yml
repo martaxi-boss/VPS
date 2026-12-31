@@ -60,6 +60,9 @@ jobs:
               git diff "$@" --name-only --diff-filter=A "$main" "$head" -- ferrari-requests/ |
                 awk '/^ferrari-requests\/job-vivoapk-.*\.json$/ {print}'
             }
+            # Delivery only watches added paths. Never let edits to an old
+            # job be mistaken for a new installation or a clean queue.
+            test -z "$(git diff --name-only --no-renames --diff-filter=MT "$main" "$head" -- 'ferrari-requests/job-vivoapk-*.json')"
             visible=$(vivoapk_added_requests)
             intended=$(vivoapk_added_requests --no-renames)
             if test "$visible" != "$intended"; then
