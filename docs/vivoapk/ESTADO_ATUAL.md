@@ -13,3 +13,9 @@ A consulta de leitura não encontrou chaves sobrepostas, conjuntos sem referênc
 Na amostra das últimas oito horas, o serviço registou 0 erros e 3 avisos. Houve 3 cancelamentos ao listar o catálogo de TV. A contagem não permite determinar o efeito nos clientes.
 
 O [manifesto](https://github.com/martaxi-boss/Vivoapk/blob/main/docs/CANDIDATO.json) e o [registo dos testes](https://github.com/martaxi-boss/Vivoapk/blob/main/docs/ESTADO_PRODUCAO.md) conservam a proveniência. O [estado anterior](https://github.com/martaxi-boss/VPS/blob/a2587fabd0a760907aa9a525aa6a25d5e13c21f3/docs/vivoapk/ESTADO_ATUAL.md) identifica a auditoria de 88ce303. Os [relatórios históricos](../VIVOAPK-HISTORICO-FERRARI.md) conservam as intervenções anteriores.
+
+## Diagnóstico do leitor de TV em 31/12/2026
+
+A [consulta da reprodução e dos créditos](https://github.com/martaxi-boss/VPS/actions/runs/52971584339) e a [consulta do índice da versão](https://github.com/martaxi-boss/VPS/actions/runs/52971882677) decorreram em modo de leitura. O caso observado usou reprodução direta, com áudio inglês e preferência de legendas em português. A preferência guardada, por si só, não identifica a faixa pedida em cada sessão.
+
+O índice descrevia a faixa SubRip portuguesa na posição 6. A extração estava em espera e não havia texto pronto a servir para essa faixa. Existiam oito pessoas associadas ao título, sem retratos associados. A fonte opcional de retratos estava inativa. Estas consultas não alteraram o serviço, os dados dos utilizadores ou a configuração. Os pedidos de diagnóstico já concluídos foram retirados da árvore ativa.
