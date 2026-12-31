@@ -5,6 +5,9 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sevelora-vivelavita-verify.yml']
   pull_request:
     branches: [main]
     paths: ['.github/workflows/sevelora-vivelavita-verify.yml']
@@ -15,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    if: (github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -42,7 +45,7 @@ jobs:
           def get(path):
               with urllib.request.urlopen(base+path,timeout=30) as r:
                   return r.read().decode('utf-8'),r.status
-          catalog,status=get('/catalogo')
+          catalog,status=get('/pt/catalogo')
           assert status==200 and 'af=WBOCBOLI' in catalog
           home,status=get('/')
           assert status==200 and 'ViveLaVita' in home
@@ -53,9 +56,9 @@ jobs:
           legacy=os.environ["GITHUB_EVENT_NAME"]=="pull_request" and base+"/catalogo" in urls
           ids=[base+u[len(base+"/pt"):] for u in urls if u.startswith(base+"/pt/produto/")]
           assert status==200 and 200<=len(ids)<=300 and len(set(ids))==len(ids)
-          product,status=get(ids[0][len(base):])
+          product,status=get('/pt'+ids[0][len(base):])
           assert status==200 and 'af=WBOCBOLI' in product and 'rel="sponsored nofollow noopener"' in product
-          try: get('/produto/999999999999')
+          try: get('/pt/produto/999999999999')
           except urllib.error.HTTPError as e: assert e.code==404
           else: raise AssertionError('Unknown product unexpectedly available')
           robots,status=get('/robots.txt')
@@ -69,21 +72,25 @@ jobs:
           print('ALTERNATE_XML_PUBLIC=PASS urls='+str(len(urls)))
           assert '/categoria/jogos-acessorios' not in sitemap
           assert '/categoria/jogos-acessorios' not in home and 'Kits & Acessórios' not in home
-          for path in ['/categoria/casais','/categoria/aneis']:
+          for path in ['/pt/categoria/casais','/pt/categoria/aneis']:
               page,status=get(path)
               assert status==200
-          moved={'9023910':'casais','9011926':'casais','9011864':'casais','9005445':'casais','9030548':'aneis','9009062':'casais','10992':'casais','9011385':'casais','9026122':'aneis'}
-          for item,category in moved.items():
-              if base+'/produto/'+item in ids:
-                  page,status=get('/produto/'+item)
-                  assert status==200 and 'href="/categoria/'+category+'"' in page
           import http.client
-          conn=http.client.HTTPSConnection('sevelora.eu',timeout=30)
-          conn.request('GET','/categoria/jogos-acessorios')
-          response=conn.getresponse()
-          assert response.status==308 and response.getheader('Location','').endswith('/categoria/casais')
-          conn.close()
-          print('PUBLIC_RECATEGORIZATION=PASS available moved products verified')
+          from urllib.parse import urljoin
+          def retired_alias(path,target):
+              conn=http.client.HTTPSConnection('sevelora.eu',timeout=30)
+              try:
+                  conn.request('HEAD',path)
+                  response=conn.getresponse()
+                  assert response.status==308 and urljoin(base+path,response.getheader('Location',''))==base+target,'Legacy redirect does not reach final PT route'
+              finally:conn.close()
+          # Check historical paths only on the current consolidated release.
+          if not legacy:
+              retired_alias('/categoria/jogos-acessorios','/pt/categoria/casais')
+              retired_alias('/categoria/bdsm','/pt/catalogo')
+              retired_alias('/catalogo','/pt/catalogo')
+              retired_alias('/catalogo?pagina=2','/pt/catalogo?pagina=2')
+          print('PUBLIC_RECATEGORIZATION=PASS retired aliases point directly to canonical destinations')
           print('PUBLIC_VIVELAVITA=PASS products='+str(len(ids)))
           print('PUBLIC_SITEMAP_PARITY=PASS')
           print('UNKNOWN_PRODUCT_ID=404')
@@ -127,7 +134,7 @@ jobs:
           assert all(urlsplit(u).scheme=='https' and urlsplit(u).netloc=='sevelora.eu' and not urlsplit(u).query for u in urls)
           class Audit(HTMLParser):
               def __init__(self):
-                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0;self.in_ld=False;self.ld_text='';self.schemas=[];self.invalid_ld=0;self.alts={};self.duplicate_alts=0;self.lang='';self.affiliate=[];self.related=[];self.comparing=False
+                  super().__init__();self.meta={};self.canon=[];self.h1=0;self.title='';self.in_title=False;self.ld=0;self.in_ld=False;self.ld_text='';self.schemas=[];self.invalid_ld=0;self.alts={};self.duplicate_alts=0;self.lang='';self.affiliate=[];self.related=[];self.category_links=set();self.comparing=False
               def handle_starttag(self,tag,attrs):
                   a=dict(attrs)
                   if tag=='meta':
@@ -141,6 +148,7 @@ jobs:
                       self.affiliate.append((a.get('href',''),a.get('rel','')))
                   elif tag=='section' and 'buying-notes' in a.get('class','').split():self.comparing=True
                   elif tag=='a' and self.comparing and '/produto/' in a.get('href',''):self.related.append(a['href'])
+                  elif tag=='a' and a.get('href','').startswith('/pt/categoria/'):self.category_links.add(a['href'])
                   elif tag=='h1':self.h1+=1
                   elif tag=='title':self.in_title=True
                   elif tag=='script' and a.get('type')=='application/ld+json':self.ld+=1;self.in_ld=True;self.ld_text=''
@@ -177,6 +185,8 @@ jobs:
                       options={base+'/'+prefix+'/produto/'+i for i,p in items.items()
                                if i!=pid and p['inStock'] and p['categories']==items[pid]['categories']
                                and p.get('contentLanguage','pt-PT')==lang}
+                      if prefix=='pt':
+                          assert {'/pt/categoria/'+c for c in items[pid]['categories']} <= a.category_links,'Canonical category link missing'
                       actual={base+h for h in a.related}
                       assert len(actual)==len(a.related)==min(3,len(options)) and actual<=options and actual<=expected_urls
                   product_url_ok=all(norm(d.get('url',''))==norm(u) for d in a.schemas if isinstance(d,dict) and d.get('@type')=='Product')
@@ -203,7 +213,7 @@ jobs:
           titles=Counter(x['title'] for x in ok if x.get('title'))
           descriptions=Counter(x['description'] for x in ok if x.get('description'))
           print('FULL_PUBLIC_AUDIT='+json.dumps({'urls':len(result),'http_200':sum(x.get('http')==200 for x in result),'canonical_ok':sum(x.get('canonical') is True for x in result),'noindex':sum(x.get('noindex') is True for x in result),'redirects':sum(x.get('redirect') is True for x in result),'errors':len(errors),'missing_description':sum(not x.get('description') for x in ok),'duplicate_title_groups':sum(n>1 for n in titles.values()),'duplicate_description_groups':sum(n>1 for n in descriptions.values()),'one_h1':sum(x.get('h1')==1 for x in ok),'pages_with_jsonld':sum(x.get('ld',0)>0 for x in ok),'pages_with_og_image':sum(x.get('og_image') is True for x in ok),'pages_with_og_url':sum(x.get('og_url') is True for x in ok),'pages_with_hsts':sum(x.get('hsts') is True for x in ok),'invalid_jsonld':sum(x.get('invalid_ld',0) for x in ok),'product_schema':sum(x.get('product_schema',0) for x in ok),'invalid_product_schema':sum(x.get('invalid_product',0) for x in ok),'breadcrumb_pages':sum(x.get('breadcrumb') is True for x in ok)},sort_keys=True))
-          for e in errors[:20]:print('AUDIT_ERROR='+json.dumps({k:v for k,v in e.items() if k not in ('title','description')},sort_keys=True))
+          for e in errors[:20]:print('AUDIT_ERROR='+json.dumps({k:v for k,v in e.items() if k not in ('url','title','description')},sort_keys=True))
           homepage=Audit();homepage.feed(home)
           catpage=Audit();catpage.feed(catalog)
           assert not errors,'Sitemap has nonindexable or broken URLs'
@@ -235,7 +245,7 @@ jobs:
               groups={}
               for row in ok:groups.setdefault(row[field],set()).add(content_group(row['url']))
               conflicts=[sorted(v) for v in groups.values() if len(v)>1]
-              for conflict in conflicts[:20]:print('UNRELATED_METADATA_CONFLICT='+json.dumps({'field':field,'paths':conflict},sort_keys=True))
+              for conflict in conflicts[:20]:print('UNRELATED_METADATA_CONFLICT='+json.dumps({'field':field,'path_count':len(conflict)},sort_keys=True))
               assert not conflicts,'Duplicate metadata across unrelated content: '+field
           # Adaptive unprefixed URLs may share their current language with a
           # localized URL. Distinct content within each explicit language must remain unique.
@@ -302,7 +312,7 @@ jobs:
                       and 'sponsored' in rel.split())
           def affiliate_check(url):
               try:
-                  html,status=get(url[len(base):])
+                  html,status=get('/pt'+url[len(base):])
                   a=AffiliateLinks();a.feed(html)
                   return {'id':unquote(urlsplit(url).path.rsplit('/',1)[1]),'http':status,
                           'links':len(a.links),'valid':sum(valid_affiliate(h,r) for h,r in a.links)}
@@ -312,7 +322,7 @@ jobs:
               aff=list(pool.map(affiliate_check,ids))
           bad=[p for p in aff if p.get('http')!=200 or p.get('links',0)<1 or p.get('valid')!=p.get('links')]
           print('AFFILIATE_PUBLIC_ALL='+json.dumps({'products':len(aff),'valid_products':len(aff)-len(bad),'invalid_products':len(bad),'links':sum(p.get('links',0) for p in aff),'valid_links':sum(p.get('valid',0) for p in aff),'unique_ids':len({p['id'] for p in aff}),'merchant_requests':0,'code':'WBOCBOLI'},sort_keys=True))
-          for b in bad[:20]:print('AFFILIATE_ERROR='+json.dumps(b,sort_keys=True))
+          for b in bad[:20]:print('AFFILIATE_ERROR='+json.dumps({k:v for k,v in b.items() if k!='id'},sort_keys=True))
           assert len(aff)==len(ids) and len({p['id'] for p in aff})==len(ids) and not bad,'Affiliate link audit failed'
           print('AFFILIATE_TRACKING_LINKS=PASS')
           print('POST_HYGIENE_FULL_AUDIT=PASS')
