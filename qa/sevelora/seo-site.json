@@ -41,7 +41,12 @@
           "/fr/inicio",
           "/de/inicio",
           "/en/inicio"
-        ]
+        ],
+        "retired_aliases": {
+          "/catalogo": "/pt/catalogo",
+          "/sobre": "/pt/sobre",
+          "/afiliacao": "/pt/afiliacao"
+        }
       },
       "pagination": {
         "paths": [
