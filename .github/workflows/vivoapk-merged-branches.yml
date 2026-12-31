@@ -33,7 +33,7 @@ jobs:
           [[ "$main" =~ ^[0-9a-f]{40}$ ]]
           # A new batch needs reviewed PR numbers in this exact workflow.
           # An empty batch checks and retires only the current maintenance PR.
-          prs=()
+          prs=(677 678 679 680 681)
           if test "$GITHUB_EVENT_NAME" = push; then
             test "$GITHUB_SHA" = "$main"
             own=$(gh api "$repo/commits/$main/pulls" | jq -er --arg sha "$main" --arg repo "$GITHUB_REPOSITORY" '
@@ -85,10 +85,18 @@ jobs:
           for pr in "${prs[@]}"; do
             row=$(gh api "$repo/pulls/$pr")
             branch=$(jq -er --arg repo "$GITHUB_REPOSITORY" 'select(.merged and .base.ref=="main" and .head.repo.full_name==$repo) | .head.ref' <<< "$row")
-            [[ "$branch" =~ ^((chore|audit|cleanup|deploy|diagnose)/vivoapk-[a-z0-9-]+|audit/episode-pt-index-20261223|vivoapk/(cleanup-|subrip-|pt-cues-)[a-z0-9-]+)$ ]]
             head=$(jq -er '.head.sha' <<< "$row")
             merge=$(jq -er '.merge_commit_sha' <<< "$row")
             [[ "$head" =~ ^[0-9a-f]{40}$ && "$merge" =~ ^[0-9a-f]{40}$ ]]
+            # Pin the reviewed TV jobs to the merged branch, head and merge commit.
+            case "$pr" in
+              677) test "$branch" = "vivoapk/tv-subrip-readonly-878d666" && test "$head" = "5f142e5720843729e87e9e5fca60e2f7075062d5" && test "$merge" = "bc78c50e3115783a67257b522a9330837e80c080" || exit 1 ;;
+              678) test "$branch" = "vivoapk/tv-index-readonly-878d666" && test "$head" = "080af17e254f3f6b9ed0c08840afd2720a66b949" && test "$merge" = "243fc5aa7afd328a66ce0a70696cb4ff60d7095c" || exit 1 ;;
+              679) test "$branch" = "vivoapk/fechar-diagnostico-tv-878d666" && test "$head" = "87db4328c51740b8b7df7e0396ad42d309ec6aac" && test "$merge" = "3267908edfb9ea56f50b151f1fa045656d3bc835" || exit 1 ;;
+              680) test "$branch" = "deploy/vivoapk-instalar-c1c8fc7-20261231" && test "$head" = "a35be60b01d8ea61c3764b3a124334fae7b1334d" && test "$merge" = "8d7491b2a890437230b3b081917db12855b518f7" || exit 1 ;;
+              681) test "$branch" = "audit/vivoapk-conferir-c1c8fc7-20261231" && test "$head" = "92e925a937dd6d53c751d6f4a0a0156ffe4e7f08" && test "$merge" = "adb5f4fe177d9d2c7d44a7e4896893a7b68a2ea6" || exit 1 ;;
+              *) [[ "$branch" =~ ^((chore|audit|cleanup|deploy|diagnose)/vivoapk-[a-z0-9-]+|audit/episode-pt-index-20261223|vivoapk/(cleanup-|subrip-|pt-cues-)[a-z0-9-]+)$ ]] ;;
+            esac
             ref="refs/heads/$branch"
             actual=$(git ls-remote origin "$ref" | cut -f1)
             if test -z "$actual"; then continue; fi
