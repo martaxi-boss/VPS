@@ -70,6 +70,11 @@ jobs:
               echo '::error::The transport accepts only one new request per execution.'
               exit 1
             fi
+            if test -n "$intended"; then
+              # A completed receipt must be attributable to the reviewed request.
+              expected=$(basename "$intended" .json)
+              test "$(jq -er .id "$intended")" = "${expected#job-}"
+            fi
             echo "MAINTENANCE_PREVIEW_TREE=PASS"
           fi
           plan="$RUNNER_TEMP/ref-plan"
