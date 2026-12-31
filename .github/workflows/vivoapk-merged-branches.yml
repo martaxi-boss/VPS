@@ -14,6 +14,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preview:
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     if: github.event_name == 'pull_request' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -21,6 +25,59 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
+      - name: Reconcile the two signed-off VivoAPK receipts using the repository validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = martaxi-boss/VPS
+          python3 - <<'PY'
+          import datetime, hashlib, io, json, re, subprocess, sys, zipfile
+          sys.path.insert(0, ".github/scripts")
+          import validate_vivoapk_audit as validator
+
+          def counts(obj, keys):
+              result = {k: obj[k] for k in keys.split()}
+              assert all(type(v) in (int, bool) and v >= 0 for v in result.values())
+              return result
+
+          catalogue = 'users devices movies series channels programmes'
+          for kind, commit, jobfile, aid, digest in [["INSTALL","5a22d4a746131e4f7f76289ced5afbcdae486aac","job-vivoapk-postinstall-native-debb9d1-20261231.json",18346023190,"b86b52a5b6292aff72a724312d1de388624dc5f6b43e7e42391c28ccdb902067"],["AUDIT","06ba1569b10a0a5d99b9ca5c44354cbdf270a52f","job-vivoapk-fresh-readonly-audit-debb9d1-mobile-20261231.json",18346268166,"dc15b025c10349313e25bd85e03296f70ad9c69ea0bd20d98b933f64ac73fe72"]]:
+              job = json.loads(subprocess.check_output(['git', 'show', commit + ':ferrari-requests/' + jobfile]))
+              raw = subprocess.check_output(['gh', 'api', 'repos/martaxi-boss/VPS/actions/artifacts/%d/zip' % aid])
+              assert hashlib.sha256(raw).hexdigest() == digest
+              with zipfile.ZipFile(io.BytesIO(raw)) as outer:
+                  inner = outer.read('ferrari-response.zip')
+              with zipfile.ZipFile(io.BytesIO(inner)) as archive:
+                  assert validator.inspect(job, archive) == 1
+                  replies = json.loads(archive.read('artifacts/rea-mcp-result.json'))['responses']
+              [n] = [reply['response']['result']['structuredContent']['normalized_result'] for reply in replies if reply.get('name') == validator.TOOL]
+              d = json.loads(''.join(f['data'] for f in n['frames']).strip())
+              assert d['pass'] and d['source'] == 'debb9d188bacf103009787c62ef1704d92f60c31'
+              assert d['native_tree'] == '384bbd94301627961c79a826ac152a805d7ea7d8'
+              assert d['active_sha256'] == 'c3f100aac9c83f7f96f3532c4338932d6d9760ba1bd279ae5a02ee75b89c4f03'
+              assert all(re.fullmatch('[a-zA-Z0-9_]+', k) and v is True for k,v in d['checks'].items())
+              stamp = datetime.datetime.fromisoformat(d['timestamp_utc']).isoformat()
+              result = dict(checks=d['checks'], timestamp_utc=stamp)
+              if kind == 'INSTALL':
+                  assert d['status'] == 'updated' and d['rollback'] == 'previous_executable_available'
+                  assert d['temporary_delivery_removed'] and d['real_client_acceptance'] == 'NOT_RUN'
+                  assert d['checks']['exact_mobile_login_orientation_local_public']
+                  assert len(d['web']) == 2 and all(w['anchors'] == 13 for w in d['web'])
+                  result.update(before=counts(d['before'],catalogue), after=counts(d['after'],catalogue),
+                                idle=counts(d['idle'],'established_connections pending_connections worker_children recent_devices device_window_seconds samples minimum_seconds'),
+                                hygiene=counts(d['hygiene'],'aliases old_roots staging no_git_checkout'), rollback=d['rollback'])
+              else:
+                  assert d['checks']['rollback_debb9d1'] and d['checks']['mobile_login_orientation_local_public']
+                  for target in ['local','public']:
+                      web = d['findings']['native_web'][target]
+                      assert web['pass'] and web['text_pass'] and not web['obsolete_selector']
+                      assert web['actual_sha256'] == '23faa929b8579f1168f89f93d33af839634b24bcc3db77351f7aee06b7bd0baf'
+                      assert web['actual_git_blob'] == '01e8232089d929a5aecb3193f12b8b142a730077' and web['actual_bytes'] == 48459
+                      assert web['text_sha256'] == '31e4c32475700ed58b9f8f06fe0fa79d51bae16035d48c669996178974c0d8a5'
+                  result['database'] = counts(d['metrics']['database'],catalogue + ' migrations')
+              print('VIVOAPK_RECEIPT_' + kind + '=' + json.dumps(result, separators=(',',':')))
+          PY
       - name: Compare every PR tree without changing refs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,7 +90,7 @@ jobs:
           [[ "$main" =~ ^[0-9a-f]{40}$ ]]
           # A new batch needs reviewed PR numbers in this exact workflow.
           # An empty batch checks and retires only the current maintenance PR.
-          prs=()
+          prs=(684 685)
           if test "$GITHUB_EVENT_NAME" = push; then
             test "$GITHUB_SHA" = "$main"
             own=$(gh api "$repo/commits/$main/pulls" | jq -er --arg sha "$main" --arg repo "$GITHUB_REPOSITORY" '
