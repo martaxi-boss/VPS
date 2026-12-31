@@ -32,7 +32,7 @@ jobs:
           [[ "$main" =~ ^[0-9a-f]{40}$ ]]
           # A new batch needs reviewed PR numbers in this exact workflow.
           # An empty batch checks and retires only the current maintenance PR.
-          prs=(657 658 659 660 661)
+          prs=()
           if test "$GITHUB_EVENT_NAME" = push; then
             test "$GITHUB_SHA" = "$main"
             own=$(gh api "$repo/commits/$main/pulls" | jq -er --arg sha "$main" --arg repo "$GITHUB_REPOSITORY" '
@@ -46,6 +46,7 @@ jobs:
             [[ "$branch" =~ ^chore/vivoapk-[a-z0-9-]+$ ]]
             head=$(jq -er .pull_request.head.sha "$GITHUB_EVENT_PATH")
             [[ "$head" =~ ^[0-9a-f]{40}$ ]]
+            test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$head"
             git merge-base --is-ancestor "$main" "$head"
             test "$(git rev-parse "$head^{tree}")" = "$(git rev-parse "$GITHUB_SHA^{tree}")"
             echo "MAINTENANCE_PREVIEW_TREE=PASS"
