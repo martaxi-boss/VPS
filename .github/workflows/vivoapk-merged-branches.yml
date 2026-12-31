@@ -27,6 +27,7 @@ jobs:
         run: &verify |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = martaxi-boss/VPS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           repo="repos/$GITHUB_REPOSITORY"
           main=$(gh api "$repo/branches/main" --jq 'select(.protected) | .commit.sha')
           [[ "$main" =~ ^[0-9a-f]{40}$ ]]
