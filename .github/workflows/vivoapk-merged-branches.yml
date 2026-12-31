@@ -52,6 +52,18 @@ jobs:
             test "$(git rev-parse "$GITHUB_SHA^2")" = "$head"
             git merge-base --is-ancestor "$main" "$head"
             test "$(git rev-parse "$head^{tree}")" = "$(git rev-parse "$GITHUB_SHA^{tree}")"
+            # A rename would pass as cleanup even though it also carries a new job.
+            # Compare the same path scope used by the dispatcher before merging.
+            vivoapk_added_requests() {
+              git diff "$@" --name-only --diff-filter=A "$main" "$head" -- ferrari-requests/ |
+                awk '/^ferrari-requests\/job-vivoapk-.*\.json$/ {print}'
+            }
+            visible=$(vivoapk_added_requests)
+            intended=$(vivoapk_added_requests --no-renames)
+            if test "$visible" != "$intended"; then
+              echo '::error::Add the new VivoAPK request first. Remove completed requests in a separate change.'
+              exit 1
+            fi
             echo "MAINTENANCE_PREVIEW_TREE=PASS"
           fi
           plan="$RUNNER_TEMP/ref-plan"
