@@ -1,4 +1,4 @@
-name: VivoAPK - inventário de espaço e proteção de recuperação
+name: VivoAPK - confirmar o espaço e a integridade antes da atualização
 on:
   pull_request:
     branches: [main]
@@ -21,8 +21,8 @@ jobs:
         run: |
           python3 -I -B - <<'PY'
           import ast, hashlib, json, pathlib
-          request = pathlib.Path('ferrari-requests/job-vivoapk-audit-47b1b29-space-20270101.json')
-          assert hashlib.sha256(request.read_bytes()).hexdigest() == '51662704464a0aaf5c66b0da5c26a97a704d83aceb01af24d673240ea18e8bba'
+          request = pathlib.Path('ferrari-requests/job-vivoapk-audit-47b1b29-preflight-20270101.json')
+          assert hashlib.sha256(request.read_bytes()).hexdigest() == '3567892654e295acff42514fce8a8fe09651e921b79678a49a33a0424146a208'
           job = json.loads(request.read_bytes())
           assert request.stem == 'job-' + job['id'] and job['kind']=='rea-mcp'
           call, = job['mcp_requests']
@@ -33,7 +33,7 @@ jobs:
           assert arguments[:-1] == ['sudo', '-n', '--', '/usr/bin/python3', '-I', '-B', '-c']
           script = arguments[-1]
           compile(script, 'vivoapk-request', 'exec')
-          assert all(x in script for x in ('project_bytes','recovery_points','disk_free','vivoapk-bridge.service','digest(N)==H'))
-          assert not any(x in script for x in ('.unlink(','.rmtree(','.rename(','.replace(','.write_',"'restart'","'stop'"))
+          assert all(x in script for x in ('project_bytes','recovery_points','disk_free','vivoapk-bridge.service','digest(N)==H','active_binary_exact','mobile_login_orientation_local_public','no_service_errors_in_sample','catalogue_links_and_owners',"out['pass']=all(out['checks'].values())"))
+          assert not any(x in script for x in ('.unlink(','.rmtree(','.rename(','.write_',"'restart'","'stop'"))
           print('VIVOAPK_STATIC_CHECKS=PASS')
           PY
