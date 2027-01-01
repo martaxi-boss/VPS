@@ -14,47 +14,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Validate the request without executing it
-        run: |
-          python3 -I -B - <<'PY'
-          import ast, json, pathlib
-          request = pathlib.Path('ferrari-requests/job-vivoapk-fresh-readonly-audit-e9d3d3d-android-automatic-20270101.json')
-          job = json.loads(request.read_bytes())
-          assert request.stem == 'job-' + job['id']
-          call, = job['mcp_requests']
-          wrapper = call['params']['arguments']['arguments'][1]
-          arguments, = [ast.literal_eval(node.args[0]) for node in ast.walk(ast.parse(wrapper))
-                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'run']
-          assert arguments[:-1] == ['sudo', '-n', '--', '/usr/bin/python3', '-I', '-B', '-c']
-          script = arguments[-1]
-          compile(script, 'vivoapk-request', 'exec')
-          for item in ['e9d3d3de498b94041b781d477478d3b297381185', '614a3131ed059807887080686ffb738598d625f0', 'a1f427076aa04fb90305ffb41f7bed39a9acb2496c7b41925cd96f71e61d0138', 'b2d9db7f684a9855ab01efde79aa678be875d08827062ac16cb46548a6d9c2ca', 'ac2ca6c1288768ce21d1d1baa08871f77f5b4dc7cdc0e69dd180345a05ab27a7',
-                       'landscape_manifest_local_public', '/web/manifest.json', 'rollback-ab7b0ae', 'rollback-e9d3d3d']:
-              assert item in script
-          assert "landscape_manifests" in script and "active_binary_exact" in script
-          assert "restart" not in script and "os.replace(" not in script
-          print('VIVOAPK_STATIC_CHECKS=PASS')
-          PY
-      - name: Read the evidence produced by run 53087369542
+      - name: Read the evidence produced by run 53087603775
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18380891191/zip" > "$RUNNER_TEMP/receipt.zip"
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18381215565/zip" > "$RUNNER_TEMP/receipt.zip"
       - name: Check the published SHA-256 and read only aggregate evidence
         run: |
           python3 -I -B - <<'PY'
           import hashlib, io, json, os, pathlib, re, zipfile
           payload = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'receipt.zip').read_bytes()
-          assert len(payload) == 100123 and 'sha256:' + hashlib.sha256(payload).hexdigest() == 'sha256:f3d8c1821cb3074031e212c02b555c81b95974118d3843cee5d14174b329fe7b'
+          assert len(payload) == 54496 and 'sha256:' + hashlib.sha256(payload).hexdigest() == 'sha256:7a08e3c6d9b0785ef3e79c076956d15f9b7d50d8368aec5f47ac46a258e5e55d'
           def member(raw, name):
               with zipfile.ZipFile(io.BytesIO(raw)) as z:
                   assert z.namelist().count(name) == 1 and z.getinfo(name).file_size < 2**20
                   return z.read(name)
           response = member(payload, 'ferrari-response.zip')
           report = json.loads(member(response, 'report.json'))
-          assert report['id'] == 'vivoapk-postinstall-native-e9d3d3d-20270101' and report['status'] == 'completed'
+          assert report['id'] == 'vivoapk-fresh-readonly-audit-e9d3d3d-android-automatic-20270101' and report['status'] == 'completed'
           entry, = json.loads(member(response, 'artifacts/rea-mcp-result.json'))['responses']
           norm = entry['response']['result']['structuredContent']['normalized_result']
           assert not norm['truncated'] and norm['settlement']['state'] == 'quiesced'
@@ -73,15 +49,16 @@ jobs:
               assert all(type(v) in (bool,int) and v >= 0 for v in summary.values())
               return summary
           catalog = 'users devices movies series channels programmes'
-          assert data['status'] == 'updated' and data['phase'] == 'complete'
-          assert data['rollback'] == 'previous_executable_available' and data['temporary_delivery_removed'] is True
-          assert data['ci_run'] == 53081377242 and data['zip_sha256'] == '29edc7ce0775014aadbce182caf9cdfbbceff0808d3e7afabc67ceb799071cf1'
-          assert data['real_client_acceptance'] == 'NOT_RUN'
-          out.update(only(data, 'status phase rollback temporary_delivery_removed ci_run zip_sha256 real_client_acceptance'))
-          out['hygiene'] = counts(data['hygiene'], 'aliases old_roots staging no_git_checkout')
-          out['idle'] = counts(data['idle'], 'established_connections pending_connections worker_children recent_devices device_window_seconds samples minimum_seconds')
-          out['before'] = counts(data['before'], catalog)
-          out['after'] = counts(data['after'], catalog)
+          web = {}
+          for endpoint in ['local','public']:
+              item = data['findings']['native_web'][endpoint]
+              assert item['actual_git_blob'] == '442b06a1b026ebde987da71fb9cb2c5dcc8e43f3' and item['actual_sha256'] == 'b2d9db7f684a9855ab01efde79aa678be875d08827062ac16cb46548a6d9c2ca'
+              assert re.fullmatch(r'[0-9a-f]{64}',item['text_sha256']) and item['text_pass'] is True and item['pass'] is True
+              web[endpoint] = counts(item, 'http_status actual_bytes obsolete_selector text_bytes text_pass pass')
+              web[endpoint].update(only(item, 'actual_git_blob actual_sha256 text_sha256'))
+          out['findings'] = {'native_web':web}
+          out['metrics'] = {'database':counts(data['metrics']['database'], catalog+' migrations'),
+                            'sources':counts(data['metrics']['sources'], 'errors_on_active')}
           evidence = dict(id=report['id'], status=report['status'], code=process['code'], exit=process,
                           settlement='quiesced', result=out)
           print('VIVOAPK_VERIFIED_EVIDENCE=' + json.dumps(evidence, separators=(',',':')))
