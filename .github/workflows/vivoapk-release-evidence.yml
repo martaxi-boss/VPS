@@ -1,0 +1,52 @@
+name: VivoAPK - verificar entrega 47b1b29
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/vivoapk-release-evidence.yml'
+      - 'ferrari-requests/job-vivoapk-*-47b1b29-*.json'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-47b1b29:
+    if: github.repository == 'martaxi-boss/VPS' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate the request without executing it
+        run: |
+          python3 -I -B - <<'PY'
+          import ast, json, pathlib
+          request = pathlib.Path('ferrari-requests/job-vivoapk-postinstall-native-47b1b29-20270101.json')
+          import hashlib
+          assert hashlib.sha256(request.read_bytes()).hexdigest() == '473c66702ad2b2fe41a905a095717c8b3667146c7c629f446e6d133e68bb413e'
+          job = json.loads(request.read_bytes())
+          assert request.stem == 'job-' + job['id']
+          call, = job['mcp_requests']
+          wrapper = call['params']['arguments']['arguments'][1]
+          arguments, = [ast.literal_eval(node.args[0]) for node in ast.walk(ast.parse(wrapper))
+                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'run']
+          assert arguments[:-1] == ['sudo', '-n', '--', '/usr/bin/python3', '-I', '-B', '-c']
+          script = arguments[-1]
+          compile(script, 'vivoapk-request', 'exec')
+          for item in ['47b1b29b8e230018a0263c6e3ff60cc6184cb355', '242ac6e93cb01701c41d71f33e679ff5d7c37d16', 'a798742175b71d3dd77374699c7d3a7251da5edaffbcbc7d3ff2e6e9a6b8d047', '3d54639a5a5c87686cc965b2e8d03ef0395c05fd5a91a1a58e1da5f03cc2a211', 'a1f427076aa04fb90305ffb41f7bed39a9acb2496c7b41925cd96f71e61d0138',
+                       'landscape_manifest_local_public', '/web/manifest.json', 'rollback-ab7b0ae', 'rollback-47b1b29']:
+              assert item in script
+          assert "device_idle()\n                check_idle(pid)\n                os.replace(staged,NATIVE)" in script
+          assert "curl_json(base+'/web/manifest.json')" in script
+          assert "good(['systemctl','restart',SERVICE],55)" in script
+          assert script.count("['systemctl','restart',SERVICE]") == 2
+          assert "SERVICE='vivoapk-bridge.service'" in script
+          assert "'76c304890b33387b2ad3c884e269d8c2f512e677bfa18fcffe08908854e6b7ab'" in script and "'ci_run':53149788174" in script
+          assert "old_native_executable_preserved" in script and "idle_reconfirmed_at_restart" in script
+          assert 'previous_recovery_e9d3d3d' in script and 'sensor_and_caption_scripts_match' in script
+          assert 'idle_interval(pid)' in script and "interval '7 minutes'" in script
+          assert "state','established'" in script and "bridge_worker_running" in script
+          assert "os.link(NATIVE,BACKUP,follow_symlinks=False)" in script and "require(digest(BACKUP)==OLD,'rollback_digest')" in script
+          assert "device_idle()\n                require(properties()['MainPID']==pid,'bridge_pid_changed')\n                check_idle(pid)" in script
+          print('VIVOAPK_STATIC_CHECKS=PASS')
+          PY
