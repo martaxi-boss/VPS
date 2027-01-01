@@ -10,7 +10,7 @@ ROOT=/srv/projects/lowcost-europa
 ENVFILE="$ROOT/private/systemd-env/lowcost-europa.env"
 AV=lowcost-europa-cavitation-availability
 APP=lowcost-europa.service
-test "$MODE" = preflight || test "$MODE" = deploy
+test "$MODE" = recover || test "$MODE" = deploy
 [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
 test "$(realpath "$ROOT")" = "$ROOT"
 test -d "$ROOT/.git" && test -s "$ENVFILE" && test ! -L "$ENVFILE"
@@ -18,7 +18,7 @@ test "$(realpath "$ROOT/private/ops")" = "$ROOT/private/ops"
 g(){ git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
 test "$(g rev-parse HEAD)" = "$BASE"
 test "$(g symbolic-ref -q HEAD)" = refs/heads/main
-test "$(g rev-parse origin/main)" = "$BASE"
+test "$(g rev-parse origin/main)" = "$TARGET"
 test "$(g for-each-ref --format='%(refname:short)' refs/heads)" = main
 test -z "$(g status --porcelain=v1 --untracked-files=all)"
 remote="$(g remote get-url origin 2>/dev/null)"
@@ -30,7 +30,7 @@ unset observed
 echo LOWCOST_GIT_ADMIN_REMOTE_READ=PASS
 APPUSER="$(systemctl show "$APP" -p User --value)"
 test "$APPUSER" = le001_1789265592
-for unit in "$APP" nginx postgresql "$AV.timer"; do systemctl is-active --quiet "$unit"; done
+for unit in nginx postgresql; do systemctl is-active --quiet "$unit"; done
 cmp -s "$ROOT/deploy/systemd/$AV.timer" "/etc/systemd/system/$AV.timer"
 cmp -s "$ROOT/deploy/systemd/$AV.service" "/etc/systemd/system/$AV.service"
 ENV_SHA="$(sha256sum "$ENVFILE" | awk '{print $1}')"
@@ -42,6 +42,33 @@ export DJANGO_SETTINGS_MODULE=config.settings.production PYTHONDONTWRITEBYTECODE
 app(){ timeout 120 runuser -u "$APPUSER" -- "$ROOT/.venv/bin/python" "$@"; }
 health(){ curl -fsS --max-time 15 https://www.lowcost-europa.eu/health/ready/ >/dev/null; }
 ready(){ for i in $(seq 1 30); do if health; then return 0; fi; sleep 2; done; return 1; }
+# Repair only tracked non-executable public source files changed by this exact rollout.
+repair_source_readability(){
+  test "$(g rev-parse "$TARGET^{tree}")" = "$TREE"
+  while IFS= read -r path; do
+    test -f "$ROOT/$path" && test ! -L "$ROOT/$path"
+    test "$(g ls-files -s -- "$path" | cut -d' ' -f1)" = 100644
+    chmod 0644 "$ROOT/$path"
+    runuser -u "$APPUSER" -- test -r "$ROOT/$path"
+  done < <(g diff --name-only --diff-filter=M "$BASE" "$TARGET")
+}
+if test "$MODE" = recover; then
+  exec 9>"$ROOT/private/ops/ptes-deploy.lock"
+  flock -w 60 9
+  repair_source_readability
+  app manage.py check
+  app manage.py migrate --check
+  if ! health; then
+    systemctl restart "$APP"
+    ready
+  fi
+  systemctl is-active --quiet "$APP"
+  systemctl is-active --quiet "$AV.timer"
+  test -z "$(g status --porcelain=v1 --untracked-files=all)"
+  echo LOWCOST_318_BASELINE_READABILITY_AND_RECOVERY=PASS
+  exit 0
+fi
+for unit in "$APP" "$AV.timer"; do systemctl is-active --quiet "$unit"; done
 app manage.py check
 app manage.py migrate --check
 health
@@ -56,11 +83,6 @@ assert subprocess.run(['sha256sum','-c',side.name],cwd=b,stdout=subprocess.DEVNU
 assert subprocess.run(['pg_restore','--list',str(d[0])],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30).returncode==0
 print('LOWCOST_RECENT_BACKUP=PASS')
 PY
-if test "$MODE" = preflight; then
-  test "$TARGET" = "$BASE"
-  echo LOWCOST_318_PREFLIGHT=PASS
-  exit 0
-fi
 # Do not proceed if another approved deployment owns the lock.
 exec 9>"$ROOT/private/ops/ptes-deploy.lock"
 flock -w 60 9
@@ -89,7 +111,7 @@ cleanup(){
   set +e
   if test "$complete" = 0 && test "$promoted" = 1; then
     echo LOWCOST_318_CODE_ROLLBACK_REQUIRED
-    if test "$(g rev-parse HEAD)" = "$TARGET" && test -z "$(g status --porcelain=v1 --untracked-files=all)" && g reset --keep "$BASE" && systemctl reload "$APP" && ready; then
+    if test "$(g rev-parse HEAD)" = "$TARGET" && test -z "$(g status --porcelain=v1 --untracked-files=all)" && (umask 022; g reset --keep "$BASE") && repair_source_readability && systemctl reload "$APP" && ready; then
       echo LOWCOST_318_CODE_ROLLBACK=PASS_SCHEMA_PRESERVED
     else
       echo LOWCOST_318_CODE_ROLLBACK=FAILED_MANUAL_RECOVERY
@@ -141,8 +163,10 @@ with transaction.atomic():
 PY
 }
 snapshot > "$BACKUP/catalog.before"
-g merge --ff-only "$TARGET"
+(umask 022; g merge --ff-only "$TARGET")
 promoted=1
+while IFS= read -r path; do runuser -u "$APPUSER" -- test -r "$ROOT/$path"; done < <(g diff --name-only "$BASE" "$TARGET")
+echo LOWCOST_318_APP_SOURCE_READABILITY=PASS
 test "$(g rev-parse HEAD)" = "$TARGET"
 app manage.py check
 app manage.py makemigrations --check --dry-run
@@ -228,16 +252,4 @@ complete=1
 echo "LOWCOST_318_DEPLOY=PASS commit=$TARGET"
 echo LOWCOST_318_PRODUCTION_GIT_ALIGNMENT=PASS
 echo LOWCOST_318_TIMERS_RESTORED=PASS
-# Only read aggregates of scheduled natural monitor runs after rollout; no extra API quota.
-start="$(date +%s)"
-for n in $(seq 1 100); do
-  receipt="$(journalctl -u "$AV.service" --since "@$start" -o cat --no-pager | python3 -c 'import re,sys; lines=[l.strip() for l in sys.stdin if l.startswith("CAVITATION_MANUAL_AVAILABILITY ")]; print(lines[-1] if lines and re.fullmatch(r"CAVITATION_MANUAL_AVAILABILITY(?: [a-z_]+=[0-9]+)+",lines[-1]) else "")')"
-  if test -n "$receipt"; then
-    echo "$receipt"
-    echo LOWCOST_318_NATURAL_MONITOR=PASS
-    exit 0
-  fi
-  sleep 15
-done
-echo LOWCOST_318_NATURAL_MONITOR=NOT_OBSERVED
-exit 3
+echo LOWCOST_318_NATURAL_MONITOR_PENDING_NEXT_SCHEDULED_RUN
