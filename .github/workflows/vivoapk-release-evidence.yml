@@ -1,0 +1,39 @@
+name: VivoAPK - inventário de espaço e proteção de recuperação
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/vivoapk-release-evidence.yml'
+      - 'ferrari-requests/job-vivoapk-*.json'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.repository == 'martaxi-boss/VPS' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate the exact bounded request without running it
+        run: |
+          python3 -I -B - <<'PY'
+          import ast, hashlib, json, pathlib
+          request = pathlib.Path('ferrari-requests/job-vivoapk-audit-47b1b29-space-20270101.json')
+          assert hashlib.sha256(request.read_bytes()).hexdigest() == '51662704464a0aaf5c66b0da5c26a97a704d83aceb01af24d673240ea18e8bba'
+          job = json.loads(request.read_bytes())
+          assert request.stem == 'job-' + job['id'] and job['kind']=='rea-mcp'
+          call, = job['mcp_requests']
+          assert call['params']['name']=='capture_process_scenario'
+          wrapper = call['params']['arguments']['arguments'][1]
+          arguments, = [ast.literal_eval(node.args[0]) for node in ast.walk(ast.parse(wrapper))
+                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'run']
+          assert arguments[:-1] == ['sudo', '-n', '--', '/usr/bin/python3', '-I', '-B', '-c']
+          script = arguments[-1]
+          compile(script, 'vivoapk-request', 'exec')
+          assert all(x in script for x in ('project_bytes','recovery_points','disk_free','vivoapk-bridge.service','digest(N)==H'))
+          assert not any(x in script for x in ('.unlink(','.rmtree(','.rename(','.replace(','.write_',"'restart'","'stop'"))
+          print('VIVOAPK_STATIC_CHECKS=PASS')
+          PY
