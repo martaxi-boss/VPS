@@ -1,15 +1,17 @@
 # VivoAPK na VPS
 
-A versão [c1c8fc7](https://github.com/martaxi-boss/Vivoapk/commit/c1c8fc7aa1297abae9497e9f21d59255e02eafa9) serve os menus e a correção de legendas do Web alojado na LG. O leitor usa a pista escolhida na ficha e distingue as línguas do som e das legendas. Quando não há fotografia, o cartão do elenco dá acesso à ficha pelo nome. A Samsung recebe os estilos compatíveis. A atualização contínua das legendas e os painéis completos no Tizen requerem o pacote com extensão, assinatura e instalação locais.
+A [versão 64b61e8](https://github.com/martaxi-boss/Vivoapk/commit/64b61e8d23fa56298a4601f85e704309d0b6d81d) entrou em serviço em 2027-01-01 às 23:07:06 UTC. Corrige a retoma de filmes e episódios, o regresso à biblioteca e o lado dos menus no Android. Também permite terminar uma sessão antes da primeira reprodução. Mantém o login Mega OTT, o leitor Jellyfin e as correções de legendas.
 
-A [instalação](https://github.com/martaxi-boss/VPS/actions/runs/52984039926) passou 28 verificações em 2026-12-31. O processo confirmou uma janela sem atividade recente, sem ligações pendentes ou estabelecidas e sem processos auxiliares do VivoAPK. Guardou o executável 878d666 antes da troca, voltou a verificar a disponibilidade e reiniciou apenas o VivoAPK. O pedido utilizou o [pacote validado](https://github.com/martaxi-boss/Vivoapk/actions/runs/52979260454).
+## Instalação e recuperação
 
-A [auditoria independente](https://github.com/martaxi-boss/VPS/actions/runs/52984294995) passou 39 verificações. Confirmou o processo ativo, a cópia anterior e os scripts de menus e de legendas locais e públicos. Confirmou também as regras para televisores na resposta pública e local de Branding. Os resultados de reprodução provêm de [ensaios com conteúdo sintético](https://github.com/martaxi-boss/Vivoapk/actions/runs/52974813624). Falta a verificação nos aparelhos físicos.
+A [entrega](https://github.com/martaxi-boss/VPS/actions/runs/53213786209) usou o [pacote validado](https://github.com/martaxi-boss/Vivoapk/actions/runs/53204402968). A [verificação do resultado](https://github.com/martaxi-boss/VPS/actions/runs/53213954832) confirmou 41 controlos. Não havia atividade recente em sete minutos, ligações estabelecidas ou pendentes nem processos auxiliares do leitor nas seis amostras. O instalador guardou a versão 47b1b29, confirmou o seu SHA-256 e voltou a verificar a ausência de atividade antes da troca e do reinício exclusivo do VivoAPK.
 
-Às 14:45 UTC, todas as fontes ativas tinham sido atualizadas nas últimas 13 horas e indicavam zero erros. Filmes, Séries e TV ao vivo tinham registos disponíveis.
+O catálogo manteve 285 071 filmes, 114 053 séries e 41 627 canais. Permaneceram as mesmas oito migrações. Os ficheiros temporários da entrega foram retirados.
 
-A consulta de leitura confirmou a integridade das associações do catálogo. O PostgreSQL conservou as oito migrações e a aplicação não tinha pedidos em espera por bloqueios. A auditoria confirmou as cópias de recuperação e a remoção dos ficheiros temporários da instalação.
+## Auditoria independente
 
-Na amostra das últimas oito horas, o serviço registou 0 erros e 3 avisos. Houve 3 cancelamentos ao listar o catálogo de TV. A contagem não permite determinar o efeito nos clientes.
+A [auditoria de leitura](https://github.com/martaxi-boss/VPS/actions/runs/53214013136) e a [conferência do resultado](https://github.com/martaxi-boss/VPS/actions/runs/53214116874) confirmaram 56 controlos às 23:08:34 UTC, incluindo o executável ativo, as cópias de recuperação, o serviço, o catálogo, PostgreSQL, Nginx e os ficheiros Web locais e públicos. O disco tinha 27,10 GB livres nessa medição. O servidor conserva as cópias de recuperação.
 
-O [manifesto](https://github.com/martaxi-boss/Vivoapk/blob/main/docs/CANDIDATO.json) e o [registo dos testes](https://github.com/martaxi-boss/Vivoapk/blob/main/docs/ESTADO_PRODUCAO.md) conservam a proveniência. O [estado anterior](https://github.com/martaxi-boss/VPS/blob/8d7491b2a890437230b3b081917db12855b518f7/docs/vivoapk/ESTADO_ATUAL.md) identifica a auditoria de 878d666. Os [relatórios históricos](../VIVOAPK-HISTORICO-FERRARI.md) conservam as intervenções anteriores.
+Os [testes dos clientes](https://github.com/martaxi-boss/Vivoapk/pull/70/checks) usaram dados sintéticos e simuladores. O Android pode rodar brevemente no regresso à ficha. Falta a aceitação em aparelhos físicos. Na Samsung, a extensão Tizen requer assinatura e instalação locais.
+
+O [manifesto](https://github.com/martaxi-boss/Vivoapk/blob/main/docs/CANDIDATO.json), o [estado do projeto](https://github.com/martaxi-boss/Vivoapk/blob/main/docs/ESTADO_PRODUCAO.md), o [registo anterior](https://github.com/martaxi-boss/VPS/blob/02bc96d5e051f75aaa95c450cc0154f357964592/docs/vivoapk/ESTADO_ATUAL.md) e o [histórico](../VIVOAPK-HISTORICO-FERRARI.md) conservam a proveniência.
