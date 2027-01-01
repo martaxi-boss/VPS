@@ -21,7 +21,7 @@ jobs:
         run: |
           python3 -I -B - <<'PY'
           import ast, json, pathlib
-          request = pathlib.Path('ferrari-requests/job-vivoapk-postinstall-native-e9d3d3d-20270101.json')
+          request = pathlib.Path('ferrari-requests/job-vivoapk-fresh-readonly-audit-e9d3d3d-android-automatic-20270101.json')
           job = json.loads(request.read_bytes())
           assert request.stem == 'job-' + job['id']
           call, = job['mcp_requests']
@@ -34,12 +34,55 @@ jobs:
           for item in ['e9d3d3de498b94041b781d477478d3b297381185', '614a3131ed059807887080686ffb738598d625f0', 'a1f427076aa04fb90305ffb41f7bed39a9acb2496c7b41925cd96f71e61d0138', 'b2d9db7f684a9855ab01efde79aa678be875d08827062ac16cb46548a6d9c2ca', 'ac2ca6c1288768ce21d1d1baa08871f77f5b4dc7cdc0e69dd180345a05ab27a7',
                        'landscape_manifest_local_public', '/web/manifest.json', 'rollback-ab7b0ae', 'rollback-e9d3d3d']:
               assert item in script
-          assert "device_idle()\n                check_idle(pid)\n                os.replace(staged,NATIVE)" in script
-          assert "curl_json(base+'/web/manifest.json')" in script
-          assert "good(['systemctl','restart',SERVICE],55)" in script
-          assert script.count("['systemctl','restart',SERVICE]") == 2
-          assert "SERVICE='vivoapk-bridge.service'" in script
-          assert "'29edc7ce0775014aadbce182caf9cdfbbceff0808d3e7afabc67ceb799071cf1'" in script and "'ci_run':53081377242" in script
-          assert "old_native_executable_preserved" in script and "idle_reconfirmed_at_restart" in script
+          assert "landscape_manifests" in script and "active_binary_exact" in script
+          assert "restart" not in script and "os.replace(" not in script
           print('VIVOAPK_STATIC_CHECKS=PASS')
+          PY
+      - name: Read the evidence produced by run 53087369542
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18380891191/zip" > "$RUNNER_TEMP/receipt.zip"
+      - name: Check the published SHA-256 and read only aggregate evidence
+        run: |
+          python3 -I -B - <<'PY'
+          import hashlib, io, json, os, pathlib, re, zipfile
+          payload = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'receipt.zip').read_bytes()
+          assert len(payload) == 100123 and 'sha256:' + hashlib.sha256(payload).hexdigest() == 'sha256:f3d8c1821cb3074031e212c02b555c81b95974118d3843cee5d14174b329fe7b'
+          def member(raw, name):
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  assert z.namelist().count(name) == 1 and z.getinfo(name).file_size < 2**20
+                  return z.read(name)
+          response = member(payload, 'ferrari-response.zip')
+          report = json.loads(member(response, 'report.json'))
+          assert report['id'] == 'vivoapk-postinstall-native-e9d3d3d-20270101' and report['status'] == 'completed'
+          entry, = json.loads(member(response, 'artifacts/rea-mcp-result.json'))['responses']
+          norm = entry['response']['result']['structuredContent']['normalized_result']
+          assert not norm['truncated'] and norm['settlement']['state'] == 'quiesced'
+          def only(item, keys):
+              return {k:item[k] for k in keys.split()}
+          process = only(norm['exit'], 'code signal reason')
+          assert process == {'code':0, 'signal':0, 'reason':'exited'}
+          data = json.loads(''.join(f['data'] for f in norm['frames']))
+          out = only(data, 'pass source native_tree active_sha256 timestamp_utc checks')
+          assert data['pass'] is True and data['source'] == 'e9d3d3de498b94041b781d477478d3b297381185' and data['native_tree'] == '614a3131ed059807887080686ffb738598d625f0'
+          assert data['active_sha256'] == 'a1f427076aa04fb90305ffb41f7bed39a9acb2496c7b41925cd96f71e61d0138' and re.fullmatch(r'[0-9:.+TZ-]{18,42}', data['timestamp_utc'])
+          assert all(re.fullmatch(r'[a-z0-9_]{2,96}', k) and v is True for k,v in out['checks'].items())
+          assert out['checks']['landscape_manifest_local_public']
+          def counts(d, keys):
+              summary = only(d, keys)
+              assert all(type(v) in (bool,int) and v >= 0 for v in summary.values())
+              return summary
+          catalog = 'users devices movies series channels programmes'
+          assert data['status'] == 'updated' and data['phase'] == 'complete'
+          assert data['rollback'] == 'previous_executable_available' and data['temporary_delivery_removed'] is True
+          assert data['ci_run'] == 53081377242 and data['zip_sha256'] == '29edc7ce0775014aadbce182caf9cdfbbceff0808d3e7afabc67ceb799071cf1'
+          assert data['real_client_acceptance'] == 'NOT_RUN'
+          out.update(only(data, 'status phase rollback temporary_delivery_removed ci_run zip_sha256 real_client_acceptance'))
+          out['hygiene'] = counts(data['hygiene'], 'aliases old_roots staging no_git_checkout')
+          out['idle'] = counts(data['idle'], 'established_connections pending_connections worker_children recent_devices device_window_seconds samples minimum_seconds')
+          out['before'] = counts(data['before'], catalog)
+          out['after'] = counts(data['after'], catalog)
+          evidence = dict(id=report['id'], status=report['status'], code=process['code'], exit=process,
+                          settlement='quiesced', result=out)
+          print('VIVOAPK_VERIFIED_EVIDENCE=' + json.dumps(evidence, separators=(',',':')))
           PY
