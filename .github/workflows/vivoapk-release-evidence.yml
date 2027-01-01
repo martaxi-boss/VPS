@@ -1,4 +1,4 @@
-name: VivoAPK - auditoria de leitura e9d3d3d
+name: VivoAPK - confirmar a auditoria de e9d3d3d
 on:
   pull_request:
     branches: [main]
@@ -14,32 +14,37 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Validate the request without executing it
+      - name: Read the evidence produced by run 53136565996
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18400136922/zip" > "$RUNNER_TEMP/receipt.zip"
+      - name: Check the published SHA-256 and read only aggregate evidence
         run: |
           python3 -I -B - <<'PY'
-          import ast, json, pathlib
-          request = pathlib.Path('ferrari-requests/job-vivoapk-audit-e9d3d3d-orientation-20270101.json')
-          import hashlib
-          assert hashlib.sha256(request.read_bytes()).hexdigest() == 'b8d638fed0fa71f8a21db00610563be744bed8baf6d90b1e7270c62048671e3e'
-          job = json.loads(request.read_bytes())
-          assert request.stem == 'job-' + job['id']
-          call, = job['mcp_requests']
-          wrapper = call['params']['arguments']['arguments'][1]
-          arguments, = [ast.literal_eval(node.args[0]) for node in ast.walk(ast.parse(wrapper))
-                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'run']
-          assert arguments[:-1] == ['sudo', '-n', '--', '/usr/bin/python3', '-I', '-B', '-c']
-          script = arguments[-1]
-          compile(script, 'vivoapk-request', 'exec')
-          for item in ['e9d3d3de498b94041b781d477478d3b297381185', '614a3131ed059807887080686ffb738598d625f0', 'a1f427076aa04fb90305ffb41f7bed39a9acb2496c7b41925cd96f71e61d0138', 'b2d9db7f684a9855ab01efde79aa678be875d08827062ac16cb46548a6d9c2ca', 'ac2ca6c1288768ce21d1d1baa08871f77f5b4dc7cdc0e69dd180345a05ab27a7',
-                       'landscape_manifest_local_public', '/web/manifest.json', 'rollback-ab7b0ae', 'rollback-e9d3d3d']:
-              assert item in script
-          assert "landscape_manifests" in script and "active_binary_exact" in script
-          assert "restart" not in script and "os.replace(" not in script
-          assert "default_transaction_read_only=on" in script
-          assert "out['metrics']={}" in script and "out['findings']={}" in script
-          assert 'catalogue_links_and_owners' in script and 'sources_current' in script
-          print('VIVOAPK_STATIC_CHECKS=PASS')
+          import hashlib, io, json, os, pathlib, re, zipfile
+          payload = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'receipt.zip').read_bytes()
+          assert len(payload) == 64482 and 'sha256:' + hashlib.sha256(payload).hexdigest() == 'sha256:e3b0c9133c6dbaa88bab58d1fbe3b9ca6216fb3c21046b1a54c6749a766925f0'
+          def member(raw, name):
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  assert z.namelist().count(name) == 1 and z.getinfo(name).file_size < 2**20
+                  return z.read(name)
+          response = member(payload, 'ferrari-response.zip')
+          report = json.loads(member(response, 'report.json'))
+          assert report['id'] == 'vivoapk-audit-e9d3d3d-orientation-20270101' and report['status'] == 'completed'
+          entry, = json.loads(member(response, 'artifacts/rea-mcp-result.json'))['responses']
+          norm = entry['response']['result']['structuredContent']['normalized_result']
+          assert not norm['truncated'] and norm['settlement']['state'] == 'quiesced'
+          def only(item, keys):
+              return {k:item[k] for k in keys.split()}
+          process = only(norm['exit'], 'code signal reason')
+          data = json.loads(''.join(f['data'] for f in norm['frames']))
+          assert not data['metrics'] and not data['findings']
+          assert data['source'] == 'e9d3d3de498b94041b781d477478d3b297381185' and data['native_tree'] == '614a3131ed059807887080686ffb738598d625f0'
+          assert data['active_sha256'] == 'a1f427076aa04fb90305ffb41f7bed39a9acb2496c7b41925cd96f71e61d0138' and re.fullmatch(r'[0-9:.+TZ-]{18,42}', data['timestamp_utc'])
+          checks = data['checks']
+          assert all(re.fullmatch(r'[a-z0-9_]{2,96}', k) and type(v) is bool for k,v in checks.items())
+          assert {'active_binary_exact','landscape_manifest_local_public','mobile_login_orientation_local_public','landscape_only_local_public','catalogue_links_and_owners','sources_current','service_stable'} <= checks.keys()
+          print('VIVOAPK_AUDIT_RESULT=' + json.dumps(only(data,'timestamp_utc checks pass'), separators=(',',':')))
+          assert process == {'code':0, 'signal':0, 'reason':'exited'}
+          assert len(checks)==52 and all(checks.values()) and data['pass'] is True
           PY
