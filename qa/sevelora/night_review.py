@@ -99,6 +99,11 @@ def snapshot(r,before,secret):
     return sha(encode([REVIEWER,secret,r["nonce"],r["issued"],r["offset"],
                        sorted((k,sha(v)) for k,v in before.items())]))
 
+def technical_accept(m,source,pair,lang):
+    # Same gate for preview and the encrypted reviewer hints; never approval.
+    return (m.accepted(source,pair,lang) and
+            all(m.guard.number_sequence(source[f])==m.guard.number_sequence(pair[f]) for f in FIELDS))
+
 def eligible(d,doc,offset):
     m=d.m
     source,cache,review,overlay,queue=(doc[k] for k in ("source","cache","review","overlay","queue"))
@@ -120,7 +125,13 @@ def eligible(d,doc,offset):
             rawSourceHash=m.guard.source_hash(p),sourceHash=m.guard.source_hash(q),candidates={}))
         pair=m.candidate(p,cache,l)
         need(pair and row["candidateHash"]==m.pair_hash(pair),"CANDIDATE")
-        group["candidates"][l]=dict(text=pair,candidateHash=row["candidateHash"],status=row["status"])
+        # Queue status describes the formatting proposal, not necessarily
+        # the raw machine text. Carry both over the encrypted channel only.
+        proposed=row.get("proposedText",pair)
+        need(row["proposedTargetHash"]==m.pair_hash(proposed),"PROPOSAL")
+        group["candidates"][l]=dict(text=pair,candidateHash=row["candidateHash"],status=row["status"],
+            reviewText=proposed,formatChanges=row["formatChanges"],
+            rawPasses=technical_accept(m,q,pair,l),reviewPasses=technical_accept(m,q,proposed,l))
     return list(groups.values())[offset:offset+LIMIT],len(groups)
 
 def pairkey(row):
@@ -162,10 +173,18 @@ def preview(d,core,doc,groups,batch,challenge,*,now=None):
            for g in groups for l,c in g["candidates"].items()]
     def accept(key,text):
         p=current[key[0]]
-        return (m.accepted(p,text,key[1]) and
-                all(m.guard.number_sequence(p[f])==m.guard.number_sequence(text[f]) for f in FIELDS))
-    checked=core.bind_review(index,receipt,snapshot=challenge,reviewer=REVIEWER,fields=FIELDS,
-                             target_hash=m.pair_hash,accept=accept)
+        return technical_accept(m,p,text,key[1])
+    try:
+        checked=core.bind_review(index,receipt,snapshot=challenge,reviewer=REVIEWER,fields=FIELDS,
+                                 target_hash=m.pair_hash,accept=accept)
+    except ValueError as exc:
+        # Fixed, non-commercial error classes; never log exception text.
+        code={"Missing review policy":"REVIEW_POLICY",
+              "Wrong review scope":"REVIEW_SCOPE",
+              "Ambiguous pending pair":"REVIEW_DUPLICATE",
+              "Decision outside current pending set":"REVIEW_BINDING",
+              "Unverified final text":"REVIEW_TEXT"}.get(str(exc),"REVIEW_GATE")
+        raise Refused(code) from None
     for a in checked:
         i,l=pairkey(a)
         old[i,l]={**a,"rawSourceHash":m.guard.source_hash(products[i]),"reviewedFields":list(FIELDS)}
@@ -389,6 +408,14 @@ def make_batch(bundle,answers):
         group=groups[i]
         candidate=group["candidates"][l]
         need(type(a["text"]) is dict and set(a["text"])==set(FIELDS),"TARGET_FIELDS")
+        # An unchanged proposal already known to fail must not need a
+        # production attempt. Edited text (or corrected PT) still requires
+        # the full independent server gate; these hints grant no approval.
+        if a["pt"] is None:
+            need(not (a["text"]==candidate["text"] and candidate.get("rawPasses") is False),
+                 "RAW_TEXT_NEEDS_CORRECTION")
+            need(not (a["text"]==candidate.get("reviewText") and candidate.get("reviewPasses") is False),
+                 "PROPOSED_TEXT_NEEDS_CORRECTION")
         source=group["sourceHash"]
         if a["pt"] is not None:
             pt=a["pt"]

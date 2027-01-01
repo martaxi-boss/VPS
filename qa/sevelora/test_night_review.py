@@ -73,6 +73,35 @@ bad=copy.deepcopy(answers)
 for row in bad[:4]:row["pt"]["description"]="Marca: medida 12 cm."
 refuse(lambda:check(b.make_batch(bundle,bad)))
 refuse(lambda:b.preview(d,core,{**doc,**result},b.eligible(d,{**doc,**result},0)[0],batch,token))
+# Regression: a clean queue status can refer to a formatting proposal,
+# while the raw provider candidate does not pass the production gate.
+case=copy.deepcopy(doc)
+pid=groups[-1]["id"]
+case["cache"]["entries"][pid]["translations"]["es"]["name"]["text"]="MARCA item"
+case["queue"]=d.review_queue(cat,case["cache"],{**case["overlay"],"editorialReview":review})
+case["queue"]["sourceCatalogSha256"]="fake"
+selection,_=b.eligible(d,case,0)
+item=next(g for g in selection if g["id"]==pid)
+candidate=item["candidates"]["es"]
+assert candidate["status"]=="structurally_clean"
+assert candidate["text"]["name"]=="MARCA item" and candidate["reviewText"]["name"]=="Marca item"
+assert candidate["rawPasses"] is False and candidate["reviewPasses"] is True
+assert candidate["formatChanges"]=={"name":["existing_brand_case"]}
+answer=dict(id=pid,language="es",checks=["meaning","language","facts"],decision="approved",
+            text=candidate["text"],pt=None)
+case_bundle=dict(snapshot=token,groups=selection)
+refuse(lambda:b.make_batch(case_bundle,[answer]))
+answer["text"]=candidate["reviewText"]
+assert candidate["candidateHash"]!=m.pair_hash(answer["text"])
+assert len(b.preview(d,core,case,selection,b.make_batch(case_bundle,[answer]),token)["queue"]["records"])==39
+# The final-text gate still rejects edited text and reports only a fixed code.
+answer["text"]=dict(candidate["reviewText"],description="Marca: length 23 cm.")
+try:
+    b.preview(d,core,case,selection,b.make_batch(case_bundle,[answer]),token)
+except b.Refused as exc:
+    assert str(exc)=="REVIEW_TEXT"
+else:raise AssertionError("edited measure accepted")
+print("SYNTHETIC_PROPOSAL_GATE_PASS")
 # Complete round trip over the real client CLI, with no external calls.
 with tempfile.TemporaryDirectory() as work,tempfile.TemporaryDirectory() as server:
     def cli(*args):
