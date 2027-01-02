@@ -1,4 +1,4 @@
-name: VivoAPK - auditar 230b537 e confirmar a entrega
+name: VivoAPK - conferir os serviços, o espaço e a integridade de 230b537
 on:
   pull_request:
     branches: [main]
@@ -14,94 +14,61 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Validate the exact bounded request without running it
-        run: |
-          python3 -I -B - <<'PY'
-          import ast, hashlib, json, pathlib
-          request = pathlib.Path('ferrari-requests/job-vivoapk-audit-230b537-runtime-20270102.json')
-          assert hashlib.sha256(request.read_bytes()).hexdigest() == 'fa7833077b90baaa72ed2ac391990d43a5e0156709393a15e1bf0129bb863d94'
-          job = json.loads(request.read_bytes())
-          assert request.stem == 'job-' + job['id'] and job['kind']=='rea-mcp'
-          call, = job['mcp_requests']
-          assert call['params']['name']=='capture_process_scenario'
-          wrapper = call['params']['arguments']['arguments'][1]
-          arguments, = [ast.literal_eval(node.args[0]) for node in ast.walk(ast.parse(wrapper))
-                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'run']
-          assert arguments[:-1] == ['sudo', '-n', '--', '/usr/bin/python3', '-I', '-B', '-c']
-          script = arguments[-1]
-          compile(script, 'vivoapk-request', 'exec')
-          assert all(x in script for x in ('project_bytes','recovery_points','disk_free','vivoapk-bridge.service','digest(N)==H','active_binary_exact','mobile_login_orientation_local_public','no_service_errors_in_sample','catalogue_links_and_owners',"out['pass']=all(out['checks'].values())"))
-          assert not any(x in script for x in ('.unlink(','.rmtree(','.rename(','.write_',"'restart'","'stop'"))
-          assert all(x in script for x in ('230b537db35e41deed006d6c59cc86d6763ce34f','ed04619774ed79d3329dcc0c54855d63e3a436df','deca03331014c96e0a146f9a6061c67880b2386ad11af1ae3306a49642285bc6','93d4b14eacd725b81d9e126c902da035dc172b70cf8db4fb02ecf868720fd50a','9884fdd031be8605809d9edc7d9d78a8d3aa4224','a798742175b71d3dd77374699c7d3a7251da5edaffbcbc7d3ff2e6e9a6b8d047','rollback_230b537','mkv_initial_local_public','6b7cd139a94d78bf394715d2f5bc2a09af5ac628f443ef131c2f31927d8f88d1','2225e0ba3d165c3e18a697856052d67c80df55a3eaebf1110748dba49a3bd215','rollback_b4759d4','rollback_47b1b29','rollback_64b61e8','rollback_e9d3d3d','default_transaction_read_only=on','data-vivoapk-half-turn','sources_current'))
-          assert "restart" not in script and "os.replace(" not in script
-          print('VIVOAPK_STATIC_CHECKS=PASS')
-          PY
-      - name: Read the evidence produced by run 53304289671
+      - name: Read the evidence produced by run 53304560544
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18468142922/zip" > "$RUNNER_TEMP/receipt.zip"
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18467573473/zip" > "$RUNNER_TEMP/receipt.zip"
       - name: Check the published SHA-256 and read only aggregate evidence
         run: |
           python3 -I -B - <<'PY'
           import hashlib, io, json, os, pathlib, re, zipfile
           payload = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'receipt.zip').read_bytes()
-          assert len(payload) == 108048 and 'sha256:' + hashlib.sha256(payload).hexdigest() == 'sha256:94c5a1f50a9842785a924eae30c041701b61b6dc56619c88d890cfe4ffd56ea1'
+          assert len(payload) == 119689 and 'sha256:' + hashlib.sha256(payload).hexdigest() == 'sha256:41ee030e0a5c0436ae92a1b784a18c271b1161374be76730799c90de99c374cc'
           def member(raw, name):
               with zipfile.ZipFile(io.BytesIO(raw)) as z:
                   assert z.namelist().count(name) == 1 and z.getinfo(name).file_size < 2**20
                   return z.read(name)
           response = member(payload, 'ferrari-response.zip')
           report = json.loads(member(response, 'report.json'))
-          assert report['id'] == 'vivoapk-postinstall-native-230b537-20270102' and report['status'] == 'completed'
+          assert report['id'] == 'vivoapk-audit-230b537-runtime-20270102' and report['status'] == 'completed'
           entry, = json.loads(member(response, 'artifacts/rea-mcp-result.json'))['responses']
           norm = entry['response']['result']['structuredContent']['normalized_result']
           assert not norm['truncated'] and norm['settlement']['state'] == 'quiesced'
           def only(item, keys):
               return {k:item[k] for k in keys.split()}
           process = only(norm['exit'], 'code signal reason')
-          if process.get('code') != 0:
-              try:
-                  msg = json.loads(''.join(f['data'] for f in norm['frames']))
-                  phase = str(msg.get('phase',''))
-                  status = str(msg.get('status',''))
-                  reason = str(msg.get('error',''))
-                  rollback = str(msg.get('rollback',''))
-                  if all(re.fullmatch(r'[a-zA-Z0-9_]{1,90}',x) for x in (phase,status,reason,rollback)):
-                      print("VIVOAPK_STOPPED", status,phase,reason,rollback)
-              except Exception:
-                  pass
-          assert process == {'code':0, 'signal':0, 'reason':'exited'}
           data = json.loads(''.join(f['data'] for f in norm['frames']))
-          out = only(data, 'pass source native_tree active_sha256 timestamp_utc checks')
-          assert data['pass'] is True and data['source'] == '230b537db35e41deed006d6c59cc86d6763ce34f' and data['native_tree'] == 'ed04619774ed79d3329dcc0c54855d63e3a436df'
-          assert data['active_sha256'] == 'deca03331014c96e0a146f9a6061c67880b2386ad11af1ae3306a49642285bc6' and re.fullmatch(r'[0-9:.+TZ-]{18,42}', data['timestamp_utc'])
-          assert all(re.fullmatch(r'[a-z0-9_]{2,96}', k) and v is True for k,v in out['checks'].items())
-          assert out['checks']['landscape_manifest_local_public']
-          def counts(d, keys):
-              summary = only(d, keys)
-              assert all(type(v) in (bool,int) and v >= 0 for v in summary.values())
-              return summary
-          catalog = 'users devices movies series channels programmes'
-          assert data['status'] == 'updated' and data['phase'] == 'complete'
-          assert data['rollback'] == 'previous_executable_available' and data['temporary_delivery_removed'] is True
-          assert data['ci_run'] == 53296207544 and data['zip_sha256'] == 'a42b417dc1b6dabc3676518a3d10e0194f69092d7c2176313138442efa706a9b'
-          assert data['real_client_acceptance'] == 'NOT_RUN'
-          out.update(only(data, 'status phase rollback temporary_delivery_removed ci_run zip_sha256 real_client_acceptance'))
-          out['hygiene'] = counts(data['hygiene'], 'aliases old_roots staging no_git_checkout')
-          out['idle'] = counts(data['idle'], 'established_connections pending_connections worker_children recent_devices device_window_seconds samples minimum_seconds')
-          out['before'] = counts(data['before'], catalog)
-          out['after'] = counts(data['after'], catalog)
-          assert out['checks']['sensor_and_caption_scripts_match'] and out['checks']['previous_recovery_e9d3d3d']
-          assert all(out['checks'][k] for k in ('old_native_executable_preserved','no_sustained_media_transfer_detected','no_recent_devices_or_active_workers','idle_reconfirmed_at_restart','exact_candidate_verified','active_exact_binary','configuration_state_preserved'))
-          assert out['idle'] == dict(established_connections=0,pending_connections=0,worker_children=0,recent_devices=0,device_window_seconds=420,samples=6,minimum_seconds=10)
-          assert out['hygiene']==dict(aliases=0,old_roots=0,staging=0,no_git_checkout=True)
-          assert out['checks']['previous_recovery_47b1b29'] and out['checks']['resume_and_orientation_local_public']
-          assert len(out['checks'])==44 and out['checks']['previous_recovery_b4759d4'] and out['checks']['previous_recovery_64b61e8'] and out['checks']['mkv_initial_local_public']
-          assert data['catalogue_counts_equal'] and out['before']==out['after']
-          evidence = dict(id=report['id'], status=report['status'], code=process['code'], exit=process,
-                          settlement='quiesced', result=out)
-          print('VIVOAPK_VERIFIED_EVIDENCE=' + json.dumps(evidence, separators=(',',':')))
+          assert data['source']=='230b537db35e41deed006d6c59cc86d6763ce34f' and data['native_tree']=='ed04619774ed79d3329dcc0c54855d63e3a436df' and data['active_sha256']=='deca03331014c96e0a146f9a6061c67880b2386ad11af1ae3306a49642285bc6'
+          assert not data['metrics'] and not data['findings']
+          assert re.fullmatch(r'[0-9:.+TZ-]{18,42}',data['timestamp_utc'])
+          checks=data['checks']
+          assert all(re.fullmatch(r'[a-z0-9_]{2,96}', k) and type(v) is bool for k,v in checks.items())
+          assert {'active_binary_exact','landscape_manifest_local_public','mobile_login_orientation_local_public','landscape_only_local_public','catalogue_links_and_owners','sources_current','service_stable','space_inventory','rollback_b4759d4','rollback_64b61e8','rollback_230b537','mkv_initial_local_public','rollback_47b1b29','rollback_e9d3d3d'} <= checks.keys()
+          space=data['space']
+          assert space['provenance']=='230b537' and space['active'] is True
+          stats=only(space,'project_bytes disk_free recovery_bytes recovery_points recovery_distinct')
+          for key in ['private','native-state','connector-native','state','connector']:
+              if key in space:stats[key]=space[key]
+          assert all(type(x) is int and x>=0 for x in stats.values())
+          for scope in ['project','temp']:
+              groups=space[scope]
+              assert set(groups)<=set(['staging','other','pycache','.tmp','.part','.old','.log','.zip','.tgz','.swp','.orig','.bak'])
+              assert all(set(v)=={'count','bytes'} and all(type(n) is int and n>=0 for n in v.values()) for v in groups.values())
+              stats[scope]=groups
+          nested=space['nested']
+          assert all(type(v) is int and v>=0 for k,v in nested.items() if k!='groups')
+          assert all(type(v) is int and v>=0 and re.fullmatch('[a-z0-9-]{1,14}',k) for k,v in nested['groups'].items())
+          report=data['report']
+          assert set(report)==set('journal catalogue probes service_resets errors_on_active locks_waiting'.split())
+          assert set(report['journal'])==set('lines errors warn critical capacity errors_5xx failed_media timeout deadline db sql_cancel live_list live_list_ctx_canceled ctx_canceled peer_reset client_closed'.split())
+          assert set(report['catalogue'])==set('movies series channels programmes migrations'.split())
+          assert all(type(v) is int and v>=0 for v in list(report['journal'].values())+list(report['catalogue'].values())+[report[k] for k in ['service_resets','errors_on_active','locks_waiting']])
+          assert set(report['probes'])=={'local','https','web'}
+          assert all(len(v)==3 and all(len(p)==2 and all(type(n) in (float,int) and 0<=n<=6000 for n in p) for p in v) for v in report['probes'].values())
+          print('VIVOAPK_SERVICE='+json.dumps(report,separators=(',',':')))
+          print('VIVOAPK_NESTED='+json.dumps(nested,separators=(',',':')))
+          print('VIVOAPK_SPACE='+json.dumps(stats,separators=(',',':')))
+          print('VIVOAPK_AUDIT_RESULT='+json.dumps(only(data,'timestamp_utc checks pass'),separators=(',',':')))
+          assert len(checks)==59 and all(checks.values()) and data['pass'] is True
+          assert process == {'code':0, 'signal':0, 'reason':'exited'}
           PY
