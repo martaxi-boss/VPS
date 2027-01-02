@@ -1,0 +1,44 @@
+name: VivoAPK - verificar a auditoria de serviço 64b61e8
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/vivoapk-release-evidence.yml'
+      - 'ferrari-requests/job-vivoapk-*.json'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.repository == 'martaxi-boss/VPS' && github.actor == 'martaxi-boss' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate the exact bounded request without running it
+        run: |
+          python3 -I -B - <<'PY'
+          import ast, hashlib, json, pathlib
+          request = pathlib.Path('ferrari-requests/job-vivoapk-audit-64b61e8-service-20270102.json')
+          assert hashlib.sha256(request.read_bytes()).hexdigest() == '0e98dc3cac090e1958744f20603b682205e72a028f39f16e38f60fe7d197f9bb'
+          job = json.loads(request.read_bytes())
+          assert request.stem == 'job-' + job['id'] and job['kind']=='rea-mcp'
+          call, = job['mcp_requests']
+          assert call['params']['name']=='capture_process_scenario'
+          wrapper = call['params']['arguments']['arguments'][1]
+          arguments, = [ast.literal_eval(node.args[0]) for node in ast.walk(ast.parse(wrapper))
+                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'run']
+          assert arguments[:-1] == ['sudo', '-n', '--', '/usr/bin/python3', '-I', '-B', '-c']
+          script = arguments[-1]
+          compile(script, 'vivoapk-request', 'exec')
+          assert all(x in script for x in ('project_bytes','recovery_points','disk_free','vivoapk-bridge.service','digest(N)==H','active_binary_exact','mobile_login_orientation_local_public','no_service_errors_in_sample','catalogue_links_and_owners',"out['pass']=all(out['checks'].values())"))
+          assert not any(x in script for x in ('.unlink(','.rmtree(','.rename(','.write_',"'restart'","'stop'"))
+          assert all(x in script for x in ('64b61e8d23fa56298a4601f85e704309d0b6d81d','ca040c719d682269fb5307f9e0b581f76f98c5a8','6b7cd139a94d78bf394715d2f5bc2a09af5ac628f443ef131c2f31927d8f88d1','3e5798227874bd0e49111846c0115e69ddce81387c598fcf865459076eb0c475','b871f0843706810ae8074922f6eeceb6aa81facc','a798742175b71d3dd77374699c7d3a7251da5edaffbcbc7d3ff2e6e9a6b8d047','rollback_47b1b29','rollback_64b61e8','rollback_e9d3d3d','default_transaction_read_only=on','data-vivoapk-half-turn','sources_current'))
+          assert "restart" not in script and "os.replace(" not in script
+          assert "2027-01-01 23:07:06 UTC" in script and "log_since_delivery_max2500" in script
+          assert "out['metrics']={}" in script and "out['findings']={}" in script
+          assert "default_transaction_read_only=on" in script and "no_service_errors_in_sample" in script
+          print('VIVOAPK_STATIC_CHECKS=PASS')
+          PY
